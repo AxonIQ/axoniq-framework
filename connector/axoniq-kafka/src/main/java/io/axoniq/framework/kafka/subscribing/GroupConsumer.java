@@ -8,17 +8,17 @@
 
 package io.axoniq.framework.kafka.subscribing;
 
-import io.axoniq.framework.kafka.codec.DecodedRecord;
 import io.axoniq.framework.kafka.codec.KafkaEventCodec;
 import io.axoniq.framework.kafka.codec.UndecodableRecordException;
 import io.axoniq.framework.kafka.codec.UndecodableRecordSupport;
-import io.axoniq.framework.kafka.common.KafkaAxoniqAddon;
 import io.axoniq.framework.kafka.common.KafkaConnectorUtils;
 import io.axoniq.framework.kafka.common.KafkaResources;
 import io.axoniq.framework.kafka.common.RetentionGapPolicy;
 import io.axoniq.framework.kafka.common.TopicSubscription;
+import io.axoniq.framework.kafka.subscribing.BatchProcessor.BatchResult;
+import io.axoniq.framework.kafka.subscribing.BatchProcessor.Outcome;
+import io.axoniq.framework.kafka.subscribing.PartitionState.Batch;
 import io.axoniq.license.entitlement.EntitlementManager;
-import io.axoniq.license.entitlement.EntitlementMessageType;
 import org.apache.kafka.clients.consumer.CommitFailedException;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRebalanceListener;
@@ -35,8 +35,6 @@ import org.apache.kafka.common.errors.RetriableException;
 import org.apache.kafka.common.errors.WakeupException;
 import org.axonframework.common.FutureUtils;
 import org.axonframework.common.annotation.Internal;
-import org.axonframework.messaging.core.Context;
-import org.axonframework.messaging.core.Context.ResourceKey;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory;
 import org.axonframework.messaging.eventhandling.EventMessage;
@@ -48,22 +46,20 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Executor;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.BiFunction;
-import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
@@ -118,102 +114,18 @@ class GroupConsumer<V> implements Runnable {
     private static final Logger logger = LoggerFactory.getLogger(GroupConsumer.class);
     private final Supplier<Consumer<String, V>> consumerFactory;
     private final KafkaSubscribableEventSourceConfiguration configuration;
-    private final KafkaEventCodec<V> codec;
-    private final BiFunction<List<? extends EventMessage>, @Nullable ProcessingContext, CompletableFuture<?>>
-            subscriber;
-    private final UnitOfWorkFactory unitOfWorkFactory;
-    private final Executor executor;
+    private final BatchProcessor<V> batchProcessor;
     private final DeadLetterTopicWriter<V> deadLetterTopicWriter;
-    private final EntitlementManager entitlementManager;
 
-    private final Map<TopicPartition, Batch> inFlight = new HashMap<>();
+    // Changed on the polling thread only; concurrent, as other threads read the stopped partitions.
+    private final Map<TopicPartition, PartitionState> partitionStates = new ConcurrentHashMap<>();
     private final Queue<BatchResult> completions = new ConcurrentLinkedQueue<>();
-    private final Map<TopicPartition, Long> resumeAt = new HashMap<>();
-    private final Map<TopicPartition, Integer> attempts = new HashMap<>();
-    private final Map<TopicPartition, Long> claimedUpTo = new ConcurrentHashMap<>();
-    private final Map<TopicPartition, OffsetAndMetadata> pendingCommits = new HashMap<>();
-    private final Map<TopicPartition, StoppedPartition> stoppedPartitions = new ConcurrentHashMap<>();
     private final AtomicBoolean wakeUpOnCompletion = new AtomicBoolean();
     private final CompletableFuture<Void> failure = new CompletableFuture<>();
     private final StopSignal stop = new StopSignal();
     private volatile boolean running = true;
     private volatile @Nullable Consumer<String, V> consumer;
     private volatile @Nullable Thread thread;
-
-    /**
-     * The records of one partition that were fetched together, while they are processed.
-     */
-    private static final class Batch {
-
-        private volatile boolean cancelled;
-        private @Nullable CompletableFuture<BatchResult> result;
-    }
-
-    /**
-     * How processing the records of one partition that were fetched together ended.
-     */
-    private enum Outcome {
-
-        /**
-         * The records were processed: all of them, or those up to the record in progress when the member was asked to
-         * stop or the partition was revoked.
-         */
-        PROCESSED,
-        /**
-         * Processing the event of a record failed; the {@link FailedRecordPolicy} applies to the record.
-         */
-        FAILED,
-        /**
-         * The undecodable-record policy rejected a record.
-         */
-        UNDECODABLE,
-        /**
-         * Processing a record could not start, for example because the executor rejected its task. The record is
-         * retried after the backoff, without applying the {@link FailedRecordPolicy}: its event never ran.
-         */
-        NOT_STARTED
-    }
-
-    /**
-     * The outcome of processing the records of one partition that were fetched together.
-     *
-     * @param batch     the batch
-     * @param partition the partition the records belong to
-     * @param records   the records of the batch
-     * @param index     the index of the record at which processing ended: the number of records processed
-     *                  successfully, which equals the number of records when all were
-     * @param outcome   how processing ended
-     * @param failure   the failure of the record at {@code index}, or {@code null} when processing did not fail
-     */
-    private record BatchResult(Batch batch,
-                               TopicPartition partition,
-                               List<? extends ConsumerRecord<String, ?>> records,
-                               int index,
-                               Outcome outcome,
-                               @Nullable Throwable failure) {
-
-        /**
-         * Returns whether all records of the batch were processed.
-         */
-        boolean complete() {
-            return index == records.size();
-        }
-
-        /**
-         * Returns the offset to continue from: that of the record at which processing ended, or the offset after the
-         * last record when all were processed. Every record before it was processed successfully.
-         */
-        long nextOffset() {
-            return complete() ? records.getLast().offset() + 1 : records.get(index).offset();
-        }
-
-        /**
-         * Returns the record at which processing ended, which failed or did not start.
-         */
-        ConsumerRecord<String, ?> record() {
-            return records.get(index);
-        }
-    }
 
     /**
      * Constructs a group member polling with consumers from the given {@code consumerFactory}. The member owns and
@@ -239,12 +151,10 @@ class GroupConsumer<V> implements Runnable {
                   EntitlementManager entitlementManager) {
         this.consumerFactory = consumerFactory;
         this.configuration = configuration;
-        this.codec = codec;
-        this.subscriber = subscriber;
-        this.unitOfWorkFactory = unitOfWorkFactory;
-        this.executor = executor;
+        this.batchProcessor = new BatchProcessor<>(
+                configuration, codec, subscriber, unitOfWorkFactory, executor, entitlementManager, () -> running
+        );
         this.deadLetterTopicWriter = deadLetterTopicWriter;
-        this.entitlementManager = entitlementManager;
     }
 
     /**
@@ -294,7 +204,10 @@ class GroupConsumer<V> implements Runnable {
      * @return the partitions this member does not progress on
      */
     Collection<StoppedPartition> stoppedPartitions() {
-        return List.copyOf(stoppedPartitions.values());
+        return partitionStates.values().stream()
+                              .map(PartitionState::stopped)
+                              .filter(Objects::nonNull)
+                              .toList();
     }
 
     /**
@@ -380,12 +293,9 @@ class GroupConsumer<V> implements Runnable {
                 logger.error("Consuming events from Kafka in consumer group [{}] failed. The consumer rejoins the "
                                      + "group in {} ms.", configuration.groupId(), delay, error);
             }
-            forget(Set.copyOf(inFlight.keySet()));
+            forget(partitionsInFlight());
             completions.clear();
-            resumeAt.clear();
-            attempts.clear();
-            pendingCommits.clear();
-            stoppedPartitions.clear();
+            partitionStates.values().forEach(PartitionState::reset);
             pause(delay);
         }
     }
@@ -438,11 +348,11 @@ class GroupConsumer<V> implements Runnable {
                 dispatch(partition, records.records(partition));
             }
         }
-        awaitInFlight(Set.copyOf(inFlight.keySet()));
+        awaitInFlight(partitionsInFlight());
         processCompletions(0);
         // Events that did not finish in time are redelivered to the partitions' next owners. Cancelling their batches
         // keeps the revocation that closing the consumer triggers from waiting for them a second time.
-        forget(Set.copyOf(inFlight.keySet()));
+        forget(partitionsInFlight());
     }
 
     /**
@@ -462,10 +372,15 @@ class GroupConsumer<V> implements Runnable {
                     // A stop request, or a batch that completed during poll, left a wake-up pending.
                     position = session.position(partition, ShutdownBudget.COMMIT_TIMEOUT);
                 }
-                commit(partition, position);
+                state(partition).startsAt(position);
             }
         } catch (KafkaException e) {
-            pendingCommits.keySet().removeAll(partitions);
+            partitions.forEach(partition -> {
+                PartitionState state = partitionStates.get(partition);
+                if (state != null) {
+                    state.discardPendingCommit();
+                }
+            });
             logger.warn("Committing the end of the new partitions {} in consumer group [{}] failed. Until a record is "
                                 + "processed, a rebalance moves them to their end again.",
                         partitions, configuration.groupId(), e);
@@ -515,22 +430,37 @@ class GroupConsumer<V> implements Runnable {
         return Objects.requireNonNull(consumer);
     }
 
+    private PartitionState state(TopicPartition partition) {
+        return partitionStates.computeIfAbsent(partition, PartitionState::new);
+    }
+
+    private @Nullable Batch inFlight(TopicPartition partition) {
+        PartitionState state = partitionStates.get(partition);
+        return state == null ? null : state.inFlight();
+    }
+
+    private Set<TopicPartition> partitionsInFlight() {
+        Set<TopicPartition> inFlight = new HashSet<>();
+        partitionStates.forEach((partition, state) -> {
+            if (state.inFlight() != null) {
+                inFlight.add(partition);
+            }
+        });
+        return inFlight;
+    }
+
     private void dispatch(TopicPartition partition, List<ConsumerRecord<String, V>> records) {
         consumer().pause(Set.of(partition));
-        Batch batch = new Batch();
-        inFlight.put(partition, batch);
+        Batch batch = state(partition).dispatch();
         // The result is queued before the future that the polling thread may wait for completes, so that a batch that
         // finishes within the revocation timeout is always committed.
-        batch.result = processAsync(batch, partition, records, 0)
-                .handle((r, e) -> {
-                    // Processing reports its failures as results; anything else is unexpected, and the batch is
-                    // processed again from its first record, without applying the failed-record policy.
-                    BatchResult outcome = r != null ? r : new BatchResult(batch, partition, records, 0,
-                                                                          Outcome.NOT_STARTED, e);
-                    completions.add(outcome);
-                    return outcome;
-                });
-        batch.result.thenRun(this::wakeUpPollingThread);
+        CompletableFuture<BatchResult> result = batchProcessor.process(batch, records)
+                                                              .thenApply(outcome -> {
+                                                                  completions.add(outcome);
+                                                                  return outcome;
+                                                              });
+        batch.processing(result);
+        result.thenRun(this::wakeUpPollingThread);
     }
 
     /**
@@ -544,99 +474,6 @@ class GroupConsumer<V> implements Runnable {
     }
 
     /**
-     * Processes the records of a batch from the given {@code index} on, starting on the executor: processing never runs
-     * on the polling thread, nor on the thread that completed the previous record, even when the executor is quick to
-     * start. A task the executor rejects is reported as a record that did not start, rather than as a failure of the
-     * previous record, which was processed.
-     */
-    private CompletableFuture<BatchResult> processAsync(Batch batch,
-                                                        TopicPartition partition,
-                                                        List<ConsumerRecord<String, V>> records,
-                                                        int index) {
-        if (endsAt(batch, records, index)) {
-            return CompletableFuture.completedFuture(
-                    new BatchResult(batch, partition, records, index, Outcome.PROCESSED, null)
-            );
-        }
-        try {
-            return CompletableFuture.supplyAsync(() -> processFrom(batch, partition, records, index), executor)
-                                    .thenCompose(Function.identity());
-        } catch (RejectedExecutionException e) {
-            return CompletableFuture.completedFuture(
-                    new BatchResult(batch, partition, records, index, Outcome.NOT_STARTED, e)
-            );
-        }
-    }
-
-    /**
-     * Returns whether processing the batch ends before the record at the given {@code index}: after its last record,
-     * or, after the record in progress, when the member is asked to stop or the partition is revoked.
-     */
-    private boolean endsAt(Batch batch, List<ConsumerRecord<String, V>> records, int index) {
-        return index == records.size() || !running || batch.cancelled;
-    }
-
-    private CompletableFuture<BatchResult> processFrom(Batch batch,
-                                                       TopicPartition partition,
-                                                       List<ConsumerRecord<String, V>> records,
-                                                       int index) {
-        if (endsAt(batch, records, index)) {
-            return CompletableFuture.completedFuture(
-                    new BatchResult(batch, partition, records, index, Outcome.PROCESSED, null)
-            );
-        }
-        ConsumerRecord<String, V> record = records.get(index);
-        Optional<DecodedRecord> decoded;
-        try {
-            decoded = UndecodableRecordSupport.decode(configuration.undecodableRecordPolicy(), codec, record);
-        } catch (UndecodableRecordException rejected) {
-            return CompletableFuture.completedFuture(
-                    new BatchResult(batch, partition, records, index, Outcome.UNDECODABLE, rejected)
-            );
-        }
-        CompletableFuture<?> processed;
-        try {
-            processed = decoded.isPresent() ? process(record, decoded.get()) : FutureUtils.emptyCompletedFuture();
-        } catch (Exception e) {
-            processed = CompletableFuture.failedFuture(e);
-        }
-        return processed.handle((ok, error) -> error)
-                        .thenCompose(error -> error == null
-                                ? processAsync(batch, partition, records, index + 1)
-                                : CompletableFuture.completedFuture(
-                                        new BatchResult(batch, partition, records, index, Outcome.FAILED, error)
-                                ));
-    }
-
-    private CompletableFuture<?> process(ConsumerRecord<String, V> record, DecodedRecord decoded) {
-        Context resources = KafkaResources.addToContext(decoded.resources(), record);
-        EventMessage event = decoded.event();
-        claimOnce(record);
-        return unitOfWorkFactory.create().executeWithResult(context -> {
-            ProcessingContext eventContext = context;
-            for (Map.Entry<ResourceKey<?>, Object> resource : resources.resources().entrySet()) {
-                eventContext = withResource(eventContext, resource.getKey(), resource.getValue());
-            }
-            return subscriber.apply(List.of(event), eventContext);
-        });
-    }
-
-    private void claimOnce(ConsumerRecord<String, V> record) {
-        // A record that is retried has been claimed when it was first processed.
-        TopicPartition partition = new TopicPartition(record.topic(), record.partition());
-        Long previous = claimedUpTo.get(partition);
-        if (previous == null || record.offset() > previous) {
-            claimedUpTo.put(partition, record.offset());
-            entitlementManager.claimMessage(KafkaAxoniqAddon.IDENTIFIER, EntitlementMessageType.EVENT, 1);
-        }
-    }
-
-    @SuppressWarnings("unchecked")
-    private static ProcessingContext withResource(ProcessingContext context, ResourceKey<?> key, Object value) {
-        return context.withResource((ResourceKey<Object>) key, value);
-    }
-
-    /**
      * Handles the batches that completed since the last call: commits their progress, resumes their partitions, and
      * applies the policies to their failed records.
      * <p>
@@ -645,9 +482,10 @@ class GroupConsumer<V> implements Runnable {
      * committed, and they stay queued for the next calls; while completions are queued, the polling thread polls
      * without waiting.
      * <p>
-     * Every offset committed here, and in the methods it calls, keeps one invariant: <b>a committed offset never passes
-     * a record that was not processed successfully, skipped or written to a dead-letter topic</b>, and a partition is
-     * resumed only at such an offset, so that no later poll and commit can pass such a record either.
+     * Every offset committed here, and in the methods it calls, keeps one invariant, which the transitions of
+     * {@link PartitionState} express: <b>a committed offset never passes a record that was not processed
+     * successfully, skipped or written to a dead-letter topic</b>, and a partition is resumed only at such an offset,
+     * so that no later poll and commit can pass such a record either.
      *
      * @param deadLetterSends the number of records this call may write to dead-letter topics
      */
@@ -656,21 +494,21 @@ class GroupConsumer<V> implements Runnable {
         int sendsLeft = deadLetterSends;
         BatchResult result;
         while ((result = completions.poll()) != null) {
-            Batch current = inFlight.get(result.partition());
-            if (current != result.batch()) {
+            PartitionState state = partitionStates.get(result.partition());
+            if (state == null || !state.isInFlight(result.batch())) {
                 // The partition was revoked in the meantime; its new owner processes these records again.
                 continue;
             }
             if (needsDeadLetterTopic(result)) {
                 if (sendsLeft == 0 || !running) {
                     // Keeps the progress of the records before the failed one, should the partition move elsewhere.
-                    commit(result.partition(), result.nextOffset());
+                    state.processedBefore(result.nextOffset());
                     deferred.add(result);
                     continue;
                 }
                 sendsLeft--;
             }
-            inFlight.remove(result.partition());
+            state.completed();
             switch (result.outcome()) {
                 case PROCESSED -> handleProcessed(result);
                 case FAILED -> handleFailure(result);
@@ -692,9 +530,7 @@ class GroupConsumer<V> implements Runnable {
     private void handleProcessed(BatchResult result) {
         TopicPartition partition = result.partition();
         if (result.index() > 0) {
-            attempts.remove(partition);
-            stoppedPartitions.remove(partition);
-            commit(partition, result.nextOffset());
+            result.state().movedTo(result.nextOffset());
         }
         if (!result.complete() && owns(partition)) {
             // Processing ended early, as the member stops or the partition is revoked, while the consumer's position
@@ -733,20 +569,17 @@ class GroupConsumer<V> implements Runnable {
     private void retry(BatchResult result, Throwable failure, String reason) {
         TopicPartition partition = result.partition();
         long offset = result.nextOffset();
-        if (result.index() > 0) {
-            // A record before this one succeeded, so it is not the record retried before.
-            attempts.remove(partition);
-        }
-        int attempt = attempts.merge(partition, 1, Integer::sum);
+        // A record before this one succeeded, so it is not the record retried before. The progress of the records
+        // before the retried one is kept.
+        int attempt = result.state().retrying(offset, result.index() > 0, failure);
         long delay = backoff(attempt);
         logger.warn("Processing the record at offset [{}] of partition [{}] {} (attempt {}). Retrying in {} ms.",
                     offset, partition, reason, attempt, delay, failure);
-        stoppedPartitions.put(partition, new StoppedPartition(
-                partition, offset, StoppedPartition.Reason.RETRYING, failure, attempt
-        ));
-        // Keeps the progress of the records before the retried one.
-        commit(partition, offset);
-        retryAt(partition, offset, delay);
+        if (owns(partition)) {
+            consumer().pause(Set.of(partition));
+            consumer().seek(partition, offset);
+            result.state().retryAt(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delay));
+        }
     }
 
     private void handleUndeserializableRecord(RecordDeserializationException e) {
@@ -755,14 +588,14 @@ class GroupConsumer<V> implements Runnable {
         try {
             UndecodableRecordSupport.handle(configuration.undecodableRecordPolicy(), partition, offset, e);
         } catch (UndecodableRecordException rejected) {
-            if (!inFlight.containsKey(partition)) {
+            if (inFlight(partition) == null) {
                 stopAt(partition, offset, rejected);
             }
             // Otherwise, the consumer raises the same exception once the events in progress are done.
             return;
         }
         // The consumer cannot move past a record it cannot deserialize, so the position is moved explicitly.
-        if (!inFlight.containsKey(partition)) {
+        if (inFlight(partition) == null) {
             continueAfter(partition, offset);
         } else if (owns(partition)) {
             consumer().seek(partition, offset + 1);
@@ -784,7 +617,10 @@ class GroupConsumer<V> implements Runnable {
                                     + "retention settings, or because the topic was deleted and created again. "
                                     + "Continuing from the earliest available record.",
                             gap.getValue(), partition, configuration.groupId());
-                stoppedPartitions.remove(partition);
+                PartitionState state = partitionStates.get(partition);
+                if (state != null) {
+                    state.resetToEarliest();
+                }
                 if (owns(partition)) {
                     consumer().seekToBeginning(Set.of(partition));
                 }
@@ -795,11 +631,7 @@ class GroupConsumer<V> implements Runnable {
                                      + "created again. Reset the consumer group's offsets to continue, or configure "
                                      + "the RESET_TO_EARLIEST retention gap policy.",
                              partition, configuration.groupId(), gap.getValue());
-                resumeAt.remove(partition);
-                attempts.remove(partition);
-                stoppedPartitions.put(partition, new StoppedPartition(
-                        partition, gap.getValue(), StoppedPartition.Reason.RETENTION_GAP, e, 0
-                ));
+                state(partition).retentionGapAt(gap.getValue(), e);
                 if (owns(partition)) {
                     consumer().pause(Set.of(partition));
                 }
@@ -817,12 +649,7 @@ class GroupConsumer<V> implements Runnable {
                              + "undecodable-record policy is FAIL. The partition is consumed again from this record "
                              + "when it is assigned again, for example after a restart.",
                      partition, offset, rejection);
-        attempts.remove(partition);
-        resumeAt.remove(partition);
-        stoppedPartitions.put(partition, new StoppedPartition(
-                partition, offset, StoppedPartition.Reason.UNDECODABLE_RECORD, rejection, 0
-        ));
-        commit(partition, offset);
+        state(partition).rejectedAt(offset, rejection);
         if (owns(partition)) {
             consumer().pause(Set.of(partition));
             consumer().seek(partition, offset);
@@ -836,18 +663,8 @@ class GroupConsumer<V> implements Runnable {
         return delay <= 0 ? max : Math.min(delay, max);
     }
 
-    private void retryAt(TopicPartition partition, long offset, long delay) {
-        if (owns(partition)) {
-            consumer().pause(Set.of(partition));
-            consumer().seek(partition, offset);
-            resumeAt.put(partition, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delay));
-        }
-    }
-
     private void continueAfter(TopicPartition partition, long offset) {
-        attempts.remove(partition);
-        stoppedPartitions.remove(partition);
-        commit(partition, offset + 1);
+        state(partition).movedTo(offset + 1);
         if (owns(partition)) {
             consumer().seek(partition, offset + 1);
         }
@@ -856,13 +673,11 @@ class GroupConsumer<V> implements Runnable {
 
     private void resumeDuePartitions() {
         long now = System.nanoTime();
-        resumeAt.entrySet().removeIf(entry -> {
-            if (entry.getValue() - now <= 0) {
-                resume(entry.getKey());
-                return true;
+        for (PartitionState state : partitionStates.values()) {
+            if (state.retryDue(now)) {
+                resume(state.partition());
             }
-            return false;
-        });
+        }
     }
 
     private boolean owns(TopicPartition partition) {
@@ -876,23 +691,18 @@ class GroupConsumer<V> implements Runnable {
     }
 
     /**
-     * Marks the given offset for the next commit, which {@link #processCompletions(int)} makes for all partitions at
-     * once.
-     */
-    private void commit(TopicPartition partition, long nextOffset) {
-        pendingCommits.put(partition, new OffsetAndMetadata(nextOffset));
-    }
-
-    /**
-     * Commits the offsets marked since the last commit, in one request. A commit that fails is not retried: the
-     * records it covers are delivered again, to this member or to the partitions' next owners.
+     * Commits the offsets the partition states marked since the last commit, in one request. A commit that fails is not
+     * retried: the records it covers are delivered again, to this member or to the partitions' next owners.
      */
     private void flushCommits() {
-        if (pendingCommits.isEmpty()) {
+        Map<TopicPartition, OffsetAndMetadata> offsets = new HashMap<>();
+        for (PartitionState state : partitionStates.values()) {
+            state.takePendingCommit()
+                 .ifPresent(offset -> offsets.put(state.partition(), new OffsetAndMetadata(offset)));
+        }
+        if (offsets.isEmpty()) {
             return;
         }
-        Map<TopicPartition, OffsetAndMetadata> offsets = Map.copyOf(pendingCommits);
-        pendingCommits.clear();
         try {
             try {
                 consumer().commitSync(offsets, commitTimeout());
@@ -917,9 +727,9 @@ class GroupConsumer<V> implements Runnable {
 
     private void awaitInFlight(Collection<TopicPartition> partitions) {
         CompletableFuture<?>[] results = partitions.stream()
-                                                   .map(inFlight::get)
+                                                   .map(this::inFlight)
                                                    .filter(Objects::nonNull)
-                                                   .map(batch -> batch.result)
+                                                   .map(Batch::result)
                                                    .filter(Objects::nonNull)
                                                    .toArray(CompletableFuture<?>[]::new);
         // Once the member is asked to stop, the wait ends at the stop deadline at the latest, also when it began
@@ -931,16 +741,11 @@ class GroupConsumer<V> implements Runnable {
 
     private void forget(Collection<TopicPartition> partitions) {
         partitions.forEach(partition -> {
-            Batch batch = inFlight.remove(partition);
-            if (batch != null) {
+            PartitionState state = partitionStates.remove(partition);
+            if (state != null) {
                 // Processing stops after the record in progress, so that only the partition's next owner continues.
-                batch.cancelled = true;
+                state.cancelInFlight();
             }
-            resumeAt.remove(partition);
-            attempts.remove(partition);
-            claimedUpTo.remove(partition);
-            pendingCommits.remove(partition);
-            stoppedPartitions.remove(partition);
         });
     }
 
@@ -957,9 +762,9 @@ class GroupConsumer<V> implements Runnable {
             // The batches end after the record in progress, with their exact progress, so that the wait covers one
             // record per partition, and the next owner continues right after it.
             partitions.forEach(partition -> {
-                Batch batch = inFlight.get(partition);
+                Batch batch = inFlight(partition);
                 if (batch != null) {
-                    batch.cancelled = true;
+                    batch.cancel();
                 }
             });
             awaitInFlight(partitions);
