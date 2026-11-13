@@ -32,7 +32,7 @@ import static io.axoniq.framework.messaging.transformation.events.EventStreamTes
 import static org.assertj.core.api.Assertions.*;
 import static org.awaitility.Awaitility.await;
 
-class TransformingEventSourceDecoratorsTest {
+class TransformingStreamableEventSourceTest {
 
     private static final MessageType PARCEL_V1 = new MessageType("com.example.ParcelDispatched", "1.0.0");
     private static final MessageType PARCEL_SENT = new MessageType("com.example.ParcelSent", "1.0.0");
