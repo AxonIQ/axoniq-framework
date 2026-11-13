@@ -285,12 +285,22 @@ class TransactionalPublisher<V> {
             return FutureUtils.emptyCompletedFuture();
         }
 
-        private synchronized void abort() {
-            if (!finished) {
-                finished = true;
-                if (producer != null) {
-                    abortAndReturn(producer);
+        /**
+         * Aborts the transaction, unless a commit or abort already took the producer. The producer is claimed under the
+         * lock, but aborted outside it, so that a concurrent send is rejected right away instead of waiting for the
+         * broker to answer the abort.
+         */
+        private void abort() {
+            Producer<String, V> current;
+            synchronized (this) {
+                if (finished) {
+                    return;
                 }
+                finished = true;
+                current = producer;
+            }
+            if (current != null) {
+                abortAndReturn(current);
             }
         }
 

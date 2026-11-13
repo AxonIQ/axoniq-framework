@@ -31,8 +31,8 @@ import java.util.concurrent.TimeUnit;
  * A {@link KafkaClientFactory} handing out Kafka's own {@link MockProducer MockProducers} and
  * {@link MockConsumer MockConsumers}, recording each producer and the properties every client was requested with.
  * Client-scoped factories record the client names they were requested with. Producer and consumer creation can be
- * made to fail, new producers can be prepared before they are handed out, and closing producers can be held up until
- * a gate opens.
+ * made to fail, new producers can be prepared before they are handed out, closing producers can be held up until a
+ * gate opens, and an action can run before producers abort a transaction.
  *
  * @author Allard Buijze
  */
@@ -54,6 +54,8 @@ public class RecordingKafkaClientFactory implements KafkaClientFactory {
     private volatile java.util.function.Consumer<MockProducer<?, ?>> preparation = producer -> {
     };
     private volatile CompletableFuture<Void> closeGate = FutureUtils.emptyCompletedFuture();
+    private volatile Runnable beforeAbort = () -> {
+    };
 
     /**
      * @param autoComplete whether sends complete immediately, or wait for {@link MockProducer#completeNext()}
@@ -131,7 +133,14 @@ public class RecordingKafkaClientFactory implements KafkaClientFactory {
             throw failure;
         }
         CompletableFuture<Void> gate = closeGate;
+        Runnable abortAction = beforeAbort;
         MockProducer<K, V> producer = new MockProducer<>(autoComplete, null, keySerializer, valueSerializer) {
+            @Override
+            public void abortTransaction() {
+                abortAction.run();
+                super.abortTransaction();
+            }
+
             @Override
             public void close(Duration timeout) {
                 gate.orTimeout(10, TimeUnit.SECONDS).join();
@@ -142,6 +151,14 @@ public class RecordingKafkaClientFactory implements KafkaClientFactory {
         producers.add(producer);
         producerProperties.add(Map.copyOf(properties));
         return producer;
+    }
+
+    /**
+     * Runs the given {@code action} whenever a producer created from now on aborts a transaction, before it aborts,
+     * for example to hold up aborting until a gate opens.
+     */
+    public void beforeAborting(Runnable action) {
+        this.beforeAbort = action;
     }
 
     /**

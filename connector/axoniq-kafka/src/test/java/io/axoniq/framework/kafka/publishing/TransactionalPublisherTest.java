@@ -19,6 +19,7 @@ import org.apache.kafka.common.errors.ProducerFencedException;
 import org.apache.kafka.common.errors.TimeoutException;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.axonframework.common.FutureUtils;
+import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.core.unitofwork.UnitOfWorkTestUtils;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.*;
@@ -33,6 +34,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.*;
 
@@ -190,6 +193,51 @@ class TransactionalPublisherTest {
             assertThat(producer.transactionAborted()).isTrue();
             assertThat(producer.closed()).isFalse();
             assertThat(entitlementManager.claims()).isEmpty();
+        }
+    }
+
+    @Nested
+    class AbortingATransaction {
+
+        private final TransactionalPublisher<byte[]> testSubject = publisher(null);
+
+        @Test
+        void aSendDuringASlowAbortIsRejectedWithoutWaitingForTheAbort() {
+            // given - the abort that a failing context triggers waits for the broker until the gate opens
+            CompletableFuture<Void> abortStarted = new CompletableFuture<>();
+            CompletableFuture<Void> gate = new CompletableFuture<>();
+            clientFactory.beforeAborting(() -> {
+                abortStarted.complete(null);
+                gate.orTimeout(10, TimeUnit.SECONDS).join();
+            });
+            AtomicReference<ProcessingContext> context = new AtomicReference<>();
+            CompletableFuture<Void> failing = CompletableFuture.supplyAsync(
+                    () -> UnitOfWorkTestUtils.aUnitOfWork().executeWithResult(ctx -> {
+                        context.set(ctx);
+                        testSubject.send(ctx, records("p-1"));
+                        return CompletableFuture.<Void>failedFuture(new IllegalStateException("handler failed"));
+                    })
+            ).thenCompose(Function.identity());
+            assertThat(abortStarted).succeedsWithin(Duration.ofSeconds(5));
+
+            // when
+            CompletableFuture<Void> lateSend =
+                    CompletableFuture.runAsync(() -> testSubject.send(context.get(), records("p-2")));
+
+            // then - the send is rejected while the abort still waits for the broker
+            try {
+                assertThat(lateSend).failsWithin(Duration.ofSeconds(5))
+                                    .withThrowableThat()
+                                    .havingCause()
+                                    .isInstanceOf(IllegalStateException.class);
+                assertThat(gate).isNotDone();
+            } finally {
+                gate.complete(null);
+            }
+            assertThat(failing).failsWithin(Duration.ofSeconds(5));
+            MockProducer<String, byte[]> producer = producer(0);
+            assertThat(producer.transactionAborted()).isTrue();
+            assertThat(producer.closed()).isFalse();
         }
     }
 
