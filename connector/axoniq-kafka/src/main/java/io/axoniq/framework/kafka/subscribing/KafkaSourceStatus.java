@@ -7,8 +7,6 @@
  */
 package io.axoniq.framework.kafka.subscribing;
 
-import org.axonframework.common.annotation.Internal;
-
 import java.util.List;
 import java.util.Objects;
 
@@ -20,20 +18,23 @@ import java.util.Objects;
  * status {@link Running}. A running source may still have stopped consuming single partitions, for example at a record
  * it cannot decode; {@link Running#stoppedPartitions()} lists those. Obtain the status of every subscribable source of
  * the connector through the {@link io.axoniq.framework.kafka.configuration.KafkaConnectorStatus} component, for
- * example in a health check:
+ * example in a health check. The status is one of {@link Running}, {@link Stopped} and {@link Failed}, so a
+ * {@code switch} over it needs no {@code default} branch:
  * <pre>{@code
  * switch (configuration.getComponent(KafkaConnectorStatus.class).source("parcelGroup").orElseThrow()) {
  *     case KafkaSourceStatus.Failed failed -> alert(failed.cause());
  *     case KafkaSourceStatus.Running running when !running.stoppedPartitions().isEmpty() ->
  *             warn(running.stoppedPartitions());
- *     default -> { }
+ *     case KafkaSourceStatus.Running running -> { }
+ *     case KafkaSourceStatus.Stopped stopped -> { }
  * }
  * }</pre>
  *
  * @author Allard Buijze
  * @since 5.5.0
  */
-public interface KafkaSourceStatus {
+public sealed interface KafkaSourceStatus
+        permits KafkaSourceStatus.Running, KafkaSourceStatus.Stopped, KafkaSourceStatus.Failed {
 
     /**
      * Returns whether this status reports a failure.
@@ -100,23 +101,12 @@ public interface KafkaSourceStatus {
     final class Stopped implements KafkaSourceStatus {
 
         /**
-         * Constructs the status of a source whose consumers do not run.
-         * <p>
-         * Internal, because sources report their own status; the
-         * {@link io.axoniq.framework.kafka.configuration.KafkaConnector} uses it for a source that is not built yet.
+         * The status of a source whose consumers do not run. A stopped source carries no further details, so all
+         * sources share this instance.
          */
-        @Internal
-        public Stopped() {
-        }
+        public static final Stopped INSTANCE = new Stopped();
 
-        @Override
-        public boolean equals(Object o) {
-            return o instanceof Stopped;
-        }
-
-        @Override
-        public int hashCode() {
-            return Stopped.class.hashCode();
+        private Stopped() {
         }
 
         @Override

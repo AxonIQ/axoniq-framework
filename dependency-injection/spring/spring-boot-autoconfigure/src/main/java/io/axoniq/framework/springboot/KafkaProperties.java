@@ -31,9 +31,9 @@ import java.util.Map;
  * <p>
  * Every entry under {@code axon.kafka.sinks} becomes a {@link io.axoniq.framework.kafka.publishing.KafkaEventSink},
  * registered as an {@link org.axonframework.messaging.eventhandling.EventSink} under the sink's name, so that
- * components inject it with {@code @Qualifier("<sink>")}. Every entry under {@code axon.kafka.streaming-sources}
+ * components inject it with {@code @Qualifier("<sink>")}. Every entry under {@code axon.kafka.streamable-sources}
  * becomes a named source for pooled streaming event processors, and every entry under
- * {@code axon.kafka.subscribing-sources} a named source for subscribing event processors, consuming in a consumer
+ * {@code axon.kafka.subscribable-sources} a named source for subscribing event processors, consuming in a consumer
  * group. Processors select a source with {@code axon.eventhandling.processors.<processor>.source=<source>}. Names are
  * unique across all sinks and sources. Without sinks, nothing is published to Kafka.
  * <pre>
@@ -41,9 +41,9 @@ import java.util.Map;
  * axon.kafka.sinks.outbound.topic=parcels
  * axon.kafka.sinks.outbound.confirmation-mode=transactional
  * axon.kafka.sinks.outbound.transactional-id-prefix=parcel-service-1-
- * axon.kafka.streaming-sources.parcel-stream.topics=parcels
- * axon.kafka.subscribing-sources.billing.topics=parcels
- * axon.kafka.subscribing-sources.billing.group-id=billing
+ * axon.kafka.streamable-sources.parcel-stream.topics=parcels
+ * axon.kafka.subscribable-sources.billing.topics=parcels
+ * axon.kafka.subscribable-sources.billing.group-id=billing
  * axon.eventhandling.processors.tracking.source=parcel-stream
  * </pre>
  *
@@ -95,12 +95,12 @@ public class KafkaProperties {
     /**
      * The sources that pooled streaming event processors read from Kafka, by name.
      */
-    private Map<String, StreamingSource> streamingSources = new LinkedHashMap<>();
+    private Map<String, StreamableSource> streamableSources = new LinkedHashMap<>();
 
     /**
      * The sources that subscribing event processors consume from Kafka in a consumer group, by name.
      */
-    private Map<String, SubscribingSource> subscribingSources = new LinkedHashMap<>();
+    private Map<String, SubscribableSource> subscribableSources = new LinkedHashMap<>();
 
     /**
      * Returns whether the Kafka connector is enabled.
@@ -213,37 +213,37 @@ public class KafkaProperties {
     /**
      * Returns the sources for pooled streaming event processors, by name.
      *
-     * @return the streaming sources, by name
+     * @return the streamable sources, by name
      */
-    public Map<String, StreamingSource> getStreamingSources() {
-        return streamingSources;
+    public Map<String, StreamableSource> getStreamableSources() {
+        return streamableSources;
     }
 
     /**
      * Sets the sources for pooled streaming event processors, by name.
      *
-     * @param streamingSources the streaming sources, by name
+     * @param streamableSources the streamable sources, by name
      */
-    public void setStreamingSources(Map<String, StreamingSource> streamingSources) {
-        this.streamingSources = streamingSources;
+    public void setStreamableSources(Map<String, StreamableSource> streamableSources) {
+        this.streamableSources = streamableSources;
     }
 
     /**
      * Returns the sources for subscribing event processors, by name.
      *
-     * @return the subscribing sources, by name
+     * @return the subscribable sources, by name
      */
-    public Map<String, SubscribingSource> getSubscribingSources() {
-        return subscribingSources;
+    public Map<String, SubscribableSource> getSubscribableSources() {
+        return subscribableSources;
     }
 
     /**
      * Sets the sources for subscribing event processors, by name.
      *
-     * @param subscribingSources the subscribing sources, by name
+     * @param subscribableSources the subscribable sources, by name
      */
-    public void setSubscribingSources(Map<String, SubscribingSource> subscribingSources) {
-        this.subscribingSources = subscribingSources;
+    public void setSubscribableSources(Map<String, SubscribableSource> subscribableSources) {
+        this.subscribableSources = subscribableSources;
     }
 
     /**
@@ -294,9 +294,9 @@ public class KafkaProperties {
         private Duration ackTimeout = KafkaEventSinkConfiguration.DEFAULT_ACK_TIMEOUT;
 
         /**
-         * The qualified names of events to publish as they are, read from the event store by a processor named
-         * {@code <sink>-exposure}, such as {@code parcels.ParcelDispatched}. These are event names, not class names:
-         * the name an {@code @Event} annotation gives, or the class name for a payload class without one.
+         * The qualified names of events to publish as they are, read from the event store by the exposure processor,
+         * such as {@code parcels.ParcelDispatched}. These are event names, not class names: the name an {@code @Event}
+         * annotation gives, or the class name for a payload class without one.
          */
         private List<String> exposeEvents = new ArrayList<>();
 
@@ -306,11 +306,17 @@ public class KafkaProperties {
         private Map<String, String> properties = new HashMap<>();
 
         /**
-         * Whether the {@code <sink>-exposure} processor starts at the beginning of the event store the first time it
-         * starts, publishing the events stored before as well. Defaults to {@code false}: it starts at the end of the
-         * event store.
+         * Whether the exposure processor starts at the beginning of the event store the first time it starts,
+         * publishing the events stored before as well. Defaults to {@code false}: it starts at the end of the event
+         * store.
          */
         private boolean exposeFromBeginning;
+
+        /**
+         * The name of the processor that publishes the exposed events, which also identifies the position it stores in
+         * the token store. Defaults to {@code <sink>-exposure}.
+         */
+        private @Nullable String exposureProcessorName;
 
         /**
          * Returns the topic to publish events to.
@@ -439,6 +445,24 @@ public class KafkaProperties {
         }
 
         /**
+         * Returns the name of the processor that publishes the exposed events.
+         *
+         * @return the name of the exposure processor, or {@code null} to name it {@code <sink>-exposure}
+         */
+        public @Nullable String getExposureProcessorName() {
+            return exposureProcessorName;
+        }
+
+        /**
+         * Sets the name of the processor that publishes the exposed events.
+         *
+         * @param exposureProcessorName the name of the exposure processor
+         */
+        public void setExposureProcessorName(@Nullable String exposureProcessorName) {
+            this.exposureProcessorName = exposureProcessorName;
+        }
+
+        /**
          * Returns the further producer settings for this sink.
          *
          * @return the further producer settings
@@ -461,7 +485,7 @@ public class KafkaProperties {
      * The settings of a source that pooled streaming event processors read from Kafka. The source reads every
      * partition of its topics, and the processor tracks its progress in its token store.
      */
-    public static class StreamingSource {
+    public static class StreamableSource {
 
         /**
          * The topics to read. Either this or the topic pattern is required.
@@ -658,7 +682,7 @@ public class KafkaProperties {
      * The settings of a source that subscribing event processors consume from Kafka in a consumer group, committing
      * their progress as Kafka offsets.
      */
-    public static class SubscribingSource {
+    public static class SubscribableSource {
 
         /**
          * The topics to read. Either this or the topic pattern is required.

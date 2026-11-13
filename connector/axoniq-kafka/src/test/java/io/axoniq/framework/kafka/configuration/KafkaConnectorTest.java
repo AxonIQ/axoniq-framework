@@ -15,7 +15,6 @@ import io.axoniq.framework.kafka.codec.LegacyKafkaEventCodec;
 import io.axoniq.framework.kafka.common.KafkaClientFactory;
 import io.axoniq.framework.kafka.common.TopicSubscription;
 import io.axoniq.framework.kafka.publishing.ConfirmationMode;
-import io.axoniq.framework.kafka.publishing.EventSinks;
 import io.axoniq.framework.kafka.publishing.TopicResolver;
 import io.axoniq.framework.kafka.subscribing.KafkaSourceStatus;
 import io.axoniq.framework.kafka.utils.RecordingKafkaClientFactory;
@@ -43,6 +42,7 @@ import org.axonframework.messaging.eventhandling.GenericEventMessage;
 import org.axonframework.messaging.eventhandling.annotation.Event;
 import org.axonframework.messaging.eventhandling.annotation.EventHandler;
 import org.axonframework.messaging.eventhandling.configuration.EventProcessorModule;
+import org.axonframework.messaging.eventhandling.gateway.DefaultEventGateway;
 import org.axonframework.messaging.eventhandling.gateway.EventGateway;
 import org.axonframework.messaging.eventhandling.processing.EventProcessor;
 import org.axonframework.messaging.eventhandling.processing.streaming.pooled.PooledStreamingEventProcessor;
@@ -159,9 +159,9 @@ class KafkaConnectorTest {
 
             // when
             EventSink sink = configuration.getComponent(EventSink.class, "outbound");
-            EventSinks.publishPayloads(sink, null, configuration.getComponent(MessageTypeResolver.class),
-                                       new ParcelDispatched("p-1"))
-                      .orTimeout(10, TimeUnit.SECONDS).join();
+            new DefaultEventGateway(sink, configuration.getComponent(MessageTypeResolver.class))
+                    .publish(null, new ParcelDispatched("p-1"))
+                    .orTimeout(10, TimeUnit.SECONDS).join();
 
             // then
             assertThat(sink).isInstanceOf(TracingEventSink.class);
@@ -183,9 +183,9 @@ class KafkaConnectorTest {
                                                .build();
             configuration.start();
             EventSink sink = configuration.getComponent(EventSink.class, "outbound");
-            EventSinks.publishPayloads(sink, null, configuration.getComponent(MessageTypeResolver.class),
-                                       new ParcelDispatched("p-1"))
-                      .orTimeout(10, TimeUnit.SECONDS).join();
+            new DefaultEventGateway(sink, configuration.getComponent(MessageTypeResolver.class))
+                    .publish(null, new ParcelDispatched("p-1"))
+                    .orTimeout(10, TimeUnit.SECONDS).join();
 
             // when
             configuration.shutdown();
@@ -298,7 +298,7 @@ class KafkaConnectorTest {
         @Test
         void legacyFormatWrapsTheDefaultCodec() {
             // when
-            AxonConfiguration config = configure(connector().withLegacyFormat(), cr -> {
+            AxonConfiguration config = configure(connector().enableLegacyFormat(), cr -> {
             });
 
             // then
@@ -312,7 +312,7 @@ class KafkaConnectorTest {
 
             // when
             AxonConfiguration config = configure(
-                    connector().withLegacyFormat().sink("outbound", TopicResolver.fixed(TOPIC)),
+                    connector().enableLegacyFormat().sink("outbound", TopicResolver.fixed(TOPIC)),
                     cr -> cr.registerComponent(KafkaEventCodec.class, c -> own)
             );
 
@@ -331,11 +331,11 @@ class KafkaConnectorTest {
             // when
             AxonConfiguration config = configure(
                     connector().sink("outbound", TopicResolver.fixed(TOPIC),
-                                     (c, sink) -> sink.withConfirmationMode(ConfirmationMode.NONE))
+                                     (c, sink) -> sink.confirmationMode(ConfirmationMode.NONE))
                                .streamableSource("stream", TopicSubscription.topics(TOPIC),
-                                                 (c, source) -> source.withBufferSize(7))
+                                                 (c, source) -> source.bufferSize(7))
                                .subscribableSource("group", TopicSubscription.topics(TOPIC), "billing",
-                                                   (c, source) -> source.withConsumerCount(2)),
+                                                   (c, source) -> source.consumerCount(2)),
                     cr -> {
                     }
             );
@@ -430,7 +430,7 @@ class KafkaConnectorTest {
             await().atMost(Duration.ofSeconds(5)).until(() -> !clientFactory.consumerProperties().isEmpty());
             assertThat(status.sources()).containsOnlyKeys("group", "idle");
             assertThat(status.source("group")).containsInstanceOf(KafkaSourceStatus.Running.class);
-            assertThat(status.source("idle")).contains(new KafkaSourceStatus.Stopped());
+            assertThat(status.source("idle")).contains(KafkaSourceStatus.Stopped.INSTANCE);
             assertThat(status.source("unknown")).isEmpty();
             assertThat(status.healthy()).isTrue();
         }
@@ -505,7 +505,7 @@ class KafkaConnectorTest {
             assertThatThrownBy(() -> connector().exposeEvents("parcel-exposure", "outbound"))
                     .isInstanceOf(IllegalArgumentException.class);
             assertThatThrownBy(() -> connector().exposeEvents("parcel-exposure", "outbound",
-                                                              (c, processor) -> processor))
+                                                              List.<Class<?>>of(), (c, processor) -> processor))
                     .isInstanceOf(IllegalArgumentException.class);
         }
     }
@@ -595,10 +595,9 @@ class KafkaConnectorTest {
 
             // when
             startExposing(connector().sink("outbound", TopicResolver.fixed(TOPIC))
-                                     .exposeEvents("parcel-exposure", "outbound",
+                                     .exposeEvents("parcel-exposure", "outbound", List.of(ParcelDispatched.class),
                                                    (config, processor) -> processor.initialToken(
-                                                           source -> source.firstToken(null)),
-                                                   ParcelDispatched.class));
+                                                           source -> source.firstToken(null))));
 
             // then
             await().atMost(Duration.ofSeconds(10)).until(() -> publishedParcels().size() == 1);

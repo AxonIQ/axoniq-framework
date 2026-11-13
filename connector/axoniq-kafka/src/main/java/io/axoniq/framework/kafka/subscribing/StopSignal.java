@@ -23,7 +23,7 @@ import java.util.concurrent.TimeoutException;
  * is requested, every wait ends at the stop deadline at the latest, also a wait that began before the request, so that
  * all waits while stopping together stay within the time given to stop.
  * <p>
- * Internal, because it only coordinates the shutdown of the components of the subscribing Kafka event source.
+ * Internal, because it only coordinates the shutdown of the components of the subscribable Kafka event source.
  *
  * @author Allard Buijze
  * @since 5.5.0

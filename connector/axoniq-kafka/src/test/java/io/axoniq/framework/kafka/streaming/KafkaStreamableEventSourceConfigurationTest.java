@@ -31,31 +31,31 @@ class KafkaStreamableEventSourceConfigurationTest {
         assertThatThrownBy(() -> KafkaStreamableEventSourceConfiguration.create(CodecTestFixtures.defaultCodec(),
                                                                                 null))
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("subscription");
-        assertThatThrownBy(() -> defaults.withUndecodableRecordPolicy(null))
+        assertThatThrownBy(() -> defaults.undecodableRecordPolicy(null))
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("undecodableRecordPolicy");
-        assertThatThrownBy(() -> defaults.withRetentionGapPolicy(null))
+        assertThatThrownBy(() -> defaults.retentionGapPolicy(null))
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("retentionGapPolicy");
-        assertThatThrownBy(() -> defaults.withPollTimeout(null))
+        assertThatThrownBy(() -> defaults.pollTimeout(null))
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("pollTimeout");
-        assertThatThrownBy(() -> defaults.withMetadataRefreshInterval(null))
+        assertThatThrownBy(() -> defaults.metadataRefreshInterval(null))
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("metadataRefreshInterval");
-        assertThatThrownBy(() -> defaults.withConsumerProperties(null))
+        assertThatThrownBy(() -> defaults.consumerProperties(null))
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("consumerProperties");
     }
 
     @Test
     void rejectsABufferSizeBelowOne() {
         // when / then
-        assertThatThrownBy(() -> defaults.withBufferSize(0))
+        assertThatThrownBy(() -> defaults.bufferSize(0))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("bufferSize");
     }
 
     @Test
     void rejectsNonPositiveDurations() {
         // when / then
-        assertThatThrownBy(() -> defaults.withPollTimeout(Duration.ZERO))
+        assertThatThrownBy(() -> defaults.pollTimeout(Duration.ZERO))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("pollTimeout");
-        assertThatThrownBy(() -> defaults.withMetadataRefreshInterval(Duration.ofSeconds(-1)))
+        assertThatThrownBy(() -> defaults.metadataRefreshInterval(Duration.ofSeconds(-1)))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("metadataRefreshInterval");
     }
 }

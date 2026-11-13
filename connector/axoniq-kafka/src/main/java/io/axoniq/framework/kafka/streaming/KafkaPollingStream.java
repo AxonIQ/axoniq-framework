@@ -10,6 +10,7 @@ package io.axoniq.framework.kafka.streaming;
 
 import io.axoniq.framework.kafka.codec.DecodedRecord;
 import io.axoniq.framework.kafka.codec.KafkaEventCodec;
+import io.axoniq.framework.kafka.codec.UndecodableRecordSupport;
 import io.axoniq.framework.kafka.common.KafkaAxoniqAddon;
 import io.axoniq.framework.kafka.common.KafkaConnectorUtils;
 import io.axoniq.framework.kafka.common.KafkaResources;
@@ -255,7 +256,8 @@ class KafkaPollingStream<V> implements Runnable {
 
     private boolean handle(ConsumerRecord<String, V> record) {
         positions.put(new TopicPartition(record.topic(), record.partition()), record.offset() + 1);
-        Optional<DecodedRecord> decoded = configuration.undecodableRecordPolicy().decode(codec, record);
+        Optional<DecodedRecord> decoded =
+                UndecodableRecordSupport.decode(configuration.undecodableRecordPolicy(), codec, record);
         if (decoded.isEmpty()) {
             return false;
         }
@@ -279,7 +281,7 @@ class KafkaPollingStream<V> implements Runnable {
     private void skipUndeserializableRecord(RecordDeserializationException e) {
         // The consumer cannot move past a record it cannot deserialize, so the position is moved explicitly.
         TopicPartition partition = e.topicPartition();
-        configuration.undecodableRecordPolicy().handle(partition, e.offset(), e);
+        UndecodableRecordSupport.handle(configuration.undecodableRecordPolicy(), partition, e.offset(), e);
         positions.put(partition, e.offset() + 1);
         consumer.seek(partition, e.offset() + 1);
     }

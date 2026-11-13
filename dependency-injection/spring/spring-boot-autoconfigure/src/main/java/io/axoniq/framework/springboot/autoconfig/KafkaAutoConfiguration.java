@@ -53,8 +53,8 @@ import java.util.stream.Collectors;
  * <p>
  * Every sink under {@code axon.kafka.sinks} becomes a {@link KafkaEventSink}, registered as an {@link EventSink} under
  * the sink's name, so that components inject it with {@code @Qualifier("<sink>")}, while an unqualified
- * {@link EventSink} remains the application's own. Every source under {@code axon.kafka.streaming-sources} or
- * {@code axon.kafka.subscribing-sources} becomes a named event source that processors select with
+ * {@link EventSink} remains the application's own. Every source under {@code axon.kafka.streamable-sources} or
+ * {@code axon.kafka.subscribable-sources} becomes a named event source that processors select with
  * {@code axon.eventhandling.processors.<processor>.source=<source>}; a name used by more than one sink or source
  * fails the application context. Without sinks configured, nothing is published to Kafka. The connector uses the
  * plain Kafka clients and does not require Spring for Apache Kafka.
@@ -74,7 +74,7 @@ import java.util.stream.Collectors;
  *     <li>A {@link TopicResolver} or {@link RecordKeyResolver} bean qualified with a sink's name, for example with
  *     {@code @Qualifier("outbound")}, replaces the sink's {@code topic} or {@code record-key-metadata} setting, for
  *     topics or keys that properties cannot express.</li>
- *     <li>An {@link Executor} bean qualified with the name of a subscribing source processes that source's events,
+ *     <li>An {@link Executor} bean qualified with the name of a subscribable source processes that source's events,
  *     instead of virtual threads. The application owns that executor: the source does not shut it down.</li>
  *     <li>A {@link KafkaConnector} bean replaces the autoconfigured connector, and none of the {@code axon.kafka}
  *     properties are used. Declare that bean with return type {@link KafkaConnector}: a bean declared as a
@@ -96,8 +96,8 @@ public class KafkaAutoConfiguration {
 
     private static final Logger logger = LoggerFactory.getLogger(KafkaAutoConfiguration.class);
     private static final String SINKS = "axon.kafka.sinks.";
-    private static final String STREAMING_SOURCES = "axon.kafka.streaming-sources.";
-    private static final String SUBSCRIBING_SOURCES = "axon.kafka.subscribing-sources.";
+    private static final String STREAMABLE_SOURCES = "axon.kafka.streamable-sources.";
+    private static final String SUBSCRIBABLE_SOURCES = "axon.kafka.subscribable-sources.";
 
     /**
      * Builds the {@link KafkaConnector} registering the configured sinks and sources.
@@ -118,14 +118,14 @@ public class KafkaAutoConfiguration {
                 logger.warn("The axon.kafka.codec=legacy setting is not used: the application defines a "
                                     + "KafkaEventCodec bean, which encodes and decodes all records.");
             } else {
-                connector.withLegacyFormat();
+                connector.enableLegacyFormat();
             }
         }
         rejectDuplicateNames(properties);
         properties.getSinks().forEach((name, sink) -> registerSink(connector, beanFactory, name, sink));
-        properties.getStreamingSources().forEach((name, source) -> registerStreamingSource(connector, name, source));
-        properties.getSubscribingSources()
-                  .forEach((name, source) -> registerSubscribingSource(connector, beanFactory, name, source));
+        properties.getStreamableSources().forEach((name, source) -> registerStreamableSource(connector, name, source));
+        properties.getSubscribableSources()
+                  .forEach((name, source) -> registerSubscribableSource(connector, beanFactory, name, source));
         return connector;
     }
 
@@ -206,8 +206,11 @@ public class KafkaAutoConfiguration {
         connector.sink(name, topicResolver,
                        (config, configuration) -> configure(beanFactory, sink, recordKeyResolverBean, configuration));
         if (!sink.getExposeEvents().isEmpty()) {
+            String exposureProcessorName = sink.getExposureProcessorName();
             connector.exposeEvents(
-                    name + "-exposure",
+                    exposureProcessorName == null || exposureProcessorName.isBlank()
+                            ? name + "-exposure"
+                            : exposureProcessorName,
                     name,
                     sink.getExposeEvents().stream().map(QualifiedName::new).collect(Collectors.toSet()),
                     (config, processor) -> sink.isExposeFromBeginning()
@@ -221,21 +224,20 @@ public class KafkaAutoConfiguration {
                                                          KafkaProperties.Sink sink,
                                                          @Nullable String recordKeyResolverBean,
                                                          KafkaEventSinkConfiguration configuration) {
-        KafkaEventSinkConfiguration result =
-                configuration.withConfirmationMode(sink.getConfirmationMode())
-                             .withAckTimeout(sink.getAckTimeout())
-                             .withProducerProperties(Map.copyOf(sink.getProperties()));
+        configuration.confirmationMode(sink.getConfirmationMode())
+                     .ackTimeout(sink.getAckTimeout())
+                     .producerProperties(Map.copyOf(sink.getProperties()));
         String recordKeyMetadata = sink.getRecordKeyMetadata();
         if (recordKeyResolverBean != null) {
-            result = result.withRecordKeyResolver(beanFactory.getBean(recordKeyResolverBean, RecordKeyResolver.class));
+            configuration.recordKeyResolver(beanFactory.getBean(recordKeyResolverBean, RecordKeyResolver.class));
         } else if (recordKeyMetadata != null) {
-            result = result.withRecordKeyResolver(RecordKeyResolver.fromMetadata(recordKeyMetadata));
+            configuration.recordKeyResolver(RecordKeyResolver.fromMetadata(recordKeyMetadata));
         }
         String transactionalIdPrefix = sink.getTransactionalIdPrefix();
         if (transactionalIdPrefix != null) {
-            result = result.withTransactionalIdPrefix(transactionalIdPrefix);
+            configuration.transactionalIdPrefix(transactionalIdPrefix);
         }
-        return result;
+        return configuration;
     }
 
     /**
@@ -260,15 +262,19 @@ public class KafkaAutoConfiguration {
     /**
      * Rejects a name used for more than one sink or source, naming the properties that use it. The connector registers
      * every sink and source as a component under its name, and processors select their source by name.
+     * <p>
+     * The {@link KafkaConnector} rejects a duplicate name itself as well, but only by name, once the second sink or
+     * source is added; checking the properties first names every property that uses the name.
      */
     private static void rejectDuplicateNames(KafkaProperties properties) {
         Map<String, List<String>> propertiesByName = new TreeMap<>();
         properties.getSinks().keySet().forEach(
                 name -> propertiesByName.computeIfAbsent(name, n -> new ArrayList<>()).add(SINKS + name));
-        properties.getStreamingSources().keySet().forEach(
-                name -> propertiesByName.computeIfAbsent(name, n -> new ArrayList<>()).add(STREAMING_SOURCES + name));
-        properties.getSubscribingSources().keySet().forEach(
-                name -> propertiesByName.computeIfAbsent(name, n -> new ArrayList<>()).add(SUBSCRIBING_SOURCES + name));
+        properties.getStreamableSources().keySet().forEach(
+                name -> propertiesByName.computeIfAbsent(name, n -> new ArrayList<>()).add(STREAMABLE_SOURCES + name));
+        properties.getSubscribableSources().keySet().forEach(
+                name -> propertiesByName.computeIfAbsent(name, n -> new ArrayList<>())
+                                        .add(SUBSCRIBABLE_SOURCES + name));
         propertiesByName.forEach((name, configured) -> {
             if (configured.size() > 1) {
                 throw new AxonConfigurationException(
@@ -280,50 +286,50 @@ public class KafkaAutoConfiguration {
         });
     }
 
-    private static void registerStreamingSource(KafkaConnector connector,
-                                                String name,
-                                                KafkaProperties.StreamingSource source) {
+    private static void registerStreamableSource(KafkaConnector connector,
+                                                 String name,
+                                                 KafkaProperties.StreamableSource source) {
         TopicSubscription subscription =
-                subscription(name, STREAMING_SOURCES + name, source.getTopics(), source.getTopicPattern());
+                subscription(name, STREAMABLE_SOURCES + name, source.getTopics(), source.getTopicPattern());
         connector.streamableSource(name, subscription, (config, configuration) ->
-                configuration.withUndecodableRecordPolicy(source.getUndecodableRecordPolicy())
-                             .withRetentionGapPolicy(source.getRetentionGapPolicy())
-                             .withPollTimeout(source.getPollTimeout())
-                             .withBufferSize(source.getBufferSize())
-                             .withMetadataRefreshInterval(source.getMetadataRefreshInterval())
-                             .withConsumerProperties(Map.copyOf(source.getProperties()))
+                configuration.undecodableRecordPolicy(source.getUndecodableRecordPolicy())
+                             .retentionGapPolicy(source.getRetentionGapPolicy())
+                             .pollTimeout(source.getPollTimeout())
+                             .bufferSize(source.getBufferSize())
+                             .metadataRefreshInterval(source.getMetadataRefreshInterval())
+                             .consumerProperties(Map.copyOf(source.getProperties()))
         );
     }
 
-    private static void registerSubscribingSource(KafkaConnector connector,
-                                                  ConfigurableListableBeanFactory beanFactory,
-                                                  String name,
-                                                  KafkaProperties.SubscribingSource source) {
+    private static void registerSubscribableSource(KafkaConnector connector,
+                                                   ConfigurableListableBeanFactory beanFactory,
+                                                   String name,
+                                                   KafkaProperties.SubscribableSource source) {
         TopicSubscription subscription =
-                subscription(name, SUBSCRIBING_SOURCES + name, source.getTopics(), source.getTopicPattern());
+                subscription(name, SUBSCRIBABLE_SOURCES + name, source.getTopics(), source.getTopicPattern());
         String groupId = source.getGroupId();
         if (groupId == null || groupId.isBlank()) {
-            throw new AxonConfigurationException("Subscribing Kafka source [" + name + "] needs a consumer group: "
-                                                         + SUBSCRIBING_SOURCES + name + ".group-id.");
+            throw new AxonConfigurationException("Subscribable Kafka source [" + name + "] needs a consumer group: "
+                                                         + SUBSCRIBABLE_SOURCES + name + ".group-id.");
         }
         rejectAmbiguousOffsetReset(name, source);
         String executorBean = qualifiedBean(beanFactory, Executor.class, name);
         connector.subscribableSource(name, subscription, groupId, (config, configuration) -> {
             KafkaSubscribableEventSourceConfiguration result =
-                    configuration.withConsumerCount(source.getConsumerCount())
-                                 .withFailedRecordPolicy(source.getFailedRecordPolicy())
-                                 .withUndecodableRecordPolicy(source.getUndecodableRecordPolicy())
-                                 .withRetentionGapPolicy(source.getRetentionGapPolicy())
-                                 .withInitialPosition(source.getInitialPosition())
-                                 .withPollTimeout(source.getPollTimeout())
-                                 .withRetryBackoff(source.getRetryInitialBackoff(), source.getRetryMaxBackoff())
-                                 .withDeadLetterTopicSuffix(source.getDeadLetterTopicSuffix())
-                                 .withRevocationTimeout(source.getRevocationTimeout())
-                                 .withConsumerProperties(Map.copyOf(source.getProperties()))
-                                 .withProducerProperties(Map.copyOf(source.getProducerProperties()));
+                    configuration.consumerCount(source.getConsumerCount())
+                                 .failedRecordPolicy(source.getFailedRecordPolicy())
+                                 .undecodableRecordPolicy(source.getUndecodableRecordPolicy())
+                                 .retentionGapPolicy(source.getRetentionGapPolicy())
+                                 .initialPosition(source.getInitialPosition())
+                                 .pollTimeout(source.getPollTimeout())
+                                 .retryBackoff(source.getRetryInitialBackoff(), source.getRetryMaxBackoff())
+                                 .deadLetterTopicSuffix(source.getDeadLetterTopicSuffix())
+                                 .revocationTimeout(source.getRevocationTimeout())
+                                 .consumerProperties(Map.copyOf(source.getProperties()))
+                                 .producerProperties(Map.copyOf(source.getProducerProperties()));
             return executorBean == null
                     ? result
-                    : result.withExecutor(beanFactory.getBean(executorBean, Executor.class));
+                    : result.executor(beanFactory.getBean(executorBean, Executor.class));
         });
     }
 
@@ -331,7 +337,7 @@ public class KafkaAutoConfiguration {
      * Rejects an {@code auto.offset.reset} consumer setting next to a changed setting it replaces, as only one of them
      * can apply.
      */
-    private static void rejectAmbiguousOffsetReset(String name, KafkaProperties.SubscribingSource source) {
+    private static void rejectAmbiguousOffsetReset(String name, KafkaProperties.SubscribableSource source) {
         if (!source.getProperties().containsKey(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG)) {
             return;
         }
@@ -344,7 +350,7 @@ public class KafkaAutoConfiguration {
         }
         if (!replaced.isEmpty()) {
             throw new AxonConfigurationException(
-                    "Kafka source [" + name + "] sets " + SUBSCRIBING_SOURCES + name + ".properties."
+                    "Kafka source [" + name + "] sets " + SUBSCRIBABLE_SOURCES + name + ".properties."
                             + ConsumerConfig.AUTO_OFFSET_RESET_CONFIG + ", which replaces " + replaced + " with "
                             + "Kafka's own offset reset. Remove one or the other; prefer initial-position and "
                             + "retention-gap-policy."

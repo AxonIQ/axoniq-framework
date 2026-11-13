@@ -11,6 +11,7 @@ package io.axoniq.framework.kafka.subscribing;
 import io.axoniq.framework.kafka.codec.DecodedRecord;
 import io.axoniq.framework.kafka.codec.KafkaEventCodec;
 import io.axoniq.framework.kafka.codec.UndecodableRecordException;
+import io.axoniq.framework.kafka.codec.UndecodableRecordSupport;
 import io.axoniq.framework.kafka.common.KafkaAxoniqAddon;
 import io.axoniq.framework.kafka.common.KafkaConnectorUtils;
 import io.axoniq.framework.kafka.common.KafkaResources;
@@ -587,7 +588,7 @@ class GroupConsumer<V> implements Runnable {
         ConsumerRecord<String, V> record = records.get(index);
         Optional<DecodedRecord> decoded;
         try {
-            decoded = configuration.undecodableRecordPolicy().decode(codec, record);
+            decoded = UndecodableRecordSupport.decode(configuration.undecodableRecordPolicy(), codec, record);
         } catch (UndecodableRecordException rejected) {
             return CompletableFuture.completedFuture(
                     new BatchResult(batch, partition, records, index, Outcome.UNDECODABLE, rejected)
@@ -752,7 +753,7 @@ class GroupConsumer<V> implements Runnable {
         TopicPartition partition = e.topicPartition();
         long offset = e.offset();
         try {
-            configuration.undecodableRecordPolicy().handle(partition, offset, e);
+            UndecodableRecordSupport.handle(configuration.undecodableRecordPolicy(), partition, offset, e);
         } catch (UndecodableRecordException rejected) {
             if (!inFlight.containsKey(partition)) {
                 stopAt(partition, offset, rejected);

@@ -16,7 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Test class validating that the {@link ShutdownBudget} matches the time limits that the public documentation of the
- * subscribing Kafka event source states.
+ * subscribable Kafka event source states.
  *
  * @author Allard Buijze
  */

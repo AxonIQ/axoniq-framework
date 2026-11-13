@@ -40,7 +40,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 /**
- * Runs a Spring Boot application whose subscribing Kafka source stops consuming a partition, because its committed
+ * Runs a Spring Boot application whose subscribable Kafka source stops consuming a partition, because its committed
  * offset was lost to retention, and verifies that the Kafka connector's health indicator lists the partition while
  * reporting {@link Status#UP}. A {@link KafkaClientFactory} bean hands out Kafka's mock clients, so no broker is
  * needed.
@@ -51,8 +51,8 @@ import static org.awaitility.Awaitility.await;
         "axon.axonserver.enabled=false",
         "axon.postgresql.enabled=false",
         "spring.main.banner-mode=off",
-        "axon.kafka.subscribing-sources.parcels.topics=parcels",
-        "axon.kafka.subscribing-sources.parcels.group-id=billing",
+        "axon.kafka.subscribable-sources.parcels.topics=parcels",
+        "axon.kafka.subscribable-sources.parcels.group-id=billing",
         "axon.eventhandling.processors[io.axoniq.framework.springboot.kafka].mode=subscribing",
         "axon.eventhandling.processors[io.axoniq.framework.springboot.kafka].source=parcels"
 })
@@ -111,7 +111,7 @@ class KafkaConnectorHealthIndicatorStoppedPartitionTest {
 
         @Override
         public Admin createAdmin(Map<String, Object> properties) {
-            throw new UnsupportedOperationException("Not used by subscribing sources");
+            throw new UnsupportedOperationException("Not used by subscribable sources");
         }
     }
 

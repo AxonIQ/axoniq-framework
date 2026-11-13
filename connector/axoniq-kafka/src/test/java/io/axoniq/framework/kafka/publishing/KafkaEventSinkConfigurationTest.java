@@ -33,67 +33,75 @@ class KafkaEventSinkConfigurationTest {
                     .isInstanceOf(NullPointerException.class).hasMessageContaining("codec");
             assertThatThrownBy(() -> KafkaEventSinkConfiguration.create(CodecTestFixtures.defaultCodec(), null))
                     .isInstanceOf(NullPointerException.class).hasMessageContaining("topicResolver");
-            assertThatThrownBy(() -> defaults.withRecordKeyResolver(null))
+            assertThatThrownBy(() -> defaults.recordKeyResolver(null))
                     .isInstanceOf(NullPointerException.class).hasMessageContaining("recordKeyResolver");
-            assertThatThrownBy(() -> defaults.withConfirmationMode(null))
+            assertThatThrownBy(() -> defaults.confirmationMode(null))
                     .isInstanceOf(NullPointerException.class).hasMessageContaining("confirmationMode");
-            assertThatThrownBy(() -> defaults.withAckTimeout(null))
+            assertThatThrownBy(() -> defaults.ackTimeout(null))
                     .isInstanceOf(NullPointerException.class).hasMessageContaining("ackTimeout");
-            assertThatThrownBy(() -> defaults.withTransactionalIdPrefix(null))
+            assertThatThrownBy(() -> defaults.transactionalIdPrefix(null))
                     .isInstanceOf(NullPointerException.class).hasMessageContaining("transactionalIdPrefix");
-            assertThatThrownBy(() -> defaults.withProducerProperties(null))
+            assertThatThrownBy(() -> defaults.producerProperties(null))
                     .isInstanceOf(NullPointerException.class).hasMessageContaining("producerProperties");
-            assertThatThrownBy(() -> defaults.withCommitExecutor(null))
+            assertThatThrownBy(() -> defaults.commitExecutor(null))
                     .isInstanceOf(NullPointerException.class).hasMessageContaining("commitExecutor");
         }
 
         @Test
         void rejectsANonPositiveAcknowledgementTimeout() {
             // when / then
-            assertThatThrownBy(() -> defaults.withAckTimeout(Duration.ZERO))
+            assertThatThrownBy(() -> defaults.ackTimeout(Duration.ZERO))
                     .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("ackTimeout");
-            assertThatThrownBy(() -> defaults.withAckTimeout(Duration.ofSeconds(-1)))
+            assertThatThrownBy(() -> defaults.ackTimeout(Duration.ofSeconds(-1)))
                     .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("ackTimeout");
         }
 
         @Test
         void rejectsABlankTransactionalIdentifierPrefix() {
             // when / then
-            assertThatThrownBy(() -> defaults.withTransactionalIdPrefix(" "))
+            assertThatThrownBy(() -> defaults.transactionalIdPrefix(" "))
                     .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("transactionalIdPrefix");
         }
 
         @Test
         void rejectsATransactionalIdentifierInTheProducerProperties() {
             // when / then - the sink sets the transactional identifiers of its producers itself
-            assertThatThrownBy(() -> defaults.withProducerProperties(
+            assertThatThrownBy(() -> defaults.producerProperties(
                     Map.of(ProducerConfig.TRANSACTIONAL_ID_CONFIG, "parcels-1")
             )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("transactional.id");
         }
     }
 
     @Nested
-    class Copies {
+    class Settings {
 
         @Test
-        void withMethodsLeaveTheOriginalUnchanged() {
+        void fluentSettersChangeAndReturnTheConfiguration() {
             // given
             Executor executor = Runnable::run;
 
             // when
-            KafkaEventSinkConfiguration changed = defaults.withConfirmationMode(ConfirmationMode.TRANSACTIONAL)
-                                                          .withTransactionalIdPrefix("parcels-1-")
-                                                          .withCommitExecutor(executor)
-                                                          .withProducerProperties(Map.of("linger.ms", 5));
+            KafkaEventSinkConfiguration changed = defaults.confirmationMode(ConfirmationMode.TRANSACTIONAL)
+                                                          .transactionalIdPrefix("parcels-1-")
+                                                          .commitExecutor(executor)
+                                                          .producerProperties(Map.of("linger.ms", 5));
 
             // then
-            assertThat(defaults.confirmationMode()).isEqualTo(ConfirmationMode.WAIT_FOR_ACK);
-            assertThat(defaults.transactionalIdPrefix()).isNull();
-            assertThat(defaults.commitExecutor()).isNull();
+            assertThat(changed).isSameAs(defaults);
             assertThat(changed.confirmationMode()).isEqualTo(ConfirmationMode.TRANSACTIONAL);
             assertThat(changed.transactionalIdPrefix()).isEqualTo("parcels-1-");
             assertThat(changed.commitExecutor()).isSameAs(executor);
             assertThat(changed.producerProperties()).containsEntry("linger.ms", 5);
+        }
+
+        @Test
+        void startsWithTheDefaults() {
+            // when / then
+            assertThat(defaults.confirmationMode()).isEqualTo(KafkaEventSinkConfiguration.DEFAULT_CONFIRMATION_MODE);
+            assertThat(defaults.ackTimeout()).isEqualTo(KafkaEventSinkConfiguration.DEFAULT_ACK_TIMEOUT);
+            assertThat(defaults.transactionalIdPrefix()).isNull();
+            assertThat(defaults.commitExecutor()).isNull();
+            assertThat(defaults.producerProperties()).isEmpty();
         }
     }
 }

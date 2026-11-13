@@ -13,7 +13,7 @@ package io.axoniq.framework.kafka.subscribing;
  * <p>
  * The initial position is independent of the {@link io.axoniq.framework.kafka.common.RetentionGapPolicy}, which
  * decides what happens when a committed offset no longer exists. Configure it with
- * {@link KafkaSubscribableEventSourceConfiguration#withInitialPosition(InitialPosition)}.
+ * {@link KafkaSubscribableEventSourceConfiguration#initialPosition(InitialPosition)}.
  *
  * @author Allard Buijze
  * @since 5.5.0

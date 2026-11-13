@@ -30,7 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 /**
- * Runs a Spring Boot application whose subscribing Kafka source cannot create its consumers, because one of its
+ * Runs a Spring Boot application whose subscribable Kafka source cannot create its consumers, because one of its
  * consumer settings is invalid, and verifies that the Kafka connector's health indicator reports it. Creating a
  * consumer validates its settings before it connects, so no broker is needed.
  *
@@ -40,11 +40,11 @@ import static org.awaitility.Awaitility.await;
         "axon.axonserver.enabled=false",
         "axon.postgresql.enabled=false",
         "spring.main.banner-mode=off",
-        "axon.kafka.subscribing-sources.parcels.topics=parcels",
-        "axon.kafka.subscribing-sources.parcels.group-id=billing",
-        "axon.kafka.subscribing-sources.parcels.properties.session.timeout.ms=not-a-number",
-        "axon.kafka.subscribing-sources.unused.topics=parcels",
-        "axon.kafka.subscribing-sources.unused.group-id=auditing",
+        "axon.kafka.subscribable-sources.parcels.topics=parcels",
+        "axon.kafka.subscribable-sources.parcels.group-id=billing",
+        "axon.kafka.subscribable-sources.parcels.properties.session.timeout.ms=not-a-number",
+        "axon.kafka.subscribable-sources.unused.topics=parcels",
+        "axon.kafka.subscribable-sources.unused.group-id=auditing",
         "axon.eventhandling.processors[io.axoniq.framework.springboot.kafka].mode=subscribing",
         "axon.eventhandling.processors[io.axoniq.framework.springboot.kafka].source=parcels"
 })

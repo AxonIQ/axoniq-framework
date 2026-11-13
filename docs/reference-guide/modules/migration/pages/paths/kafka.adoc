@@ -105,7 +105,7 @@ The `TRANSACTIONAL` mode now commits one Kafka transaction per processing contex
 |`axon.kafka.sinks.<sink>.properties.*`
 
 |`axon.kafka.consumer.*`, `axon.kafka.fetcher.*`
-|`axon.kafka.streaming-sources.<source>.*` or `axon.kafka.subscribing-sources.<source>.*`
+|`axon.kafka.streamable-sources.<source>.*` or `axon.kafka.subscribable-sources.<source>.*`
 
 |`axon.kafka.message-converter-mode=cloud_event`
 |A `KafkaEventCodec` bean with the `CloudEventKafkaEventCodec`
@@ -116,7 +116,7 @@ Processors select a source by name with `axon.eventhandling.processors.<processo
 [#step-mixed-fleets]
 == Share topics with Axon Framework 4 applications
 
-While some applications still run on Axon Framework 4, configure the legacy format: `KafkaConnector.withLegacyFormat()`, or `axon.kafka.codec=legacy` in Spring Boot.
+While some applications still run on Axon Framework 4, configure the legacy format: `KafkaConnector.enableLegacyFormat()`, or `axon.kafka.codec=legacy` in Spring Boot.
 Records then carry the headers of both formats, and records that only carry the extension's headers are read as well.
 The aggregate headers of those records become the aggregate information of the event's processing context, so that sequencing per aggregate keeps working.
 

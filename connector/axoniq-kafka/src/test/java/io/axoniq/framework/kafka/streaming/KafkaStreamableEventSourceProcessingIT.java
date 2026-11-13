@@ -206,7 +206,7 @@ class KafkaStreamableEventSourceProcessingIT {
             KafkaStreamableEventSource source = new KafkaStreamableEventSource(
                     KafkaTestBroker.clientFactory(),
                     KafkaStreamableEventSourceConfiguration.create(codec, TopicSubscription.topics(topic))
-                                                          .withMetadataRefreshInterval(Duration.ofMillis(200))
+                                                          .metadataRefreshInterval(Duration.ofMillis(200))
             );
             cleanup.add(() -> source.shutdown().orTimeout(30, TimeUnit.SECONDS).join());
             publish("a", 0, 5);
@@ -544,8 +544,8 @@ class KafkaStreamableEventSourceProcessingIT {
             KafkaEventSink sink = new KafkaEventSink(
                     KafkaTestBroker.clientFactory(),
                     KafkaEventSinkConfiguration.create(codec, TopicResolver.fixed(outboundTopic))
-                                               .withConfirmationMode(mode)
-                                               .withTransactionalIdPrefix(outboundTopic + "-")
+                                               .confirmationMode(mode)
+                                               .transactionalIdPrefix(outboundTopic + "-")
             );
             cleanup.add(() -> sink.shutdown().orTimeout(30, TimeUnit.SECONDS).join());
             return sink;

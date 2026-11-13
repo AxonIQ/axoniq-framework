@@ -22,8 +22,8 @@ import java.util.Map;
  * warnings about configured settings they do not use.
  * <p>
  * Both kinds of source disable automatic commits, and read with {@code isolation.level=read_committed} unless their
- * own consumer properties set another level. A {@link #forStreaming(Map) streaming source} removes any
- * {@code group.id} and always sets {@code auto.offset.reset=none}. A {@link #forGroup(Map, String) subscribing source}
+ * own consumer properties set another level. A {@link #forStreaming(Map) streamable source} removes any
+ * {@code group.id} and always sets {@code auto.offset.reset=none}. A {@link #forGroup(Map, String) subscribable source}
  * sets its configured group and {@code auto.offset.reset=none}, unless its properties set an offset reset.
  * <p>
  * Internal, because these settings are implementation details of the sources that their public documentation
@@ -44,7 +44,7 @@ public final class ConsumerSettings {
     }
 
     /**
-     * Returns the settings of a consumer of a streaming source: the given {@code properties}, without a group
+     * Returns the settings of a consumer of a streamable source: the given {@code properties}, without a group
      * identifier, without automatic commits and offset reset, and reading committed records unless configured
      * otherwise.
      *
@@ -61,7 +61,7 @@ public final class ConsumerSettings {
     }
 
     /**
-     * Returns the settings of a consumer of a subscribing source: the given {@code properties}, with the given
+     * Returns the settings of a consumer of a subscribable source: the given {@code properties}, with the given
      * {@code groupId}, without automatic commits, without offset reset and reading committed records unless
      * configured otherwise.
      *
@@ -92,7 +92,7 @@ public final class ConsumerSettings {
 
     /**
      * Logs a warning to the given {@code logger} about the settings among the given {@code properties} that a
-     * streaming source does not use: a group identifier, automatic commits and an offset reset.
+     * streamable source does not use: a group identifier, automatic commits and an offset reset.
      *
      * @param properties the consumer properties configured for the source
      * @param logger     the logger of the source
@@ -119,7 +119,7 @@ public final class ConsumerSettings {
 
     /**
      * Logs warnings to the given {@code logger} about the settings among the given {@code properties} that a
-     * subscribing source for the given {@code groupId} does not use: another group identifier and automatic commits.
+     * subscribable source for the given {@code groupId} does not use: another group identifier and automatic commits.
      *
      * @param properties the consumer properties configured for the source
      * @param groupId    the consumer group the source joins

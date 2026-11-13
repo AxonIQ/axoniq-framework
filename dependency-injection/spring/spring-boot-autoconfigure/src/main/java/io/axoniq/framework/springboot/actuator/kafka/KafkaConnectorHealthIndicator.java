@@ -79,7 +79,6 @@ public class KafkaConnectorHealthIndicator extends AbstractHealthIndicator {
                     details.put("status", "FAILED");
                     details.put("error", describe(failure.cause()));
                 }
-                default -> details.put("status", source.getValue().toString());
             }
             sources.put(source.getKey(), details);
         }

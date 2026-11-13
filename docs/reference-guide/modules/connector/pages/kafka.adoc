@@ -73,9 +73,8 @@ Inject the qualified sink into the handling component instead, as shown above.
 include::example$connector/kafka/ParcelPublisher.java[tag=publisher,indent=0]
 ----
 
-`EventSinks.publishPayloads` takes payloads, and resolves their message type with the given `MessageTypeResolver`, typically the application's own, which a handler receives as a parameter. The `@Event` annotation on a payload class then decides the name and version of the published event.
-It works with any `EventSink`.
-To publish with metadata, build an `EventMessage` whose type comes from that same `MessageTypeResolver`, and pass it to `publish` or `publishPayloads`.
+A `DefaultEventGateway` in front of the sink takes payloads, and resolves their message type with the given `MessageTypeResolver`, typically the application's own, which a handler receives as a parameter. The `@Event` annotation on a payload class then decides the name and version of the published event.
+To publish with metadata, build an `EventMessage` whose type comes from that same `MessageTypeResolver`, and pass it to the gateway or to the sink's `publish`.
 Do not derive a `MessageType` from the payload class yourself: that ignores `@Event`, and consumers that expect the annotated type never receive the event.
 
 For every event, the sink resolves the topic with its `TopicResolver`.
@@ -127,7 +126,7 @@ How long sending, and beginning or committing a Kafka transaction, may block is 
 A commit that times out is ambiguous: the transaction may still commit on the broker.
 The processing context fails anyway, so a processor that retries it may publish the events twice.
 Committing a Kafka transaction blocks the thread that commits the processing context until the broker answers.
-To free that thread, give the sink an executor for its commits with `withCommitExecutor`, for example `Executors.newVirtualThreadPerTaskExecutor()`.
+To free that thread, give the sink an executor for its commits with `commitExecutor`, for example `Executors.newVirtualThreadPerTaskExecutor()`.
 
 Kafka fences off a producer when another one initializes with the same transactional identifier.
 A sink numbers the transactional identifiers of its producers from its prefix, and reuses the lowest free number first.
@@ -167,9 +166,8 @@ To publish the events stored before as well, pass a customization of the process
 
 [source,java]
 ----
-connector.exposeEvents("parcel-exposure", "outbound",
-                       (config, processor) -> processor.initialToken(source -> source.firstToken(null)),
-                       ParcelDispatched.class);
+connector.exposeEvents("parcel-exposure", "outbound", List.of(ParcelDispatched.class),
+                       (config, processor) -> processor.initialToken(source -> source.firstToken(null)));
 ----
 
 The processor cannot be reset, because a replay would publish every event again.
@@ -258,7 +256,7 @@ A position beyond the end of a partition always fails the event stream, whatever
 Reset the processor to read such a topic anew.
 
 The source reads with `isolation.level=read_committed`: records of aborted Kafka transactions are skipped, and reading stops before the records of open ones.
-To read uncommitted records, set `isolation.level` in the source's own consumer properties, with `withConsumerProperties` or the source's `properties.isolation.level` property in Spring Boot.
+To read uncommitted records, set `isolation.level` in the source's own consumer properties, with `consumerProperties` or the source's `properties.isolation.level` property in Spring Boot.
 An `isolation.level` in the settings for all clients, given to `KafkaConnector.create` or under `axon.kafka.properties`, does not change it: the source's default takes precedence over those.
 `firstToken`, `latestToken` and `tokenAt` use the same isolation level.
 
@@ -288,14 +286,14 @@ A slow handler does not get its consumer evicted from the group: while the event
 
 The source processes events on virtual threads.
 On JDK 21 to 23, a virtual thread that blocks inside `synchronized` code, as some JDBC drivers and other libraries do, pins the platform thread that carries it; with more such partitions busy than there are processor cores, processing stalls.
-To process events on threads of your choice instead, give the source an executor with `withExecutor(executor)`, or, in Spring Boot, define an `Executor` bean qualified with the source's name, for example `@Qualifier("parcel-group")`.
+To process events on threads of your choice instead, give the source an executor with `executor(executor)`, or, in Spring Boot, define an `Executor` bean qualified with the source's name, for example `@Qualifier("parcel-group")`.
 The application owns that executor: the source does not shut it down when it stops.
 An executor with fewer threads than the partitions a consumer processes at once makes partitions wait for each other.
 A record whose task the executor rejects, for example because its queue is full, is retried after the retry backoff, without applying the failed-record policy, as its event never ran.
 The executor must run every task it is given, or reject it by throwing a `RejectedExecutionException`: one that discards tasks silently, such as a `ThreadPoolExecutor` with `DiscardPolicy` or `DiscardOldestPolicy`, leaves the record's partition paused, without reporting it as stopped, until Kafka assigns the partition anew.
 
 The source reads with `isolation.level=read_committed`: records of aborted Kafka transactions are skipped, and consumption stops before the records of open ones.
-To read uncommitted records, set `isolation.level` in the source's own consumer properties, with `withConsumerProperties` or the source's `properties.isolation.level` property in Spring Boot.
+To read uncommitted records, set `isolation.level` in the source's own consumer properties, with `consumerProperties` or the source's `properties.isolation.level` property in Spring Boot.
 An `isolation.level` in the settings for all clients, given to `KafkaConnector.create` or under `axon.kafka.properties`, does not change it: the source's default takes precedence over those.
 
 A source belongs to one processor.
@@ -365,7 +363,7 @@ A consumer that fails unexpectedly, for example because the broker is unreachabl
 A failure that retrying cannot resolve, such as invalid client settings or failed authentication or authorization, stops all consumers of the source instead, also with several consumers per instance: the source logs the failure once, as an error, and reports it through its status, see <<source_status>>.
 
 A new consumer group starts at the earliest record of every partition, and so does a partition that is added to a topic later.
-To process only the records published from then on, set the initial position to `LATEST`, with `withInitialPosition(InitialPosition.LATEST)` or `axon.kafka.subscribing-sources.<source>.initial-position=latest`.
+To process only the records published from then on, set the initial position to `LATEST`, with `initialPosition(InitialPosition.LATEST)` or `axon.kafka.subscribable-sources.<source>.initial-position=latest`.
 A partition added to a topic later then also starts at its end, once the group first picks it up, so records published to it before then are not processed.
 The source commits that end position right away, so a rebalance or restart before the first record arrives does not skip the records published in the meantime.
 A group that resumes continues from its committed offsets, whatever the initial position.
@@ -424,7 +422,7 @@ A running source may still not progress on single partitions.
 A partition leaves the list once it progresses again, or once Kafka assigns it to another consumer, which then reports it.
 Each application instance reports the partitions its own consumers own.
 
-`KafkaSourceStatus` is not sealed: a `switch` over it needs a `default` branch.
+`KafkaSourceStatus` is sealed: a `switch` over `Running`, `Stopped` and `Failed` covers every status, without a `default` branch.
 
 In Spring Boot, with Spring Boot Actuator on the classpath, the `kafkaConnector` health indicator reports `DOWN` while a subscribable source has failed, with the status of every source and the cause of each failure in its details, and `UP` otherwise.
 The details of a running source also list its stopped partitions.
@@ -531,7 +529,7 @@ A transactional sink gives each of its producers an identifier of its own, from 
 
 With Spring Boot, the connector is configured with properties under `axon.kafka`.
 Every sink becomes a `KafkaEventSink`, registered as an `EventSink` that components inject with `@Qualifier("<sink>")`.
-Every source under `axon.kafka.streaming-sources` becomes a source for pooled streaming processors, and every source under `axon.kafka.subscribing-sources` one for subscribing processors, which a processor selects with its `source` property.
+Every source under `axon.kafka.streamable-sources` becomes a source for pooled streaming processors, and every source under `axon.kafka.subscribable-sources` one for subscribing processors, which a processor selects with its `source` property.
 For example:
 
 [source,text]
@@ -544,12 +542,12 @@ axon.kafka.sinks.outbound.record-key-metadata=parcelId
 axon.kafka.sinks.outbound.confirmation-mode=transactional
 axon.kafka.sinks.outbound.transactional-id-prefix=shipping-1-
 
-axon.kafka.streaming-sources.parcel-stream.topics=parcels
+axon.kafka.streamable-sources.parcel-stream.topics=parcels
 
-axon.kafka.subscribing-sources.parcel-group.topics=parcels
-axon.kafka.subscribing-sources.parcel-group.group-id=billing
-axon.kafka.subscribing-sources.parcel-group.consumer-count=4
-axon.kafka.subscribing-sources.parcel-group.failed-record-policy=dead-letter-topic
+axon.kafka.subscribable-sources.parcel-group.topics=parcels
+axon.kafka.subscribable-sources.parcel-group.group-id=billing
+axon.kafka.subscribable-sources.parcel-group.consumer-count=4
+axon.kafka.subscribable-sources.parcel-group.failed-record-policy=dead-letter-topic
 
 axon.eventhandling.processors.parcel-projection.source=parcel-stream
 axon.eventhandling.processors.billing.mode=subscribing
@@ -612,105 +610,109 @@ Set `axon.kafka.enabled=false` to disable it.
 
 |`axon.kafka.sinks.<sink>.expose-events`
 |
-|The qualified names of the events to publish as they are, through a processor named `<sink>-exposure`, such as `parcels.ParcelDispatched`. These are event names, not class names: the name an `@Event` annotation gives, or the class name for a payload class without one.
+|The qualified names of the events to publish as they are, through the exposure processor, such as `parcels.ParcelDispatched`. These are event names, not class names: the name an `@Event` annotation gives, or the class name for a payload class without one.
 
 |`axon.kafka.sinks.<sink>.expose-from-beginning`
 |`false`
 |Whether the exposure processor starts at the beginning of the event store, rather than at its end, the first time it starts.
 
+|`axon.kafka.sinks.<sink>.exposure-processor-name`
+|`<sink>-exposure`
+|The name of the exposure processor, which also names the position it stores in the token store.
+
 |`axon.kafka.sinks.<sink>.properties.*`
 |
 |Producer settings for this sink.
 
-|`axon.kafka.streaming-sources.<source>.topics`
+|`axon.kafka.streamable-sources.<source>.topics`
 |
 |The topics to read. Either this or `topic-pattern` is required; setting both fails the application context.
 
-|`axon.kafka.streaming-sources.<source>.topic-pattern`
+|`axon.kafka.streamable-sources.<source>.topic-pattern`
 |
 |A regular expression matching the names of the topics to read. The source reads every matching topic, dead-letter topics included.
 
-|`axon.kafka.streaming-sources.<source>.undecodable-record-policy`
+|`axon.kafka.streamable-sources.<source>.undecodable-record-policy`
 |`skip-and-log`
 |What the source does with records that carry no event: `skip-and-log` or `fail`.
 
-|`axon.kafka.streaming-sources.<source>.retention-gap-policy`
+|`axon.kafka.streamable-sources.<source>.retention-gap-policy`
 |`fail`
 |What the source does when Kafka deleted the records at its position: `fail` or `reset-to-earliest`.
 
-|`axon.kafka.streaming-sources.<source>.poll-timeout`
+|`axon.kafka.streamable-sources.<source>.poll-timeout`
 |`500ms`
 |The longest time a single poll waits for records.
 
-|`axon.kafka.streaming-sources.<source>.buffer-size`
+|`axon.kafka.streamable-sources.<source>.buffer-size`
 |`1024`
 |The number of events buffered between the consumer and the processor.
 
-|`axon.kafka.streaming-sources.<source>.metadata-refresh-interval`
+|`axon.kafka.streamable-sources.<source>.metadata-refresh-interval`
 |`30s`
 |How often the source looks for new partitions, and for new topics matching its pattern. A source with named topics describes only those; one with a topic pattern lists all topics of the cluster. Looking up partitions never creates topics.
 
-|`axon.kafka.streaming-sources.<source>.properties.*`
+|`axon.kafka.streamable-sources.<source>.properties.*`
 |
 |Consumer settings for this source.
 
-|`axon.kafka.subscribing-sources.<source>.topics`
+|`axon.kafka.subscribable-sources.<source>.topics`
 |
 |The topics to consume. Either this or `topic-pattern` is required; setting both fails the application context.
 
-|`axon.kafka.subscribing-sources.<source>.topic-pattern`
+|`axon.kafka.subscribable-sources.<source>.topic-pattern`
 |
 |A regular expression matching the names of the topics to consume. The source leaves out the topics whose names end in its dead-letter topic suffix.
 
-|`axon.kafka.subscribing-sources.<source>.group-id`
+|`axon.kafka.subscribable-sources.<source>.group-id`
 |
 |Required: the consumer group to join.
 
-|`axon.kafka.subscribing-sources.<source>.consumer-count`
+|`axon.kafka.subscribable-sources.<source>.consumer-count`
 |`1`
 |The number of consumers each application instance runs in the group.
 
-|`axon.kafka.subscribing-sources.<source>.failed-record-policy`
+|`axon.kafka.subscribable-sources.<source>.failed-record-policy`
 |`retry`
 |`retry`, `skip` or `dead-letter-topic`.
 
-|`axon.kafka.subscribing-sources.<source>.undecodable-record-policy`
+|`axon.kafka.subscribable-sources.<source>.undecodable-record-policy`
 |`skip-and-log`
 |What the source does with records that carry no event: `skip-and-log` or `fail`.
 
-|`axon.kafka.subscribing-sources.<source>.initial-position`
+|`axon.kafka.subscribable-sources.<source>.initial-position`
 |`earliest`
 |Where the source starts a partition for which its consumer group has no committed offset, such as every partition of a new group: `earliest` or `latest`.
 
-|`axon.kafka.subscribing-sources.<source>.retention-gap-policy`
+|`axon.kafka.subscribable-sources.<source>.retention-gap-policy`
 |`fail`
 |What the source does when Kafka deleted the records at its committed offset: `fail` or `reset-to-earliest`.
 
-|`axon.kafka.subscribing-sources.<source>.poll-timeout`
+|`axon.kafka.subscribable-sources.<source>.poll-timeout`
 |`100ms`
 |The longest time a single poll waits for records.
 
-|`axon.kafka.subscribing-sources.<source>.retry-initial-backoff`
+|`axon.kafka.subscribable-sources.<source>.retry-initial-backoff`
 |`100ms`
 |The delay before the first retry of a failed record. Must not exceed `retry-max-backoff`.
 
-|`axon.kafka.subscribing-sources.<source>.retry-max-backoff`
+|`axon.kafka.subscribable-sources.<source>.retry-max-backoff`
 |`30s`
 |The longest delay between retries of a failed record.
 
-|`axon.kafka.subscribing-sources.<source>.dead-letter-topic-suffix`
+|`axon.kafka.subscribable-sources.<source>.dead-letter-topic-suffix`
 |`.DLT`
 |The suffix that names a topic's dead-letter topic.
 
-|`axon.kafka.subscribing-sources.<source>.revocation-timeout`
+|`axon.kafka.subscribable-sources.<source>.revocation-timeout`
 |`10s`
 |How long the source waits for events in progress when Kafka takes partitions away, or when it stops. Above 15 seconds, also raise `spring.lifecycle.timeout-per-shutdown-phase`.
 
-|`axon.kafka.subscribing-sources.<source>.properties.*`
+|`axon.kafka.subscribable-sources.<source>.properties.*`
 |
 |Consumer settings for this source.
 
-|`axon.kafka.subscribing-sources.<source>.producer-properties.*`
+|`axon.kafka.subscribable-sources.<source>.producer-properties.*`
 |
 |Settings of the producer that writes to dead-letter topics.
 |===
@@ -720,7 +722,7 @@ Beans of the application take part as well:
 * A `KafkaClientFactory` bean creates all Kafka clients. `axon.kafka.bootstrap-servers`, `axon.kafka.client-id` and `axon.kafka.properties` are then not used, and a warning says so when they are set.
 * A `KafkaEventCodec` bean replaces the default codec. `axon.kafka.codec` is then not used, and a warning says so when it is set to `legacy`. Several codec beans fail the application at startup, unless one of them is `@Primary`.
 * A `TopicResolver` or `RecordKeyResolver` bean qualified with a sink's name, for example `@Qualifier("outbound")`, replaces the sink's `topic` or `record-key-metadata` property, for topics or keys that properties cannot express.
-* An `Executor` bean qualified with the name of a subscribing source processes that source's events, instead of virtual threads. The source does not shut it down.
+* An `Executor` bean qualified with the name of a subscribable source processes that source's events, instead of virtual threads. The source does not shut it down.
 * A `KafkaConnector` bean replaces the autoconfigured connector, and none of the `axon.kafka` properties are used. Declare that bean with return type `KafkaConnector`; declared as a `ConfigurationEnhancer`, it is not recognized, and the autoconfigured connector is registered as well.
 
 [#wire_format]

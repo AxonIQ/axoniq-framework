@@ -9,7 +9,8 @@
 - in framework code and components: the application's `MessageTypeResolver` component
   (`config.getComponent(MessageTypeResolver.class)`), or a resolver passed in through configuration;
 - in handlers: inject `MessageTypeResolver` as a parameter, or use an API that resolves for you
-  (`EventGateway.publish(...)`, `EventSinks.publishPayloads(sink, context, typeResolver, payloads...)`);
+  (`EventGateway.publish(...)`, or `new DefaultEventGateway(sink, typeResolver).publish(context, payloads...)` for
+  a specific `EventSink`);
 - in tests that need a typed message for an annotated payload: `new AnnotationMessageTypeResolver().resolveOrThrow(payload)`.
 
 APIs that accept event or message types should accept payload classes and resolve them, rather than (only) asking the

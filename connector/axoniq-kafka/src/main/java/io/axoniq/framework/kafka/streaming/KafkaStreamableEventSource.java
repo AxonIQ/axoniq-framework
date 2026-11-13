@@ -59,7 +59,7 @@ import java.util.concurrent.TimeUnit;
  * one in the {@link KafkaClientFactory}'s shared settings does not change this. Tokens from
  * {@link #latestToken(ProcessingContext)} and {@link #tokenAt(Instant, ProcessingContext)} use the same level. Open
  * streams look for new partitions, and new topics matching a pattern, every
- * {@link KafkaStreamableEventSourceConfiguration#withMetadataRefreshInterval(Duration) metadata refresh interval}.
+ * {@link KafkaStreamableEventSourceConfiguration#metadataRefreshInterval(Duration) metadata refresh interval}.
  * Looking up partitions never creates topics.
  * <p>
  * Every event's context carries the {@link io.axoniq.framework.kafka.common.KafkaResources} of the record it came from.

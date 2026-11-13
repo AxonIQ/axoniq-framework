@@ -23,7 +23,7 @@ import java.util.Optional;
 import static io.axoniq.framework.kafka.utils.ConsumedRecords.foreign;
 import static org.assertj.core.api.Assertions.*;
 
-class UndecodableRecordPolicyTest {
+class UndecodableRecordSupportTest {
 
     private final ConsumerRecord<String, byte[]> record = foreign("parcels", 2, 17, "key", "not an event".getBytes());
     private final KafkaEventCodec<byte[]> carryingNoEvent =
@@ -40,7 +40,8 @@ class UndecodableRecordPolicyTest {
                     CodecTestFixtures.decodingWith(CodecTestFixtures.defaultCodec(), r -> Optional.of(expected));
 
             // when
-            Optional<DecodedRecord> decoded = UndecodableRecordPolicy.FAIL.decode(codec, record);
+            Optional<DecodedRecord> decoded =
+                    UndecodableRecordSupport.decode(UndecodableRecordPolicy.FAIL, codec, record);
 
             // then
             assertThat(decoded).contains(expected);
@@ -70,7 +71,8 @@ class UndecodableRecordPolicyTest {
         @Test
         void logsWarningNamingTheRecordPosition() {
             // when
-            Optional<DecodedRecord> decoded = UndecodableRecordPolicy.SKIP_AND_LOG.decode(carryingNoEvent, record);
+            Optional<DecodedRecord> decoded =
+                    UndecodableRecordSupport.decode(UndecodableRecordPolicy.SKIP_AND_LOG, carryingNoEvent, record);
 
             // then
             assertThat(decoded).isEmpty();
@@ -87,8 +89,10 @@ class UndecodableRecordPolicyTest {
             UndecodableRecordException cause = new UndecodableRecordException("bad timestamp");
 
             // when
-            Optional<DecodedRecord> decoded = UndecodableRecordPolicy.SKIP_AND_LOG.decode(
-                    CodecTestFixtures.failingAt(CodecTestFixtures.defaultCodec(), 17, cause), record
+            Optional<DecodedRecord> decoded = UndecodableRecordSupport.decode(
+                    UndecodableRecordPolicy.SKIP_AND_LOG,
+                    CodecTestFixtures.failingAt(CodecTestFixtures.defaultCodec(), 17, cause),
+                    record
             );
 
             // then
@@ -107,7 +111,8 @@ class UndecodableRecordPolicyTest {
         @Test
         void failRejectsTheRecord() {
             // when / then
-            assertThatThrownBy(() -> UndecodableRecordPolicy.FAIL.decode(carryingNoEvent, record))
+            assertThatThrownBy(() -> UndecodableRecordSupport.decode(
+                    UndecodableRecordPolicy.FAIL, carryingNoEvent, record))
                     .isInstanceOf(UndecodableRecordException.class)
                     .hasMessageContaining("[17]")
                     .hasMessageContaining("[parcels]");
@@ -119,8 +124,8 @@ class UndecodableRecordPolicyTest {
             IllegalStateException cause = new IllegalStateException("cannot deserialize");
 
             // when / then
-            assertThatThrownBy(() -> UndecodableRecordPolicy.FAIL.handle(
-                    new TopicPartition("parcels", 2), 17, cause))
+            assertThatThrownBy(() -> UndecodableRecordSupport.handle(
+                    UndecodableRecordPolicy.FAIL, new TopicPartition("parcels", 2), 17, cause))
                     .isInstanceOf(UndecodableRecordException.class)
                     .hasMessageContaining("[17]")
                     .hasCause(cause);

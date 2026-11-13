@@ -37,19 +37,19 @@ class KafkaSubscribableEventSourceConfigurationTest {
         assertThatThrownBy(() -> KafkaSubscribableEventSourceConfiguration.create(
                 CodecTestFixtures.defaultCodec(), TopicSubscription.topics("parcels"), null
         )).isInstanceOf(NullPointerException.class).hasMessageContaining("groupId");
-        assertThatThrownBy(() -> defaults.withFailedRecordPolicy(null))
+        assertThatThrownBy(() -> defaults.failedRecordPolicy(null))
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("failedRecordPolicy");
-        assertThatThrownBy(() -> defaults.withUndecodableRecordPolicy(null))
+        assertThatThrownBy(() -> defaults.undecodableRecordPolicy(null))
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("undecodableRecordPolicy");
-        assertThatThrownBy(() -> defaults.withInitialPosition(null))
+        assertThatThrownBy(() -> defaults.initialPosition(null))
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("initialPosition");
-        assertThatThrownBy(() -> defaults.withRetentionGapPolicy(null))
+        assertThatThrownBy(() -> defaults.retentionGapPolicy(null))
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("retentionGapPolicy");
-        assertThatThrownBy(() -> defaults.withDeadLetterTopicSuffix(null))
+        assertThatThrownBy(() -> defaults.deadLetterTopicSuffix(null))
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("deadLetterTopicSuffix");
-        assertThatThrownBy(() -> defaults.withConsumerProperties(null))
+        assertThatThrownBy(() -> defaults.consumerProperties(null))
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("consumerProperties");
-        assertThatThrownBy(() -> defaults.withProducerProperties(null))
+        assertThatThrownBy(() -> defaults.producerProperties(null))
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("producerProperties");
     }
 
@@ -64,21 +64,21 @@ class KafkaSubscribableEventSourceConfigurationTest {
     @Test
     void rejectsAConsumerCountBelowOne() {
         // when / then
-        assertThatThrownBy(() -> defaults.withConsumerCount(0))
+        assertThatThrownBy(() -> defaults.consumerCount(0))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("consumerCount");
     }
 
     @Test
     void rejectsAnEmptyDeadLetterTopicSuffix() {
         // when / then
-        assertThatThrownBy(() -> defaults.withDeadLetterTopicSuffix(""))
+        assertThatThrownBy(() -> defaults.deadLetterTopicSuffix(""))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("deadLetterTopicSuffix");
     }
 
     @Test
     void rejectsATransactionalIdentifierForTheDeadLetterProducer() {
         // when / then
-        assertThatThrownBy(() -> defaults.withProducerProperties(
+        assertThatThrownBy(() -> defaults.producerProperties(
                 Map.of(ProducerConfig.TRANSACTIONAL_ID_CONFIG, "billing-dlt")
         )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("transactional.id");
     }
@@ -86,7 +86,7 @@ class KafkaSubscribableEventSourceConfigurationTest {
     @Test
     void rejectsAnInitialRetryBackoffAboveTheMaximum() {
         // when / then
-        assertThatThrownBy(() -> defaults.withRetryBackoff(Duration.ofMinutes(1), Duration.ofSeconds(30)))
+        assertThatThrownBy(() -> defaults.retryBackoff(Duration.ofMinutes(1), Duration.ofSeconds(30)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("retryInitialBackoff")
                 .hasMessageContaining("retryMaxBackoff");
@@ -95,13 +95,13 @@ class KafkaSubscribableEventSourceConfigurationTest {
     @Test
     void rejectsNonPositiveDurations() {
         // when / then
-        assertThatThrownBy(() -> defaults.withRetryBackoff(Duration.ZERO, Duration.ofSeconds(1)))
+        assertThatThrownBy(() -> defaults.retryBackoff(Duration.ZERO, Duration.ofSeconds(1)))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("retryInitialBackoff");
-        assertThatThrownBy(() -> defaults.withRetryBackoff(Duration.ofSeconds(1), Duration.ZERO))
+        assertThatThrownBy(() -> defaults.retryBackoff(Duration.ofSeconds(1), Duration.ZERO))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("retryMaxBackoff");
-        assertThatThrownBy(() -> defaults.withPollTimeout(Duration.ofMillis(-1)))
+        assertThatThrownBy(() -> defaults.pollTimeout(Duration.ofMillis(-1)))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("pollTimeout");
-        assertThatThrownBy(() -> defaults.withRevocationTimeout(Duration.ZERO))
+        assertThatThrownBy(() -> defaults.revocationTimeout(Duration.ZERO))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("revocationTimeout");
     }
 }

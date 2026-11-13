@@ -57,7 +57,7 @@ import java.util.regex.Pattern;
  * {@link io.axoniq.framework.kafka.common.KafkaResources} of the record it came from. Failed events are dealt with by
  * the source itself, according to the configured {@link FailedRecordPolicy}. Events are processed on virtual threads,
  * unless an executor is configured with
- * {@link KafkaSubscribableEventSourceConfiguration#withExecutor(java.util.concurrent.Executor)}.
+ * {@link KafkaSubscribableEventSourceConfiguration#executor(java.util.concurrent.Executor)}.
  * <p>
  * A topic pattern never matches the source's own dead-letter topics; see
  * {@link io.axoniq.framework.kafka.common.TopicSubscription#pattern(java.util.regex.Pattern)}.
@@ -75,11 +75,11 @@ import java.util.regex.Pattern;
  * <p>
  * The source reads with {@code isolation.level=read_committed}: records of aborted Kafka transactions are skipped,
  * and consumption stops before the records of open ones. An {@code isolation.level} in the source's own
- * {@link KafkaSubscribableEventSourceConfiguration#withConsumerProperties(Map) consumer properties} changes this; one
+ * {@link KafkaSubscribableEventSourceConfiguration#consumerProperties(Map) consumer properties} changes this; one
  * in the settings of the {@link KafkaClientFactory} does not.
  * <p>
  * A new consumer group starts at the earliest record of each partition, unless configured to start at their end with
- * {@link KafkaSubscribableEventSourceConfiguration#withInitialPosition(InitialPosition)}. A committed offset that
+ * {@link KafkaSubscribableEventSourceConfiguration#initialPosition(InitialPosition)}. A committed offset that
  * Kafka has already deleted under the topic's retention settings is dealt with according to the configured
  * {@link io.axoniq.framework.kafka.common.RetentionGapPolicy}; by default, the source stops consuming that partition
  * until the consumer group's offsets are reset.
@@ -91,7 +91,7 @@ import java.util.regex.Pattern;
  *         KafkaSubscribableEventSourceConfiguration.create(new DefaultKafkaEventCodec(eventConverter),
  *                                                          TopicSubscription.topics("parcels"),
  *                                                          "billing")
- *                                                  .withConsumerCount(4),
+ *                                                  .consumerCount(4),
  *         unitOfWorkFactory
  * );
  * }</pre>
@@ -264,7 +264,7 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
         }
         return members != null
                 ? new KafkaSourceStatus.Running(members.stoppedPartitions())
-                : new KafkaSourceStatus.Stopped();
+                : KafkaSourceStatus.Stopped.INSTANCE;
     }
 
     private void startMembers() {
@@ -330,10 +330,9 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
                                                                       configuration.producerProperties(),
                                                                       codec.valueSerde().serializer(),
                                                                       configuration.deadLetterTopicSuffix());
-            this.ownedExecutor = configuration.executor().isEmpty()
-                    ? Executors.newVirtualThreadPerTaskExecutor()
-                    : null;
-            this.executor = ownedExecutor != null ? ownedExecutor : configuration.executor().orElseThrow();
+            Executor configured = configuration.executor();
+            this.ownedExecutor = configured == null ? Executors.newVirtualThreadPerTaskExecutor() : null;
+            this.executor = configured == null ? ownedExecutor : configured;
         }
 
         /**
@@ -439,6 +438,9 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
         descriptor.describeProperty("deadLetterTopicSuffix", configuration.deadLetterTopicSuffix());
         descriptor.describeProperty("pollTimeout", configuration.pollTimeout());
         descriptor.describeProperty("revocationTimeout", configuration.revocationTimeout());
-        configuration.executor().ifPresent(executor -> descriptor.describeProperty("executor", executor));
+        Executor executor = configuration.executor();
+        if (executor != null) {
+            descriptor.describeProperty("executor", executor);
+        }
     }
 }

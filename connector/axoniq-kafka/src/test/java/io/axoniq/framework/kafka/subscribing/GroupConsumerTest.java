@@ -290,9 +290,9 @@ class GroupConsumerTest {
 
     private KafkaSubscribableEventSourceConfiguration configuration() {
         return KafkaSubscribableEventSourceConfiguration.create(codec, TopicSubscription.topics(TOPIC), "billing")
-                                                        .withPollTimeout(Duration.ofMillis(10))
-                                                        .withRevocationTimeout(Duration.ofMillis(200))
-                                                        .withRetryBackoff(Duration.ofMillis(10),
+                                                        .pollTimeout(Duration.ofMillis(10))
+                                                        .revocationTimeout(Duration.ofMillis(200))
+                                                        .retryBackoff(Duration.ofMillis(10),
                                                                           Duration.ofMillis(50));
     }
 
@@ -510,7 +510,7 @@ class GroupConsumerTest {
                                                                              Pattern.compile("orders.*")
                                                                      ),
                                                                      "billing")
-                                                             .withDeadLetterTopicSuffix("-failed");
+                                                             .deadLetterTopicSuffix("-failed");
 
             // when
             start(configuration);
@@ -561,7 +561,7 @@ class GroupConsumerTest {
             });
 
             // when
-            start(configuration().withUndecodableRecordPolicy(UndecodableRecordPolicy.FAIL));
+            start(configuration().undecodableRecordPolicy(UndecodableRecordPolicy.FAIL));
 
             // then
             await().atMost(Duration.ofSeconds(5)).until(
@@ -619,7 +619,7 @@ class GroupConsumerTest {
             assignWithRecords(eventRecord(0));
 
             // when
-            start(configuration().withRetryBackoff(Duration.ofMillis(10), Duration.ofMillis(50)));
+            start(configuration().retryBackoff(Duration.ofMillis(10), Duration.ofMillis(50)));
 
             // then
             await().atMost(Duration.ofSeconds(10)).until(() -> consumer.commits.contains(2L));
@@ -646,7 +646,7 @@ class GroupConsumerTest {
             assignWithRecords(eventRecord(0));
 
             // when
-            start(configuration().withRetryBackoff(Duration.ofMillis(10), Duration.ofMillis(50)));
+            start(configuration().retryBackoff(Duration.ofMillis(10), Duration.ofMillis(50)));
 
             // then - the second record's failure is its first attempt
             await().atMost(Duration.ofSeconds(10)).until(() -> consumer.commits.contains(2L));
@@ -882,7 +882,7 @@ class GroupConsumerTest {
             resumingConsumer.schedulePollTask(() -> resumingConsumer.addRecord(eventRecord(5)));
 
             // when
-            start(configuration().withInitialPosition(InitialPosition.LATEST), () -> resumingConsumer);
+            start(configuration().initialPosition(InitialPosition.LATEST), () -> resumingConsumer);
 
             // then
             await().atMost(Duration.ofSeconds(5)).until(() -> resumingConsumer.commits.contains(6L));
@@ -899,7 +899,7 @@ class GroupConsumerTest {
             });
 
             // when
-            start(configuration().withInitialPosition(InitialPosition.LATEST), () -> resumingConsumer);
+            start(configuration().initialPosition(InitialPosition.LATEST), () -> resumingConsumer);
 
             // then - a rebalance before the first record continues from there, not from the end at that time
             await().atMost(Duration.ofSeconds(5)).until(() -> resumingConsumer.commits.equals(List.of(5L)));
@@ -928,7 +928,7 @@ class GroupConsumerTest {
             scheduleRecordsFromOffsetFiveAfterACommitAtTwo();
 
             // when
-            start(configuration().withRetentionGapPolicy(RetentionGapPolicy.RESET_TO_EARLIEST),
+            start(configuration().retentionGapPolicy(RetentionGapPolicy.RESET_TO_EARLIEST),
                   () -> resumingConsumer);
 
             // then
@@ -960,7 +960,7 @@ class GroupConsumerTest {
             assignWithRecords(eventRecord(0), malformedRecord(1));
 
             // when
-            start(configuration().withUndecodableRecordPolicy(UndecodableRecordPolicy.FAIL));
+            start(configuration().undecodableRecordPolicy(UndecodableRecordPolicy.FAIL));
 
             // then
             await().atMost(Duration.ofSeconds(5)).until(() -> !testSubject.stoppedPartitions().isEmpty());
@@ -1032,7 +1032,7 @@ class GroupConsumerTest {
         void noLongerReportsAPartitionThatMovedToAnotherConsumer() {
             // given
             assignWithRecords(malformedRecord(0));
-            start(configuration().withUndecodableRecordPolicy(UndecodableRecordPolicy.FAIL));
+            start(configuration().undecodableRecordPolicy(UndecodableRecordPolicy.FAIL));
             await().atMost(Duration.ofSeconds(5)).until(() -> !testSubject.stoppedPartitions().isEmpty());
 
             // when
@@ -1072,7 +1072,7 @@ class GroupConsumerTest {
             CompletableFuture<Void> first = new CompletableFuture<>();
             handler = offset -> offset == 0 ? first : new CompletableFuture<>();
             assignWithRecords(eventRecord(0), eventRecord(1));
-            start(configuration().withRevocationTimeout(Duration.ofSeconds(5)));
+            start(configuration().revocationTimeout(Duration.ofSeconds(5)));
             await().atMost(Duration.ofSeconds(5)).until(() -> processed.equals(List.of(0L)));
 
             // when - the first record finishes while Kafka takes the partition away
@@ -1098,7 +1098,7 @@ class GroupConsumerTest {
                 consumer.addRecord(eventRecord(PARTITION, 0));
                 consumer.addRecord(eventRecord(OTHER_PARTITION, 0));
             });
-            start(configuration().withRevocationTimeout(Duration.ofSeconds(5)));
+            start(configuration().revocationTimeout(Duration.ofSeconds(5)));
             await().atMost(Duration.ofSeconds(5)).until(() -> processed.size() == 2);
 
             // when - the events finish while Kafka takes the partitions away
@@ -1151,7 +1151,7 @@ class GroupConsumerTest {
             handler = offset -> processing;
             consumer.wakeUpOutsideOfPoll = true;
             assignWithRecords(eventRecord(0));
-            start(configuration().withRevocationTimeout(Duration.ofSeconds(5)));
+            start(configuration().revocationTimeout(Duration.ofSeconds(5)));
             await().atMost(Duration.ofSeconds(5)).until(() -> processed.equals(List.of(0L)));
 
             // when
@@ -1170,7 +1170,7 @@ class GroupConsumerTest {
             consumer.revokeOnClose = true;
             handler = offset -> new CompletableFuture<>();
             assignWithRecords(eventRecord(0), eventRecord(1));
-            start(configuration().withRevocationTimeout(Duration.ofSeconds(3)));
+            start(configuration().revocationTimeout(Duration.ofSeconds(3)));
             await().atMost(Duration.ofSeconds(5)).until(() -> processed.equals(List.of(0L)));
             long stopRequested = System.nanoTime();
 
@@ -1196,8 +1196,8 @@ class GroupConsumerTest {
             failingPartition = OTHER_PARTITION.partition();
             consumer.wakeUpOutsideOfPoll = true;
             assignBatchOfFiveRecordsAndOneRecordOfTheOtherPartition();
-            start(configuration().withFailedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC)
-                                 .withRevocationTimeout(Duration.ofSeconds(5)), () -> consumer, () -> deadLetters);
+            start(configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC)
+                                 .revocationTimeout(Duration.ofSeconds(5)), () -> consumer, () -> deadLetters);
             await().atMost(Duration.ofSeconds(5)).until(
                     () -> deadLetters.history().size() == 1 && processedOf(PARTITION).contains(1L)
             );
@@ -1222,7 +1222,7 @@ class GroupConsumerTest {
             partitionHandler = slowSecondRecordAnd(slowRecord, otherRecord);
             consumer.wakeUpOutsideOfPoll = true;
             assignBatchOfFiveRecordsAndOneRecordOfTheOtherPartition();
-            start(configuration().withRevocationTimeout(Duration.ofSeconds(5)));
+            start(configuration().revocationTimeout(Duration.ofSeconds(5)));
             await().atMost(Duration.ofSeconds(5)).until(
                     () -> processedOf(PARTITION).contains(1L) && processedOf(OTHER_PARTITION).contains(0L)
             );
@@ -1251,7 +1251,7 @@ class GroupConsumerTest {
             partitionHandler = slowSecondRecordAnd(slowRecord, otherRecord);
             consumer.wakeUpOutsideOfPoll = true;
             assignBatchOfFiveRecordsAndOneRecordOfTheOtherPartition();
-            start(configuration().withRevocationTimeout(Duration.ofSeconds(5)));
+            start(configuration().revocationTimeout(Duration.ofSeconds(5)));
             await().atMost(Duration.ofSeconds(5)).until(
                     () -> processedOf(PARTITION).contains(1L) && processedOf(OTHER_PARTITION).contains(0L)
             );
@@ -1284,7 +1284,7 @@ class GroupConsumerTest {
                 consumer.addRecord(eventRecord(PARTITION, 0));
                 consumer.addRecord(eventRecord(OTHER_PARTITION, 0));
             });
-            start(configuration().withRevocationTimeout(Duration.ofSeconds(3)));
+            start(configuration().revocationTimeout(Duration.ofSeconds(3)));
             await().atMost(Duration.ofSeconds(5)).until(() -> processed.size() == 2);
             CompletableFuture<Void> revoking = new CompletableFuture<>();
             consumer.schedulePollTask(() -> {
@@ -1312,8 +1312,8 @@ class GroupConsumerTest {
                     new MockProducer<>(false, null, new StringSerializer(), new ByteArraySerializer());
             handler = offset -> CompletableFuture.failedFuture(new IllegalStateException("failed"));
             assignWithRecords(eventRecord(0), eventRecord(1));
-            start(configuration().withFailedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC)
-                                 .withRevocationTimeout(Duration.ofSeconds(1)), () -> consumer, () -> deadLetters);
+            start(configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC)
+                                 .revocationTimeout(Duration.ofSeconds(1)), () -> consumer, () -> deadLetters);
             await().atMost(Duration.ofSeconds(5)).until(() -> deadLetters.history().size() == 1);
             long stopRequested = System.nanoTime();
 
@@ -1399,7 +1399,7 @@ class GroupConsumerTest {
             });
 
             // when
-            start(configuration().withUndecodableRecordPolicy(UndecodableRecordPolicy.FAIL));
+            start(configuration().undecodableRecordPolicy(UndecodableRecordPolicy.FAIL));
 
             // then - consumption stops at the record, instead of retrying it
             await().atMost(Duration.ofSeconds(5)).until(() -> consumer.paused().contains(PARTITION));
@@ -1442,7 +1442,7 @@ class GroupConsumerTest {
             };
             assignWithRecords(eventRecord(0));
             consumer.schedulePollTask(() -> consumer.setPollException(ConsumedRecords.undeserializable(PARTITION, 1)));
-            start(configuration().withUndecodableRecordPolicy(UndecodableRecordPolicy.FAIL));
+            start(configuration().undecodableRecordPolicy(UndecodableRecordPolicy.FAIL));
             await().atMost(Duration.ofSeconds(5)).until(() -> processed.equals(List.of(0L)));
 
             // when
@@ -1490,8 +1490,8 @@ class GroupConsumerTest {
             assignWithRecords(eventRecord(0), malformedRecord(1), eventRecord(2));
 
             // when
-            start(configuration().withUndecodableRecordPolicy(UndecodableRecordPolicy.FAIL)
-                                 .withFailedRecordPolicy(failedRecordPolicy));
+            start(configuration().undecodableRecordPolicy(UndecodableRecordPolicy.FAIL)
+                                 .failedRecordPolicy(failedRecordPolicy));
 
             // then - the record before it is processed and committed; nothing moves past it
             await().atMost(Duration.ofSeconds(5)).until(() -> consumer.commits.contains(1L));
@@ -1508,8 +1508,8 @@ class GroupConsumerTest {
             assignWithRecords(eventRecord(0), eventRecord(1));
 
             // when
-            start(configuration().withUndecodableRecordPolicy(UndecodableRecordPolicy.FAIL)
-                                 .withFailedRecordPolicy(FailedRecordPolicy.SKIP));
+            start(configuration().undecodableRecordPolicy(UndecodableRecordPolicy.FAIL)
+                                 .failedRecordPolicy(FailedRecordPolicy.SKIP));
 
             // then
             await().atMost(Duration.ofSeconds(5)).until(() -> consumer.paused().contains(PARTITION));
@@ -1531,7 +1531,7 @@ class GroupConsumerTest {
             assignWithRecords(eventRecord(0), eventRecord(1), eventRecord(2), eventRecord(3));
 
             // when
-            start(configuration().withFailedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC));
+            start(configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC));
 
             // then - the progress up to the rejected record is committed, and no processed record is dead-lettered
             await().atMost(Duration.ofSeconds(5)).until(() -> consumer.commits.contains(rejected));
@@ -1589,7 +1589,7 @@ class GroupConsumerTest {
             };
 
             // when
-            start(configuration().withFailedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC), () -> consumer,
+            start(configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC), () -> consumer,
                   refused);
 
             // then - the record is not skipped: it is processed again, and only then committed
@@ -1612,7 +1612,7 @@ class GroupConsumerTest {
                 return CompletableFuture.failedFuture(new IllegalStateException("first attempt fails"));
             };
             assignWithRecords(eventRecord(0));
-            start(configuration().withFailedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC), () -> consumer,
+            start(configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC), () -> consumer,
                   () -> deadLetters);
             await().atMost(Duration.ofSeconds(5)).until(() -> deadLetters.history().size() == 1);
 
@@ -1656,7 +1656,7 @@ class GroupConsumerTest {
                 consumer.addRecord(eventRecord(PARTITION, 0));
                 consumer.addRecord(eventRecord(OTHER_PARTITION, 0));
             });
-            start(configuration().withFailedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC), () -> consumer,
+            start(configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC), () -> consumer,
                   () -> deadLetters);
             await().atMost(Duration.ofSeconds(5)).until(() -> processed.size() == 2);
 
@@ -1682,7 +1682,7 @@ class GroupConsumerTest {
             assignWithRecords(eventRecordAt(0, 1_234L));
 
             // when
-            start(configuration().withFailedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC));
+            start(configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC));
 
             // then
             await().atMost(Duration.ofSeconds(5)).until(() -> consumer.commits.contains(1L));
@@ -1698,7 +1698,7 @@ class GroupConsumerTest {
             assignWithRecords(eventRecordAt(0, ConsumerRecord.NO_TIMESTAMP));
 
             // when
-            start(configuration().withFailedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC));
+            start(configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC));
 
             // then - a record without timestamp leaves it to the producer to set one
             await().atMost(Duration.ofSeconds(5)).until(() -> consumer.commits.contains(1L));
@@ -1719,7 +1719,7 @@ class GroupConsumerTest {
             assignWithRecords(keyed);
 
             // when
-            start(configuration().withFailedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC));
+            start(configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC));
 
             // then
             await().atMost(Duration.ofSeconds(5)).until(() -> consumer.commits.contains(1L));
@@ -1743,7 +1743,7 @@ class GroupConsumerTest {
             assignWithRecords(eventRecord(0));
 
             // when
-            start(configuration().withFailedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC));
+            start(configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC));
 
             // then
             await().atMost(Duration.ofSeconds(5)).until(() -> consumer.commits.contains(1L));

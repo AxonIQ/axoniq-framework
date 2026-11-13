@@ -43,6 +43,7 @@ import org.axonframework.messaging.eventstreaming.StreamableEventSource;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -70,11 +71,11 @@ import java.util.stream.Collectors;
  *     .componentRegistry(cr -> cr.registerEnhancer(
  *             KafkaConnector.create(Map.of(CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG, "localhost:9092"))
  *                           .sink("outbound", TopicResolver.fixed("parcels"),
- *                                 (config, sink) -> sink.withConfirmationMode(ConfirmationMode.TRANSACTIONAL)
- *                                                       .withTransactionalIdPrefix("parcel-service-1-"))
+ *                                 (config, sink) -> sink.confirmationMode(ConfirmationMode.TRANSACTIONAL)
+ *                                                       .transactionalIdPrefix("parcel-service-1-"))
  *                           .streamableSource("parcelStream", TopicSubscription.topics("parcels"))
  *                           .subscribableSource("parcelGroup", TopicSubscription.topics("parcels"), "billing",
- *                                               (config, source) -> source.withConsumerCount(4))
+ *                                               (config, source) -> source.consumerCount(4))
  *     ))
  *     .eventProcessing(ep -> ep.pooledStreaming(ps -> ps.processor(
  *             EventProcessorModule.pooledStreaming("tracking")
@@ -90,7 +91,7 @@ import java.util.stream.Collectors;
  *     <li>a {@link KafkaClientFactory} for the given client configuration;</li>
  *     <li>a {@link KafkaEventCodec}: the {@link DefaultKafkaEventCodec}, converting payloads with the application's
  *     {@link EventConverter} and writing tags with its {@link TagResolver}, when it has one, wrapped in a
- *     {@link LegacyKafkaEventCodec} when {@link #withLegacyFormat()} is set.</li>
+ *     {@link LegacyKafkaEventCodec} when the {@link #enableLegacyFormat() legacy format} is enabled.</li>
  * </ul>
  * When the application configures an
  * {@link io.axoniq.framework.messaging.transformation.events.EventTransformerChain}, the sources apply it to the events
@@ -220,7 +221,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
             );
             return () -> {
                 KafkaSubscribableEventSource kafkaSource = created.component;
-                return kafkaSource == null ? new KafkaSourceStatus.Stopped() : kafkaSource.status();
+                return kafkaSource == null ? KafkaSourceStatus.Stopped.INSTANCE : kafkaSource.status();
             };
         }
     }
@@ -281,7 +282,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      *
      * @return this connector, for chaining
      */
-    public KafkaConnector withLegacyFormat() {
+    public KafkaConnector enableLegacyFormat() {
         this.legacyFormat = true;
         return this;
     }
@@ -433,8 +434,8 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      * end of the event store. The names of the events are resolved with the application's
      * {@link MessageTypeResolver}, so that the
      * {@link org.axonframework.messaging.eventhandling.annotation.Event @Event} annotation is honored. See
-     * {@link #exposeEvents(String, String, BiFunction, Class[])} for the processor, and to adjust its configuration,
-     * for example to publish the events stored before as well.
+     * {@link #exposeEvents(String, String, Collection, BiFunction)} for the processor, and to adjust its
+     * configuration, for example to publish the events stored before as well.
      *
      * @param processorName the name of the processor that publishes the events
      * @param sinkName      the name of the sink to publish through, configured with {@link #sink}
@@ -443,7 +444,10 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      * @throws IllegalArgumentException if no event types are given
      */
     public KafkaConnector exposeEvents(String processorName, String sinkName, Class<?>... eventTypes) {
-        return exposeEvents(processorName, sinkName, (config, processor) -> processor, eventTypes);
+        return exposeEvents(processorName,
+                            sinkName,
+                            List.of(Objects.requireNonNull(eventTypes, "The eventTypes must not be null.")),
+                            (config, processor) -> processor);
     }
 
     /**
@@ -461,9 +465,8 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      * the processor first starts: events stored before then are not published. To publish them as well, set the
      * initial token to the start:
      * <pre>{@code
-     * connector.exposeEvents("parcel-exposure", "outbound",
-     *                        (config, processor) -> processor.initialToken(source -> source.firstToken(null)),
-     *                        ParcelDispatched.class);
+     * connector.exposeEvents("parcel-exposure", "outbound", List.of(ParcelDispatched.class),
+     *                        (config, processor) -> processor.initialToken(source -> source.firstToken(null)));
      * }</pre>
      * {@link #exposeEvents(String, String, Class[])} keeps the defaults.
      * <p>
@@ -478,22 +481,22 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      *
      * @param processorName the name of the processor that publishes the events
      * @param sinkName      the name of the sink to publish through, configured with {@link #sink}
-     * @param customization adjusts the processor's configuration, such as its initial token or segment count
      * @param eventTypes    the payload types of the events to publish
+     * @param customization adjusts the processor's configuration, such as its initial token or segment count
      * @return this connector, for chaining
      * @throws IllegalArgumentException if no event types are given
      */
     public KafkaConnector exposeEvents(
             String processorName,
             String sinkName,
+            Collection<Class<?>> eventTypes,
             BiFunction<Configuration, PooledStreamingEventProcessorConfiguration,
-                    PooledStreamingEventProcessorConfiguration> customization,
-            Class<?>... eventTypes
+                    PooledStreamingEventProcessorConfiguration> customization
     ) {
-        if (Objects.requireNonNull(eventTypes, "The eventTypes must not be null.").length == 0) {
+        if (Objects.requireNonNull(eventTypes, "The eventTypes must not be null.").isEmpty()) {
             throw new IllegalArgumentException("At least one event type is required.");
         }
-        List<Class<?>> types = List.of(eventTypes);
+        List<Class<?>> types = List.copyOf(eventTypes);
         return expose(processorName, sinkName, customization, config -> {
             MessageTypeResolver resolver = config.getComponent(MessageTypeResolver.class);
             return types.stream()
@@ -506,7 +509,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      * Publishes the events with the given {@code eventNames}, as they are, through the sink with the given
      * {@code sinkName}, by a pooled streaming event processor with the given {@code processorName} that starts at the
      * end of the event store. Use this variant for events that have no payload class in the application; see
-     * {@link #exposeEvents(String, String, BiFunction, Class[])} for the processor, and
+     * {@link #exposeEvents(String, String, Collection, BiFunction)} for the processor, and
      * {@link #exposeEvents(String, String, Set, BiFunction)} to adjust its configuration.
      *
      * @param processorName the name of the processor that publishes the events
@@ -523,7 +526,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      * Publishes the events with the given {@code eventNames}, as they are, through the sink with the given
      * {@code sinkName}, by a pooled streaming event processor with the given {@code processorName}, whose
      * configuration the given {@code customization} adjusts. Use this variant for events that have no payload class
-     * in the application; see {@link #exposeEvents(String, String, BiFunction, Class[])} for the processor and the
+     * in the application; see {@link #exposeEvents(String, String, Collection, BiFunction)} for the processor and the
      * {@code customization}.
      *
      * @param processorName the name of the processor that publishes the events
@@ -604,7 +607,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      * belong to, and other events with the sink's own record key resolver.
      */
     private static KafkaEventSinkConfiguration keyingByAggregate(KafkaEventSinkConfiguration configuration) {
-        return configuration.withRecordKeyResolver(
+        return configuration.recordKeyResolver(
                 EventExposingHandlingComponent.keyingByAggregate(configuration.recordKeyResolver())
         );
     }

@@ -13,12 +13,12 @@ import org.axonframework.common.annotation.Internal;
 import java.time.Duration;
 
 /**
- * The time limits of the blocking steps of the subscribing Kafka event source, in one place, together with the bounds
+ * The time limits of the blocking steps of the subscribable Kafka event source, in one place, together with the bounds
  * they add up to.
  * <p>
  * The public documentation of {@link KafkaSubscribableEventSource#shutdown()}, of
- * {@link KafkaSubscribableEventSourceConfiguration#withRevocationTimeout(Duration)} and
- * {@link KafkaSubscribableEventSourceConfiguration#withProducerProperties(java.util.Map)}, and the reference guide
+ * {@link KafkaSubscribableEventSourceConfiguration#revocationTimeout(Duration)} and
+ * {@link KafkaSubscribableEventSourceConfiguration#producerProperties(java.util.Map)}, and the reference guide
  * state these numbers: stopping takes at most the revocation timeout plus 15 seconds ({@link #COMMIT_TIMEOUT} plus
  * {@link #CONSUMER_CLOSE_TIMEOUT}), the dead-letter producer's {@code max.block.ms} defaults to 10 seconds
  * ({@link #DEAD_LETTER_MAX_BLOCK}), which must not exceed the revocation timeout plus 10 seconds

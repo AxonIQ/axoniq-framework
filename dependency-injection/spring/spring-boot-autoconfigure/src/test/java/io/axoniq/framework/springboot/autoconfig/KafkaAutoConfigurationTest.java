@@ -27,10 +27,12 @@ import org.axonframework.common.configuration.ConfigurationEnhancer;
 import org.axonframework.common.infra.DescribableComponent;
 import org.axonframework.common.infra.MockComponentDescriptor;
 import org.axonframework.conversion.jackson.JacksonConverter;
+import org.axonframework.eventsourcing.configuration.EventSourcingConfigurer;
 import org.axonframework.messaging.core.SubscribableEventSource;
 import org.axonframework.messaging.core.configuration.MessagingConfigurer;
 import org.axonframework.messaging.eventhandling.EventSink;
 import org.axonframework.messaging.eventhandling.conversion.DelegatingEventConverter;
+import org.axonframework.messaging.eventhandling.processing.EventProcessor;
 import org.axonframework.messaging.eventstreaming.StreamableEventSource;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -43,8 +45,10 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 
 import java.time.Duration;
+import java.util.Collection;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.Executor;
 
 import static org.assertj.core.api.Assertions.*;
@@ -74,6 +78,18 @@ class KafkaAutoConfigurationTest {
                                                                         .values()
                                                                         .forEach(registry::registerEnhancer))
                                   .build();
+    }
+
+    /**
+     * Returns the names of the event processors that the connector registers in an event-sourcing configuration.
+     */
+    private static Set<String> exposureProcessorNames(ApplicationContext context) {
+        Collection<ConfigurationEnhancer> enhancers = context.getBeansOfType(ConfigurationEnhancer.class).values();
+        AxonConfiguration configuration =
+                EventSourcingConfigurer.create()
+                                       .componentRegistry(registry -> enhancers.forEach(registry::registerEnhancer))
+                                       .build();
+        return configuration.getComponents(EventProcessor.class).keySet();
     }
 
     /**
@@ -408,7 +424,22 @@ class KafkaAutoConfigurationTest {
             exposing.run(context -> {
                 // then
                 assertThat(context).hasNotFailed();
-                assertThat(context.getBean(KafkaConnector.class)).isNotNull();
+                assertThat(exposureProcessorNames(context)).containsExactly("outbound-exposure");
+            });
+        }
+
+        @Test
+        void exposureProcessorNameIsConfigurable() {
+            // given
+            ApplicationContextRunner exposing =
+                    testContext.withPropertyValues("axon.kafka.sinks.outbound.topic=parcels",
+                                                   "axon.kafka.sinks.outbound.expose-events=parcels.ParcelDispatched",
+                                                   "axon.kafka.sinks.outbound.exposure-processor-name=parcel-exposure");
+
+            // when
+            exposing.run(context -> {
+                // then
+                assertThat(exposureProcessorNames(context)).containsExactly("parcel-exposure");
             });
         }
     }
@@ -420,10 +451,10 @@ class KafkaAutoConfigurationTest {
         void configuredSourcesBecomeNamedEventSources() {
             // given
             ApplicationContextRunner withSources =
-                    testContext.withPropertyValues("axon.kafka.streaming-sources.stream.topics=parcels",
-                                                   "axon.kafka.subscribing-sources.group.topics=parcels",
-                                                   "axon.kafka.subscribing-sources.group.group-id=billing",
-                                                   "axon.kafka.streaming-sources.pattern.topic-pattern=parcels\\..*");
+                    testContext.withPropertyValues("axon.kafka.streamable-sources.stream.topics=parcels",
+                                                   "axon.kafka.subscribable-sources.group.topics=parcels",
+                                                   "axon.kafka.subscribable-sources.group.group-id=billing",
+                                                   "axon.kafka.streamable-sources.pattern.topic-pattern=parcels\\..*");
 
             // when
             withSources.run(context -> {
@@ -436,15 +467,15 @@ class KafkaAutoConfigurationTest {
         }
 
         @Test
-        void streamingSourceSettingsAreApplied() {
+        void streamableSourceSettingsAreApplied() {
             // given
             ApplicationContextRunner tuned =
                     testContext.withPropertyValues(
-                            "axon.kafka.streaming-sources.stream.topics=parcels",
-                            "axon.kafka.streaming-sources.stream.retention-gap-policy=reset-to-earliest",
-                            "axon.kafka.streaming-sources.stream.buffer-size=64",
-                            "axon.kafka.streaming-sources.stream.poll-timeout=250ms",
-                            "axon.kafka.streaming-sources.stream.metadata-refresh-interval=5s"
+                            "axon.kafka.streamable-sources.stream.topics=parcels",
+                            "axon.kafka.streamable-sources.stream.retention-gap-policy=reset-to-earliest",
+                            "axon.kafka.streamable-sources.stream.buffer-size=64",
+                            "axon.kafka.streamable-sources.stream.poll-timeout=250ms",
+                            "axon.kafka.streamable-sources.stream.metadata-refresh-interval=5s"
                     );
 
             // when
@@ -461,22 +492,22 @@ class KafkaAutoConfigurationTest {
         }
 
         @Test
-        void subscribingSourceSettingsAreApplied() {
+        void subscribableSourceSettingsAreApplied() {
             // given
             ApplicationContextRunner tuned =
                     testContext.withPropertyValues(
-                            "axon.kafka.subscribing-sources.group.topics=parcels",
-                            "axon.kafka.subscribing-sources.group.group-id=billing",
-                            "axon.kafka.subscribing-sources.group.consumer-count=3",
-                            "axon.kafka.subscribing-sources.group.failed-record-policy=skip",
-                            "axon.kafka.subscribing-sources.group.retention-gap-policy=reset-to-earliest",
-                            "axon.kafka.subscribing-sources.group.initial-position=latest",
-                            "axon.kafka.subscribing-sources.group.retry-initial-backoff=1s",
-                            "axon.kafka.subscribing-sources.group.retry-max-backoff=1m",
-                            "axon.kafka.subscribing-sources.group.dead-letter-topic-suffix=.failed",
-                            "axon.kafka.subscribing-sources.group.poll-timeout=50ms",
-                            "axon.kafka.subscribing-sources.group.revocation-timeout=20s",
-                            "axon.kafka.subscribing-sources.group.producer-properties.acks=all"
+                            "axon.kafka.subscribable-sources.group.topics=parcels",
+                            "axon.kafka.subscribable-sources.group.group-id=billing",
+                            "axon.kafka.subscribable-sources.group.consumer-count=3",
+                            "axon.kafka.subscribable-sources.group.failed-record-policy=skip",
+                            "axon.kafka.subscribable-sources.group.retention-gap-policy=reset-to-earliest",
+                            "axon.kafka.subscribable-sources.group.initial-position=latest",
+                            "axon.kafka.subscribable-sources.group.retry-initial-backoff=1s",
+                            "axon.kafka.subscribable-sources.group.retry-max-backoff=1m",
+                            "axon.kafka.subscribable-sources.group.dead-letter-topic-suffix=.failed",
+                            "axon.kafka.subscribable-sources.group.poll-timeout=50ms",
+                            "axon.kafka.subscribable-sources.group.revocation-timeout=20s",
+                            "axon.kafka.subscribable-sources.group.producer-properties.acks=all"
                     );
 
             // when
@@ -498,11 +529,11 @@ class KafkaAutoConfigurationTest {
         }
 
         @Test
-        void subscribingSourceKeepsTheConnectorDefaultsForUnsetProperties() {
+        void subscribableSourceKeepsTheConnectorDefaultsForUnsetProperties() {
             // given
             ApplicationContextRunner plain =
-                    testContext.withPropertyValues("axon.kafka.subscribing-sources.group.topics=parcels",
-                                                   "axon.kafka.subscribing-sources.group.group-id=billing");
+                    testContext.withPropertyValues("axon.kafka.subscribable-sources.group.topics=parcels",
+                                                   "axon.kafka.subscribable-sources.group.group-id=billing");
 
             // when
             plain.run(context -> {
@@ -521,8 +552,8 @@ class KafkaAutoConfigurationTest {
         void sourceWithTopicsAndATopicPatternFailsTheContext() {
             // given
             ApplicationContextRunner ambiguous =
-                    testContext.withPropertyValues("axon.kafka.streaming-sources.stream.topics=parcels",
-                                                   "axon.kafka.streaming-sources.stream.topic-pattern=orders\\..*");
+                    testContext.withPropertyValues("axon.kafka.streamable-sources.stream.topics=parcels",
+                                                   "axon.kafka.streamable-sources.stream.topic-pattern=orders\\..*");
 
             // when
             ambiguous.run(context -> {
@@ -530,18 +561,18 @@ class KafkaAutoConfigurationTest {
                 assertThat(context).hasFailed()
                                    .getFailure()
                                    .rootCause()
-                                   .hasMessageContaining("axon.kafka.streaming-sources.stream.topics")
-                                   .hasMessageContaining("axon.kafka.streaming-sources.stream.topic-pattern");
+                                   .hasMessageContaining("axon.kafka.streamable-sources.stream.topics")
+                                   .hasMessageContaining("axon.kafka.streamable-sources.stream.topic-pattern");
             });
         }
 
         @Test
-        void subscribingSourceWithTopicsAndATopicPatternFailsTheContext() {
+        void subscribableSourceWithTopicsAndATopicPatternFailsTheContext() {
             // given
             ApplicationContextRunner ambiguous =
-                    testContext.withPropertyValues("axon.kafka.subscribing-sources.group.topics=parcels",
-                                                   "axon.kafka.subscribing-sources.group.topic-pattern=orders\\..*",
-                                                   "axon.kafka.subscribing-sources.group.group-id=billing");
+                    testContext.withPropertyValues("axon.kafka.subscribable-sources.group.topics=parcels",
+                                                   "axon.kafka.subscribable-sources.group.topic-pattern=orders\\..*",
+                                                   "axon.kafka.subscribable-sources.group.group-id=billing");
 
             // when
             ambiguous.run(context -> {
@@ -549,16 +580,16 @@ class KafkaAutoConfigurationTest {
                 assertThat(context).hasFailed()
                                    .getFailure()
                                    .rootCause()
-                                   .hasMessageContaining("axon.kafka.subscribing-sources.group.topics")
-                                   .hasMessageContaining("axon.kafka.subscribing-sources.group.topic-pattern");
+                                   .hasMessageContaining("axon.kafka.subscribable-sources.group.topics")
+                                   .hasMessageContaining("axon.kafka.subscribable-sources.group.topic-pattern");
             });
         }
 
         @Test
-        void subscribingSourceWithoutGroupFailsTheContext() {
+        void subscribableSourceWithoutGroupFailsTheContext() {
             // given
             ApplicationContextRunner withoutGroup =
-                    testContext.withPropertyValues("axon.kafka.subscribing-sources.group.topics=parcels");
+                    testContext.withPropertyValues("axon.kafka.subscribable-sources.group.topics=parcels");
 
             // when
             withoutGroup.run(context -> {
@@ -574,9 +605,9 @@ class KafkaAutoConfigurationTest {
         void sourceNameUsedForBothKindsFailsTheContext() {
             // given
             ApplicationContextRunner duplicate =
-                    testContext.withPropertyValues("axon.kafka.streaming-sources.parcels.topics=parcels",
-                                                   "axon.kafka.subscribing-sources.parcels.topics=parcels",
-                                                   "axon.kafka.subscribing-sources.parcels.group-id=billing");
+                    testContext.withPropertyValues("axon.kafka.streamable-sources.parcels.topics=parcels",
+                                                   "axon.kafka.subscribable-sources.parcels.topics=parcels",
+                                                   "axon.kafka.subscribable-sources.parcels.group-id=billing");
 
             // when
             duplicate.run(context -> {
@@ -584,8 +615,8 @@ class KafkaAutoConfigurationTest {
                 assertThat(context).hasFailed()
                                    .getFailure()
                                    .rootCause()
-                                   .hasMessageContaining("axon.kafka.streaming-sources.parcels")
-                                   .hasMessageContaining("axon.kafka.subscribing-sources.parcels");
+                                   .hasMessageContaining("axon.kafka.streamable-sources.parcels")
+                                   .hasMessageContaining("axon.kafka.subscribable-sources.parcels");
             });
         }
 
@@ -594,7 +625,7 @@ class KafkaAutoConfigurationTest {
             // given
             ApplicationContextRunner duplicate =
                     testContext.withPropertyValues("axon.kafka.sinks.parcels.topic=parcels",
-                                                   "axon.kafka.streaming-sources.parcels.topics=parcels");
+                                                   "axon.kafka.streamable-sources.parcels.topics=parcels");
 
             // when
             duplicate.run(context -> {
@@ -603,19 +634,19 @@ class KafkaAutoConfigurationTest {
                                    .getFailure()
                                    .rootCause()
                                    .hasMessageContaining("axon.kafka.sinks.parcels")
-                                   .hasMessageContaining("axon.kafka.streaming-sources.parcels");
+                                   .hasMessageContaining("axon.kafka.streamable-sources.parcels");
             });
         }
 
         @Test
-        void subscribingSourceWithAnOffsetResetAndDefaultSettingsStarts() {
+        void subscribableSourceWithAnOffsetResetAndDefaultSettingsStarts() {
             // given - the settings an offset reset replaces are given, but left at their defaults
             ApplicationContextRunner withOffsetReset =
                     testContext.withPropertyValues(
-                            "axon.kafka.subscribing-sources.group.topics=parcels",
-                            "axon.kafka.subscribing-sources.group.group-id=billing",
-                            "axon.kafka.subscribing-sources.group.initial-position=earliest",
-                            "axon.kafka.subscribing-sources.group.properties.auto.offset.reset=latest"
+                            "axon.kafka.subscribable-sources.group.topics=parcels",
+                            "axon.kafka.subscribable-sources.group.group-id=billing",
+                            "axon.kafka.subscribable-sources.group.initial-position=earliest",
+                            "axon.kafka.subscribable-sources.group.properties.auto.offset.reset=latest"
                     );
 
             // when
@@ -626,15 +657,15 @@ class KafkaAutoConfigurationTest {
         }
 
         @Test
-        void subscribingSourceWithAnOffsetResetAndTheSettingsItReplacesFailsTheContext() {
+        void subscribableSourceWithAnOffsetResetAndTheSettingsItReplacesFailsTheContext() {
             // given
             ApplicationContextRunner ambiguous =
                     testContext.withPropertyValues(
-                            "axon.kafka.subscribing-sources.group.topics=parcels",
-                            "axon.kafka.subscribing-sources.group.group-id=billing",
-                            "axon.kafka.subscribing-sources.group.initial-position=latest",
-                            "axon.kafka.subscribing-sources.group.retention-gap-policy=reset-to-earliest",
-                            "axon.kafka.subscribing-sources.group.properties.auto.offset.reset=latest"
+                            "axon.kafka.subscribable-sources.group.topics=parcels",
+                            "axon.kafka.subscribable-sources.group.group-id=billing",
+                            "axon.kafka.subscribable-sources.group.initial-position=latest",
+                            "axon.kafka.subscribable-sources.group.retention-gap-policy=reset-to-earliest",
+                            "axon.kafka.subscribable-sources.group.properties.auto.offset.reset=latest"
                     );
 
             // when
@@ -650,13 +681,13 @@ class KafkaAutoConfigurationTest {
         }
 
         @Test
-        void subscribingSourceWithAnOffsetResetAloneStarts() {
+        void subscribableSourceWithAnOffsetResetAloneStarts() {
             // given
             ApplicationContextRunner withOffsetReset =
                     testContext.withPropertyValues(
-                            "axon.kafka.subscribing-sources.group.topics=parcels",
-                            "axon.kafka.subscribing-sources.group.group-id=billing",
-                            "axon.kafka.subscribing-sources.group.properties.auto.offset.reset=latest"
+                            "axon.kafka.subscribable-sources.group.topics=parcels",
+                            "axon.kafka.subscribable-sources.group.group-id=billing",
+                            "axon.kafka.subscribable-sources.group.properties.auto.offset.reset=latest"
                     );
 
             // when
@@ -667,13 +698,13 @@ class KafkaAutoConfigurationTest {
         }
 
         @Test
-        void qualifiedExecutorBeanProcessesTheEventsOfTheSubscribingSource() {
+        void qualifiedExecutorBeanProcessesTheEventsOfTheSubscribableSource() {
             // given
             ApplicationContextRunner withExecutor =
-                    testContext.withPropertyValues("axon.kafka.subscribing-sources.group.topics=parcels",
-                                                   "axon.kafka.subscribing-sources.group.group-id=billing",
-                                                   "axon.kafka.subscribing-sources.other.topics=parcels",
-                                                   "axon.kafka.subscribing-sources.other.group-id=auditing")
+                    testContext.withPropertyValues("axon.kafka.subscribable-sources.group.topics=parcels",
+                                                   "axon.kafka.subscribable-sources.group.group-id=billing",
+                                                   "axon.kafka.subscribable-sources.other.topics=parcels",
+                                                   "axon.kafka.subscribable-sources.other.group-id=auditing")
                                .withUserConfiguration(GroupExecutor.class);
 
             // when
@@ -691,7 +722,7 @@ class KafkaAutoConfigurationTest {
         void invalidTopicPatternFailsTheContextWithTheProperty() {
             // given
             ApplicationContextRunner invalidPattern =
-                    testContext.withPropertyValues("axon.kafka.streaming-sources.pattern.topic-pattern=parcels[");
+                    testContext.withPropertyValues("axon.kafka.streamable-sources.pattern.topic-pattern=parcels[");
 
             // when
             invalidPattern.run(context -> {
@@ -701,7 +732,7 @@ class KafkaAutoConfigurationTest {
                                    .rootCause()
                                    .isInstanceOf(java.util.regex.PatternSyntaxException.class);
                 assertThat(context.getStartupFailure())
-                        .hasStackTraceContaining("axon.kafka.streaming-sources.pattern.topic-pattern");
+                        .hasStackTraceContaining("axon.kafka.streamable-sources.pattern.topic-pattern");
             });
         }
     }

@@ -11,12 +11,12 @@ package connector.kafka;
 import connector.kafka.ParcelEvents.OrderShipped;
 import connector.kafka.ParcelEvents.ParcelDispatched;
 // tag::publisher[]
-import io.axoniq.framework.kafka.publishing.EventSinks;
 import org.axonframework.common.FutureUtils;
 import org.axonframework.messaging.core.MessageTypeResolver;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.eventhandling.EventSink;
 import org.axonframework.messaging.eventhandling.annotation.EventHandler;
+import org.axonframework.messaging.eventhandling.gateway.DefaultEventGateway;
 
 import java.util.concurrent.CompletableFuture;
 
@@ -36,8 +36,8 @@ public class ParcelPublisher {
             return FutureUtils.emptyCompletedFuture();
         }
         // The type is resolved by the application's MessageTypeResolver, honoring @Event: parcels.ParcelDispatched 1.0
-        return EventSinks.publishPayloads(kafka, context, typeResolver,
-                                          new ParcelDispatched(event.parcelId(), event.destinationCountry()));
+        return new DefaultEventGateway(kafka, typeResolver)
+                .publish(context, new ParcelDispatched(event.parcelId(), event.destinationCountry()));
     }
 }
 // end::publisher[]

@@ -39,14 +39,14 @@ public class KafkaConfig {
                 KafkaConnector.create(Map.of(CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG, "localhost:9092"))
                               .sink("outbound", TopicResolver.fixed("parcels"), // <1>
                                     (config, sink) -> sink
-                                            .withRecordKeyResolver(RecordKeyResolver.fromMetadata("parcelId"))
-                                            .withConfirmationMode(ConfirmationMode.TRANSACTIONAL)
-                                            .withTransactionalIdPrefix("shipping-1-"))
+                                            .recordKeyResolver(RecordKeyResolver.fromMetadata("parcelId"))
+                                            .confirmationMode(ConfirmationMode.TRANSACTIONAL)
+                                            .transactionalIdPrefix("shipping-1-"))
                               .streamableSource("parcel-stream", TopicSubscription.topics("parcels")) // <2>
                               .subscribableSource("parcel-group", TopicSubscription.topics("parcels"), "billing", // <3>
                                                   (config, source) -> source
-                                                          .withConsumerCount(4)
-                                                          .withFailedRecordPolicy(
+                                                          .consumerCount(4)
+                                                          .failedRecordPolicy(
                                                                   FailedRecordPolicy.DEAD_LETTER_TOPIC
                                                           ));
         // end::connector[]
@@ -96,7 +96,7 @@ public class KafkaConfig {
     public KafkaConnector legacyFormat() {
         // tag::legacy[]
         return KafkaConnector.create(Map.of(CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG, "localhost:9092"))
-                             .withLegacyFormat()
+                             .enableLegacyFormat()
                              .streamableSource("parcel-stream", TopicSubscription.topics("parcels"));
         // end::legacy[]
     }

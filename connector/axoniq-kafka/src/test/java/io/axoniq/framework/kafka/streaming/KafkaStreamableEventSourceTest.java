@@ -50,8 +50,8 @@ class KafkaStreamableEventSourceTest {
         return new KafkaStreamableEventSource(
                 clientFactory,
                 KafkaStreamableEventSourceConfiguration.create(codec, TopicSubscription.topics("parcels"))
-                                                      .withPollTimeout(Duration.ofMillis(10))
-                                                      .withConsumerProperties(consumerProperties),
+                                                      .pollTimeout(Duration.ofMillis(10))
+                                                      .consumerProperties(consumerProperties),
                 new RecordingEntitlementManager()
         );
     }

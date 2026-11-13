@@ -18,9 +18,7 @@ import org.jspecify.annotations.Nullable;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.concurrent.Executor;
-import java.util.function.Consumer;
 
 import static io.axoniq.framework.kafka.common.KafkaConnectorUtils.requirePositive;
 
@@ -28,8 +26,8 @@ import static io.axoniq.framework.kafka.common.KafkaConnectorUtils.requirePositi
  * The settings of a {@link KafkaSubscribableEventSource}: which topics it consumes in which consumer group, how it
  * decodes records, and how it deals with failures.
  * <p>
- * Start from {@link #create(KafkaEventCodec, TopicSubscription, String)} and adjust the defaults with the
- * {@code with} methods. Each returns a copy, leaving the original unchanged. The defaults are:
+ * Start from {@link #create(KafkaEventCodec, TopicSubscription, String)} and adjust the defaults with the fluent
+ * setters, which change this configuration and return it. The defaults are:
  * <ul>
  *     <li>one consumer per application instance;</li>
  *     <li>failed records are retried ({@link FailedRecordPolicy#RETRY}), with a delay growing from
@@ -50,8 +48,8 @@ import static io.axoniq.framework.kafka.common.KafkaConnectorUtils.requirePositi
  *         KafkaSubscribableEventSourceConfiguration.create(new DefaultKafkaEventCodec(eventConverter),
  *                                                          TopicSubscription.topics("parcels"),
  *                                                          "billing")
- *                                                  .withConsumerCount(4)
- *                                                  .withFailedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC);
+ *                                                  .consumerCount(4)
+ *                                                  .failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC);
  * }</pre>
  *
  * @author Allard Buijze
@@ -104,119 +102,29 @@ public final class KafkaSubscribableEventSourceConfiguration {
     private final TopicSubscription subscription;
     private final String groupId;
     private final KafkaEventCodec<?> codec;
-    private final int consumerCount;
-    private final FailedRecordPolicy failedRecordPolicy;
-    private final Duration retryInitialBackoff;
-    private final Duration retryMaxBackoff;
-    private final UndecodableRecordPolicy undecodableRecordPolicy;
-    private final String deadLetterTopicSuffix;
-    private final Duration pollTimeout;
-    private final Duration revocationTimeout;
-    private final Map<String, Object> consumerProperties;
-    private final Map<String, Object> producerProperties;
-    private final RetentionGapPolicy retentionGapPolicy;
-    private final InitialPosition initialPosition;
-    private final @Nullable Executor executor;
+    private int consumerCount = DEFAULT_CONSUMER_COUNT;
+    private FailedRecordPolicy failedRecordPolicy = DEFAULT_FAILED_RECORD_POLICY;
+    private Duration retryInitialBackoff = DEFAULT_RETRY_INITIAL_BACKOFF;
+    private Duration retryMaxBackoff = DEFAULT_RETRY_MAX_BACKOFF;
+    private UndecodableRecordPolicy undecodableRecordPolicy = DEFAULT_UNDECODABLE_RECORD_POLICY;
+    private String deadLetterTopicSuffix = DEFAULT_DEAD_LETTER_TOPIC_SUFFIX;
+    private Duration pollTimeout = DEFAULT_POLL_TIMEOUT;
+    private Duration revocationTimeout = DEFAULT_REVOCATION_TIMEOUT;
+    private Map<String, Object> consumerProperties = Map.of();
+    private Map<String, Object> producerProperties = Map.of();
+    private RetentionGapPolicy retentionGapPolicy = DEFAULT_RETENTION_GAP_POLICY;
+    private InitialPosition initialPosition = DEFAULT_INITIAL_POSITION;
+    private @Nullable Executor executor;
 
-    /**
-     * The mutable form of the settings, from which every {@code with} method builds its validated copy.
-     */
-    private static final class Settings {
-
-        private TopicSubscription subscription;
-        private String groupId;
-        private KafkaEventCodec<?> codec;
-        private int consumerCount = DEFAULT_CONSUMER_COUNT;
-        private FailedRecordPolicy failedRecordPolicy = DEFAULT_FAILED_RECORD_POLICY;
-        private Duration retryInitialBackoff = DEFAULT_RETRY_INITIAL_BACKOFF;
-        private Duration retryMaxBackoff = DEFAULT_RETRY_MAX_BACKOFF;
-        private UndecodableRecordPolicy undecodableRecordPolicy = DEFAULT_UNDECODABLE_RECORD_POLICY;
-        private String deadLetterTopicSuffix = DEFAULT_DEAD_LETTER_TOPIC_SUFFIX;
-        private Duration pollTimeout = DEFAULT_POLL_TIMEOUT;
-        private Duration revocationTimeout = DEFAULT_REVOCATION_TIMEOUT;
-        private Map<String, Object> consumerProperties = Map.of();
-        private Map<String, Object> producerProperties = Map.of();
-        private RetentionGapPolicy retentionGapPolicy = DEFAULT_RETENTION_GAP_POLICY;
-        private InitialPosition initialPosition = DEFAULT_INITIAL_POSITION;
-        private @Nullable Executor executor;
-
-        private Settings(KafkaEventCodec<?> codec, TopicSubscription subscription, String groupId) {
-            this.codec = codec;
-            this.subscription = subscription;
-            this.groupId = groupId;
-        }
-
-        private Settings(KafkaSubscribableEventSourceConfiguration source) {
-            this.subscription = source.subscription;
-            this.groupId = source.groupId;
-            this.codec = source.codec;
-            this.consumerCount = source.consumerCount;
-            this.failedRecordPolicy = source.failedRecordPolicy;
-            this.retryInitialBackoff = source.retryInitialBackoff;
-            this.retryMaxBackoff = source.retryMaxBackoff;
-            this.undecodableRecordPolicy = source.undecodableRecordPolicy;
-            this.deadLetterTopicSuffix = source.deadLetterTopicSuffix;
-            this.pollTimeout = source.pollTimeout;
-            this.revocationTimeout = source.revocationTimeout;
-            this.consumerProperties = source.consumerProperties;
-            this.producerProperties = source.producerProperties;
-            this.retentionGapPolicy = source.retentionGapPolicy;
-            this.initialPosition = source.initialPosition;
-            this.executor = source.executor;
-        }
-    }
-
-    private KafkaSubscribableEventSourceConfiguration(Settings settings) {
-        this.subscription = Objects.requireNonNull(settings.subscription, "The subscription must not be null.");
-        this.groupId = Objects.requireNonNull(settings.groupId, "The groupId must not be null.");
+    private KafkaSubscribableEventSourceConfiguration(KafkaEventCodec<?> codec,
+                                                      TopicSubscription subscription,
+                                                      String groupId) {
+        this.codec = Objects.requireNonNull(codec, "The codec must not be null.");
+        this.subscription = Objects.requireNonNull(subscription, "The subscription must not be null.");
+        this.groupId = Objects.requireNonNull(groupId, "The groupId must not be null.");
         if (groupId.isBlank()) {
             throw new IllegalArgumentException("The groupId must not be blank.");
         }
-        this.codec = Objects.requireNonNull(settings.codec, "The codec must not be null.");
-        if (settings.consumerCount < 1) {
-            throw new IllegalArgumentException("The consumerCount must be at least 1.");
-        }
-        this.consumerCount = settings.consumerCount;
-        this.failedRecordPolicy = Objects.requireNonNull(settings.failedRecordPolicy,
-                                                         "The failedRecordPolicy must not be null.");
-        this.retryInitialBackoff = requirePositive(settings.retryInitialBackoff, "retryInitialBackoff");
-        this.retryMaxBackoff = requirePositive(settings.retryMaxBackoff, "retryMaxBackoff");
-        if (retryInitialBackoff.compareTo(retryMaxBackoff) > 0) {
-            throw new IllegalArgumentException(
-                    "The retryInitialBackoff (" + retryInitialBackoff + ") must not exceed the retryMaxBackoff ("
-                            + retryMaxBackoff + ")."
-            );
-        }
-        this.undecodableRecordPolicy = Objects.requireNonNull(settings.undecodableRecordPolicy,
-                                                              "The undecodableRecordPolicy must not be null.");
-        this.deadLetterTopicSuffix = Objects.requireNonNull(settings.deadLetterTopicSuffix,
-                                                            "The deadLetterTopicSuffix must not be null.");
-        if (deadLetterTopicSuffix.isEmpty()) {
-            throw new IllegalArgumentException("The deadLetterTopicSuffix must not be empty.");
-        }
-        this.pollTimeout = requirePositive(settings.pollTimeout, "pollTimeout");
-        this.revocationTimeout = requirePositive(settings.revocationTimeout, "revocationTimeout");
-        this.consumerProperties = Map.copyOf(Objects.requireNonNull(settings.consumerProperties,
-                                                                    "The consumerProperties must not be null."));
-        this.producerProperties = Map.copyOf(Objects.requireNonNull(settings.producerProperties,
-                                                                    "The producerProperties must not be null."));
-        if (producerProperties.containsKey(ProducerConfig.TRANSACTIONAL_ID_CONFIG)) {
-            throw new IllegalArgumentException(
-                    "The producerProperties must not set " + ProducerConfig.TRANSACTIONAL_ID_CONFIG + ": the producer "
-                            + "that writes to dead-letter topics is not transactional."
-            );
-        }
-        this.retentionGapPolicy = Objects.requireNonNull(settings.retentionGapPolicy,
-                                                         "The retentionGapPolicy must not be null.");
-        this.initialPosition = Objects.requireNonNull(settings.initialPosition,
-                                                      "The initialPosition must not be null.");
-        this.executor = settings.executor;
-    }
-
-    private KafkaSubscribableEventSourceConfiguration with(Consumer<Settings> change) {
-        Settings settings = new Settings(this);
-        change.accept(settings);
-        return new KafkaSubscribableEventSourceConfiguration(settings);
     }
 
     /**
@@ -232,123 +140,144 @@ public final class KafkaSubscribableEventSourceConfiguration {
     public static KafkaSubscribableEventSourceConfiguration create(KafkaEventCodec<?> codec,
                                                                    TopicSubscription subscription,
                                                                    String groupId) {
-        return new KafkaSubscribableEventSourceConfiguration(new Settings(codec, subscription, groupId));
+        return new KafkaSubscribableEventSourceConfiguration(codec, subscription, groupId);
     }
 
     /**
-     * Returns a copy of this configuration that runs the given number of consumers in each application instance. The
+     * Sets the number of consumers each application instance runs in the consumer group. The
      * consumer group spreads the partitions over all consumers of all instances, so more consumers than partitions
      * leaves consumers idle. Defaults to {@link #DEFAULT_CONSUMER_COUNT}.
      *
      * @param consumerCount the number of consumers per application instance, at least 1
-     * @return a copy of this configuration with the given {@code consumerCount}
+     * @return the current instance, for fluent interfacing
      * @throws IllegalArgumentException if the {@code consumerCount} is less than 1
      */
-    public KafkaSubscribableEventSourceConfiguration withConsumerCount(int consumerCount) {
-        return with(settings -> settings.consumerCount = consumerCount);
+    public KafkaSubscribableEventSourceConfiguration consumerCount(int consumerCount) {
+        if (consumerCount < 1) {
+            throw new IllegalArgumentException("The consumerCount must be at least 1.");
+        }
+        this.consumerCount = consumerCount;
+        return this;
     }
 
     /**
-     * Returns a copy of this configuration with the given {@code failedRecordPolicy}. Defaults to
+     * Sets what to do with records whose event fails to be processed. Defaults to
      * {@link #DEFAULT_FAILED_RECORD_POLICY}.
      *
      * @param failedRecordPolicy what to do with records whose event fails to be processed
-     * @return a copy of this configuration with the given {@code failedRecordPolicy}
+     * @return the current instance, for fluent interfacing
      */
-    public KafkaSubscribableEventSourceConfiguration withFailedRecordPolicy(FailedRecordPolicy failedRecordPolicy) {
-        return with(settings -> settings.failedRecordPolicy = failedRecordPolicy);
+    public KafkaSubscribableEventSourceConfiguration failedRecordPolicy(FailedRecordPolicy failedRecordPolicy) {
+        this.failedRecordPolicy = Objects.requireNonNull(failedRecordPolicy,
+                                                         "The failedRecordPolicy must not be null.");
+        return this;
     }
 
     /**
-     * Returns a copy of this configuration with the given retry delays. Defaults to
-     * {@link #DEFAULT_RETRY_INITIAL_BACKOFF} and {@link #DEFAULT_RETRY_MAX_BACKOFF}.
+     * Sets the delays between retries of a failed record. Defaults to {@link #DEFAULT_RETRY_INITIAL_BACKOFF} and
+     * {@link #DEFAULT_RETRY_MAX_BACKOFF}.
      *
      * @param initialBackoff the delay before the first retry, which must be positive and at most the
      *                       {@code maxBackoff}
      * @param maxBackoff     the longest delay between retries, which must be positive
-     * @return a copy of this configuration with the given retry delays
+     * @return the current instance, for fluent interfacing
      * @throws IllegalArgumentException if a delay is zero or negative, or the {@code initialBackoff} exceeds the
      *                                  {@code maxBackoff}
      */
-    public KafkaSubscribableEventSourceConfiguration withRetryBackoff(Duration initialBackoff, Duration maxBackoff) {
-        return with(settings -> {
-            settings.retryInitialBackoff = initialBackoff;
-            settings.retryMaxBackoff = maxBackoff;
-        });
+    public KafkaSubscribableEventSourceConfiguration retryBackoff(Duration initialBackoff, Duration maxBackoff) {
+        requirePositive(initialBackoff, "retryInitialBackoff");
+        requirePositive(maxBackoff, "retryMaxBackoff");
+        if (initialBackoff.compareTo(maxBackoff) > 0) {
+            throw new IllegalArgumentException(
+                    "The retryInitialBackoff (" + initialBackoff + ") must not exceed the retryMaxBackoff ("
+                            + maxBackoff + ")."
+            );
+        }
+        this.retryInitialBackoff = initialBackoff;
+        this.retryMaxBackoff = maxBackoff;
+        return this;
     }
 
     /**
-     * Returns a copy of this configuration with the given {@code undecodableRecordPolicy}. See
-     * {@link UndecodableRecordPolicy#FAIL} for how a rejected record stops its partition. Defaults to
-     * {@link #DEFAULT_UNDECODABLE_RECORD_POLICY}.
+     * Sets what to do with records that carry no event. See {@link UndecodableRecordPolicy#FAIL} for how a rejected
+     * record stops its partition. Defaults to {@link #DEFAULT_UNDECODABLE_RECORD_POLICY}.
      *
      * @param undecodableRecordPolicy what to do with records that carry no event
-     * @return a copy of this configuration with the given {@code undecodableRecordPolicy}
+     * @return the current instance, for fluent interfacing
      */
-    public KafkaSubscribableEventSourceConfiguration withUndecodableRecordPolicy(
+    public KafkaSubscribableEventSourceConfiguration undecodableRecordPolicy(
             UndecodableRecordPolicy undecodableRecordPolicy
     ) {
-        return with(settings -> settings.undecodableRecordPolicy = undecodableRecordPolicy);
+        this.undecodableRecordPolicy = Objects.requireNonNull(undecodableRecordPolicy,
+                                                              "The undecodableRecordPolicy must not be null.");
+        return this;
     }
 
     /**
-     * Returns a copy of this configuration with the given {@code retentionGapPolicy}: what to do when the consumer
-     * group's committed offset in a partition no longer exists, because Kafka has already deleted the records at that
-     * offset under the topic's retention settings.
+     * Sets what to do when the consumer group's committed offset in a partition no longer exists, because Kafka has
+     * already deleted the records at that offset under the topic's retention settings.
      * <p>
      * Applies only while {@code auto.offset.reset} is {@code none}, the source's default; see
-     * {@link #withConsumerProperties(Map)}. Defaults to {@link #DEFAULT_RETENTION_GAP_POLICY}.
+     * {@link #consumerProperties(Map)}. Defaults to {@link #DEFAULT_RETENTION_GAP_POLICY}.
      *
      * @param retentionGapPolicy what to do when a committed offset was lost to retention
-     * @return a copy of this configuration with the given {@code retentionGapPolicy}
+     * @return the current instance, for fluent interfacing
      */
-    public KafkaSubscribableEventSourceConfiguration withRetentionGapPolicy(RetentionGapPolicy retentionGapPolicy) {
-        return with(settings -> settings.retentionGapPolicy = retentionGapPolicy);
+    public KafkaSubscribableEventSourceConfiguration retentionGapPolicy(RetentionGapPolicy retentionGapPolicy) {
+        this.retentionGapPolicy = Objects.requireNonNull(retentionGapPolicy,
+                                                         "The retentionGapPolicy must not be null.");
+        return this;
     }
 
     /**
-     * Returns a copy of this configuration with the given {@code initialPosition}: where the consumer group starts
-     * consuming a partition for which it has no committed offset. That is every partition of a new consumer group, and
-     * partitions that are added to a topic later. Partitions with a committed offset continue from there, whatever the
-     * initial position.
+     * Sets where the consumer group starts consuming a partition for which it has no committed offset. That is every
+     * partition of a new consumer group, and partitions that are added to a topic later. Partitions with a committed
+     * offset continue from there, whatever the initial position.
      * <p>
-     * The initial position is independent of the {@link #withRetentionGapPolicy(RetentionGapPolicy)
-     * retention gap policy}. Applies only while {@code auto.offset.reset} is {@code none}, the source's default; see
-     * {@link #withConsumerProperties(Map)}. Defaults to {@link #DEFAULT_INITIAL_POSITION}.
+     * The initial position is independent of the {@link #retentionGapPolicy(RetentionGapPolicy) retention gap
+     * policy}. Applies only while {@code auto.offset.reset} is {@code none}, the source's default; see
+     * {@link #consumerProperties(Map)}. Defaults to {@link #DEFAULT_INITIAL_POSITION}.
      *
      * @param initialPosition where to start consuming a partition without a committed offset
-     * @return a copy of this configuration with the given {@code initialPosition}
+     * @return the current instance, for fluent interfacing
      */
-    public KafkaSubscribableEventSourceConfiguration withInitialPosition(InitialPosition initialPosition) {
-        return with(settings -> settings.initialPosition = initialPosition);
+    public KafkaSubscribableEventSourceConfiguration initialPosition(InitialPosition initialPosition) {
+        this.initialPosition = Objects.requireNonNull(initialPosition, "The initialPosition must not be null.");
+        return this;
     }
 
     /**
-     * Returns a copy of this configuration with the given {@code deadLetterTopicSuffix}. Defaults to
+     * Sets the suffix appended to a topic's name to name its dead-letter topic. Defaults to
      * {@link #DEFAULT_DEAD_LETTER_TOPIC_SUFFIX}.
      *
      * @param deadLetterTopicSuffix the suffix appended to a topic's name to name its dead-letter topic
-     * @return a copy of this configuration with the given {@code deadLetterTopicSuffix}
+     * @return the current instance, for fluent interfacing
      * @throws IllegalArgumentException if the {@code deadLetterTopicSuffix} is empty
      */
-    public KafkaSubscribableEventSourceConfiguration withDeadLetterTopicSuffix(String deadLetterTopicSuffix) {
-        return with(settings -> settings.deadLetterTopicSuffix = deadLetterTopicSuffix);
+    public KafkaSubscribableEventSourceConfiguration deadLetterTopicSuffix(String deadLetterTopicSuffix) {
+        Objects.requireNonNull(deadLetterTopicSuffix, "The deadLetterTopicSuffix must not be null.");
+        if (deadLetterTopicSuffix.isEmpty()) {
+            throw new IllegalArgumentException("The deadLetterTopicSuffix must not be empty.");
+        }
+        this.deadLetterTopicSuffix = deadLetterTopicSuffix;
+        return this;
     }
 
     /**
-     * Returns a copy of this configuration with the given {@code pollTimeout}. Defaults to
+     * Sets the longest time a single poll of a consumer waits for records. Defaults to
      * {@link #DEFAULT_POLL_TIMEOUT}.
      *
      * @param pollTimeout the longest time a single poll waits for records, which must be positive
-     * @return a copy of this configuration with the given {@code pollTimeout}
+     * @return the current instance, for fluent interfacing
      * @throws IllegalArgumentException if the {@code pollTimeout} is zero or negative
      */
-    public KafkaSubscribableEventSourceConfiguration withPollTimeout(Duration pollTimeout) {
-        return with(settings -> settings.pollTimeout = pollTimeout);
+    public KafkaSubscribableEventSourceConfiguration pollTimeout(Duration pollTimeout) {
+        this.pollTimeout = requirePositive(pollTimeout, "pollTimeout");
+        return this;
     }
 
     /**
-     * Returns a copy of this configuration with the given {@code revocationTimeout}: how long a consumer waits for the
+     * Sets how long a consumer waits for the
      * events in progress of a partition that Kafka assigns to another consumer. Events that do not finish in time are
      * processed again by the new owner of the partition.
      * <p>
@@ -360,46 +289,49 @@ public final class KafkaSubscribableEventSourceConfiguration {
      * {@link #DEFAULT_REVOCATION_TIMEOUT}.
      *
      * @param revocationTimeout how long to wait for events in progress, which must be positive
-     * @return a copy of this configuration with the given {@code revocationTimeout}
+     * @return the current instance, for fluent interfacing
      * @throws IllegalArgumentException if the {@code revocationTimeout} is zero or negative
      */
-    public KafkaSubscribableEventSourceConfiguration withRevocationTimeout(Duration revocationTimeout) {
-        return with(settings -> settings.revocationTimeout = revocationTimeout);
+    public KafkaSubscribableEventSourceConfiguration revocationTimeout(Duration revocationTimeout) {
+        this.revocationTimeout = requirePositive(revocationTimeout, "revocationTimeout");
+        return this;
     }
 
     /**
-     * Returns a copy of this configuration with the given consumer settings, which take precedence over those of the
+     * Sets the consumer settings specific to this source, which take precedence over those of the
      * {@link io.axoniq.framework.kafka.common.KafkaClientFactory}. The group identifier and disabling automatic offset
      * commits cannot be overridden: a {@code group.id} or {@code enable.auto.commit} given here is not used, and the
      * source logs a warning.
      * <p>
      * A {@code group.instance.id} enables static membership. Every consumer needs an identifier of its own, so with
-     * more than one {@link #withConsumerCount(int) consumer}, the source suffixes it with each consumer's index:
+     * more than one {@link #consumerCount(int) consumer}, the source suffixes it with each consumer's index:
      * {@code <group.instance.id>-0}, {@code <group.instance.id>-1}, and so on.
      * <p>
      * An {@code isolation.level} given here replaces the source's default of {@code read_committed}.
      * <p>
      * Setting {@code auto.offset.reset} to another value than {@code none} replaces the
-     * {@link #withRetentionGapPolicy(RetentionGapPolicy) retention gap policy} and the
-     * {@link #withInitialPosition(InitialPosition) initial position} with Kafka's own reset behavior. With
+     * {@link #retentionGapPolicy(RetentionGapPolicy) retention gap policy} and the
+     * {@link #initialPosition(InitialPosition) initial position} with Kafka's own reset behavior. With
      * {@code latest}, a retention gap then silently skips to the end of the partition. Defaults to no consumer settings
      * besides those of the client factory.
      *
      * @param consumerProperties the consumer settings specific to this source, using the property names of the
      *                           {@code kafka-clients} library
-     * @return a copy of this configuration with the given {@code consumerProperties}
+     * @return the current instance, for fluent interfacing
      */
-    public KafkaSubscribableEventSourceConfiguration withConsumerProperties(Map<String, Object> consumerProperties) {
-        return with(settings -> settings.consumerProperties = consumerProperties);
+    public KafkaSubscribableEventSourceConfiguration consumerProperties(Map<String, Object> consumerProperties) {
+        this.consumerProperties = Map.copyOf(Objects.requireNonNull(consumerProperties,
+                                                                    "The consumerProperties must not be null."));
+        return this;
     }
 
     /**
-     * Returns a copy of this configuration with the given settings for the producer that writes to dead-letter
-     * topics, which take precedence over those of the {@link io.axoniq.framework.kafka.common.KafkaClientFactory}.
+     * Sets the settings of the producer that writes to dead-letter topics, which take precedence over those of the
+     * {@link io.axoniq.framework.kafka.common.KafkaClientFactory}.
      * <p>
      * Dead-letter records are written from the consumer's polling thread, one record between two polls. Writing one
      * blocks that thread for at most the producer's {@code max.block.ms}, which is 10 seconds unless set here, plus 20
-     * seconds for the acknowledgement. Together with the {@link #withRevocationTimeout(Duration) revocation timeout},
+     * seconds for the acknowledgement. Together with the {@link #revocationTimeout(Duration) revocation timeout},
      * this must stay well below the consumer's {@code max.poll.interval.ms} (5 minutes by default).
      * <p>
      * A {@code max.block.ms} above the revocation timeout plus 10 seconds extends how long stopping may take; see
@@ -407,15 +339,24 @@ public final class KafkaSubscribableEventSourceConfiguration {
      * no producer settings besides those of the client factory.
      *
      * @param producerProperties the producer settings, using the property names of the {@code kafka-clients} library
-     * @return a copy of this configuration with the given {@code producerProperties}
+     * @return the current instance, for fluent interfacing
      * @throws IllegalArgumentException if the {@code producerProperties} set {@code transactional.id}
      */
-    public KafkaSubscribableEventSourceConfiguration withProducerProperties(Map<String, Object> producerProperties) {
-        return with(settings -> settings.producerProperties = producerProperties);
+    public KafkaSubscribableEventSourceConfiguration producerProperties(Map<String, Object> producerProperties) {
+        Map<String, Object> copy = Map.copyOf(Objects.requireNonNull(producerProperties,
+                                                                     "The producerProperties must not be null."));
+        if (copy.containsKey(ProducerConfig.TRANSACTIONAL_ID_CONFIG)) {
+            throw new IllegalArgumentException(
+                    "The producerProperties must not set " + ProducerConfig.TRANSACTIONAL_ID_CONFIG + ": the producer "
+                            + "that writes to dead-letter topics is not transactional."
+            );
+        }
+        this.producerProperties = copy;
+        return this;
     }
 
     /**
-     * Returns a copy of this configuration that processes events on the given {@code executor}, instead of on virtual
+     * Processes events on the given {@code executor}, instead of on virtual
      * threads that the source creates.
      * <p>
      * The source hands the records of each partition to the executor as a chain of tasks, one record after the other,
@@ -434,11 +375,11 @@ public final class KafkaSubscribableEventSourceConfiguration {
      * source has stopped.
      *
      * @param executor the executor that processes events
-     * @return a copy of this configuration with the given {@code executor}
+     * @return the current instance, for fluent interfacing
      */
-    public KafkaSubscribableEventSourceConfiguration withExecutor(Executor executor) {
-        Objects.requireNonNull(executor, "The executor must not be null.");
-        return with(settings -> settings.executor = executor);
+    public KafkaSubscribableEventSourceConfiguration executor(Executor executor) {
+        this.executor = Objects.requireNonNull(executor, "The executor must not be null.");
+        return this;
     }
 
     /**
@@ -579,45 +520,11 @@ public final class KafkaSubscribableEventSourceConfiguration {
     /**
      * Returns the executor that processes events, when the application provides one.
      *
-     * @return the executor that processes events, or an empty {@link Optional} when the source processes events on
-     * virtual threads it creates itself
+     * @return the executor that processes events, or {@code null} when the source processes events on virtual threads
+     * it creates itself
      */
-    public Optional<Executor> executor() {
-        return Optional.ofNullable(executor);
-    }
-
-    @Override
-    public boolean equals(Object o) {
-        if (this == o) {
-            return true;
-        }
-        if (!(o instanceof KafkaSubscribableEventSourceConfiguration that)) {
-            return false;
-        }
-        return consumerCount == that.consumerCount
-                && subscription.equals(that.subscription)
-                && groupId.equals(that.groupId)
-                && codec.equals(that.codec)
-                && failedRecordPolicy == that.failedRecordPolicy
-                && retryInitialBackoff.equals(that.retryInitialBackoff)
-                && retryMaxBackoff.equals(that.retryMaxBackoff)
-                && undecodableRecordPolicy.equals(that.undecodableRecordPolicy)
-                && deadLetterTopicSuffix.equals(that.deadLetterTopicSuffix)
-                && pollTimeout.equals(that.pollTimeout)
-                && revocationTimeout.equals(that.revocationTimeout)
-                && consumerProperties.equals(that.consumerProperties)
-                && producerProperties.equals(that.producerProperties)
-                && retentionGapPolicy == that.retentionGapPolicy
-                && initialPosition == that.initialPosition
-                && Objects.equals(executor, that.executor);
-    }
-
-    @Override
-    public int hashCode() {
-        return Objects.hash(subscription, groupId, codec, consumerCount, failedRecordPolicy, retryInitialBackoff,
-                            retryMaxBackoff, undecodableRecordPolicy, deadLetterTopicSuffix, pollTimeout,
-                            revocationTimeout, consumerProperties, producerProperties, retentionGapPolicy,
-                            initialPosition, executor);
+    public @Nullable Executor executor() {
+        return executor;
     }
 
     @Override

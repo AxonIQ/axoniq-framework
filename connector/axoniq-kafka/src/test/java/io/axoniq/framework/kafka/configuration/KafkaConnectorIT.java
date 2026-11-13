@@ -12,7 +12,6 @@ import io.axoniq.framework.kafka.codec.CodecTestFixtures;
 import io.axoniq.framework.kafka.codec.DefaultKafkaEventCodec;
 import io.axoniq.framework.kafka.common.KafkaResources;
 import io.axoniq.framework.kafka.common.TopicSubscription;
-import io.axoniq.framework.kafka.publishing.EventSinks;
 import io.axoniq.framework.kafka.publishing.TopicResolver;
 import io.axoniq.framework.kafka.utils.KafkaTestBroker;
 import io.axoniq.framework.messaging.transformation.events.EventTransformation;
@@ -34,6 +33,7 @@ import org.axonframework.messaging.eventhandling.GenericEventMessage;
 import org.axonframework.messaging.eventhandling.annotation.Event;
 import org.axonframework.messaging.eventhandling.annotation.EventHandler;
 import org.axonframework.messaging.eventhandling.configuration.EventProcessorModule;
+import org.axonframework.messaging.eventhandling.gateway.DefaultEventGateway;
 import org.axonframework.messaging.eventhandling.gateway.EventGateway;
 import org.axonframework.messaging.eventhandling.processing.EventProcessor;
 import org.axonframework.messaging.eventhandling.processing.streaming.pooled.PooledStreamingEventProcessor;
@@ -121,7 +121,7 @@ class KafkaConnectorIT {
                                           MessageTypeResolver typeResolver,
                                           ProcessingContext context) {
             received.add(event.parcelId() + "@" + context.getResource(KafkaResources.TOPIC_PARTITION).topic());
-            return EventSinks.publishPayloads(kafka, context, typeResolver, new ParcelForwarded(event.parcelId()));
+            return new DefaultEventGateway(kafka, typeResolver).publish(context, new ParcelForwarded(event.parcelId()));
         }
     }
 

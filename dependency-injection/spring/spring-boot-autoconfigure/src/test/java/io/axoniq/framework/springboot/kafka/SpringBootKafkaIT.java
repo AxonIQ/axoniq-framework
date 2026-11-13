@@ -10,7 +10,6 @@ package io.axoniq.framework.springboot.kafka;
 
 import io.axoniq.framework.kafka.codec.DefaultKafkaEventCodec;
 import io.axoniq.framework.kafka.common.KafkaResources;
-import io.axoniq.framework.kafka.publishing.EventSinks;
 import org.apache.kafka.clients.CommonClientConfigs;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.NewTopic;
@@ -31,6 +30,7 @@ import org.axonframework.messaging.eventhandling.GenericEventMessage;
 import org.axonframework.messaging.eventhandling.annotation.Event;
 import org.axonframework.messaging.eventhandling.annotation.EventHandler;
 import org.axonframework.messaging.eventhandling.conversion.DelegatingEventConverter;
+import org.axonframework.messaging.eventhandling.gateway.DefaultEventGateway;
 import org.axonframework.messaging.eventhandling.tracing.TracingEventSink;
 import org.axonframework.messaging.tracing.LoggingSpanFactory;
 import org.axonframework.messaging.tracing.SpanFactory;
@@ -74,7 +74,7 @@ import static org.awaitility.Awaitility.await;
         "axon.postgresql.enabled=false",
         "spring.main.banner-mode=off",
         "axon.kafka.sinks.outbound.topic=" + SpringBootKafkaIT.OUTBOUND,
-        "axon.kafka.streaming-sources.parcels.topics=" + SpringBootKafkaIT.INBOUND,
+        "axon.kafka.streamable-sources.parcels.topics=" + SpringBootKafkaIT.INBOUND,
         "axon.eventhandling.processors[io.axoniq.framework.springboot.kafka].source=parcels"
 })
 class SpringBootKafkaIT {
@@ -134,7 +134,7 @@ class SpringBootKafkaIT {
                                           ProcessingContext context) {
             received.add(event.parcelId() + "@" + context.getResource(KafkaResources.TOPIC_PARTITION).topic());
             unqualifiedSinks.add(applicationSink);
-            return EventSinks.publishPayloads(kafka, context, typeResolver, new ParcelForwarded(event.parcelId()));
+            return new DefaultEventGateway(kafka, typeResolver).publish(context, new ParcelForwarded(event.parcelId()));
         }
     }
 

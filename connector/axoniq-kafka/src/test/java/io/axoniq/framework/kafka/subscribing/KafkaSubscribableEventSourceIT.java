@@ -113,7 +113,7 @@ class KafkaSubscribableEventSourceIT {
 
     private KafkaSubscribableEventSourceConfiguration configuration() {
         return KafkaSubscribableEventSourceConfiguration.create(codec, TopicSubscription.topics(topic), group)
-                                                        .withRetryBackoff(Duration.ofMillis(50),
+                                                        .retryBackoff(Duration.ofMillis(50),
                                                                           Duration.ofMillis(200));
     }
 
@@ -197,7 +197,7 @@ class KafkaSubscribableEventSourceIT {
             Recorder recorder = new Recorder();
 
             // when
-            start(recorder, configuration().withInitialPosition(InitialPosition.LATEST));
+            start(recorder, configuration().initialPosition(InitialPosition.LATEST));
 
             // then - events keep being published until the group handles one, as it starts at the end only once Kafka
             // has assigned it the partitions
@@ -242,7 +242,7 @@ class KafkaSubscribableEventSourceIT {
                     sleep(4000);
                 }
             };
-            start(recorder, configuration().withConsumerProperties(Map.of(
+            start(recorder, configuration().consumerProperties(Map.of(
                     ConsumerConfig.MAX_POLL_INTERVAL_MS_CONFIG, 1500,
                     ConsumerConfig.SESSION_TIMEOUT_MS_CONFIG, 6000,
                     ConsumerConfig.HEARTBEAT_INTERVAL_MS_CONFIG, 500
@@ -305,7 +305,7 @@ class KafkaSubscribableEventSourceIT {
                     throw new IllegalStateException("poison");
                 }
             };
-            start(recorder, configuration().withFailedRecordPolicy(FailedRecordPolicy.SKIP));
+            start(recorder, configuration().failedRecordPolicy(FailedRecordPolicy.SKIP));
 
             // when
             publish("skip", 3);
@@ -326,7 +326,7 @@ class KafkaSubscribableEventSourceIT {
                     throw new IllegalStateException("poison");
                 }
             };
-            start(recorder, configuration().withFailedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC));
+            start(recorder, configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC));
 
             // when
             publish("dlt", 3);
@@ -374,8 +374,8 @@ class KafkaSubscribableEventSourceIT {
         void malformedRecordStopsItsPartitionUnderTheFailPolicyWhateverTheFailedRecordPolicy() {
             // given - failed records would be skipped, but the undecodable-record policy takes precedence
             Recorder recorder = new Recorder();
-            start(recorder, configuration().withUndecodableRecordPolicy(UndecodableRecordPolicy.FAIL)
-                                           .withFailedRecordPolicy(FailedRecordPolicy.SKIP));
+            start(recorder, configuration().undecodableRecordPolicy(UndecodableRecordPolicy.FAIL)
+                                           .failedRecordPolicy(FailedRecordPolicy.SKIP));
 
             // when
             publishMalformedRecord("malformed");
@@ -405,7 +405,7 @@ class KafkaSubscribableEventSourceIT {
                 }
             };
             KafkaSubscribableEventSourceConfiguration configuration =
-                    configuration().withRevocationTimeout(Duration.ofMillis(500));
+                    configuration().revocationTimeout(Duration.ofMillis(500));
             start(first, configuration);
             for (int k = 0; k < 8; k++) {
                 publish("parcel-" + k, 3);
@@ -525,7 +525,7 @@ class KafkaSubscribableEventSourceIT {
             Recorder recorder = new Recorder();
 
             // when
-            start(recorder, configuration().withRetentionGapPolicy(RetentionGapPolicy.RESET_TO_EARLIEST));
+            start(recorder, configuration().retentionGapPolicy(RetentionGapPolicy.RESET_TO_EARLIEST));
 
             // then
             await().atMost(Duration.ofSeconds(60)).until(() -> recorder.handled.size() == 1);

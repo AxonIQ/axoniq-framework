@@ -61,13 +61,15 @@ import static org.awaitility.Awaitility.await;
 class KafkaSubscribableEventSourceTest {
 
     private final RecordingKafkaClientFactory clientFactory = new RecordingKafkaClientFactory(true);
-    private final KafkaSubscribableEventSourceConfiguration configuration =
-            KafkaSubscribableEventSourceConfiguration.create(
-                    CodecTestFixtures.defaultCodec(),
-                    TopicSubscription.topics("parcels"),
-                    "billing"
-            ).withPollTimeout(Duration.ofMillis(10)).withRetryBackoff(Duration.ofMillis(10), Duration.ofMillis(50));
-    private KafkaSubscribableEventSource testSubject = source(configuration);
+    private KafkaSubscribableEventSource testSubject = source(configuration());
+
+    private static KafkaSubscribableEventSourceConfiguration configuration() {
+        return KafkaSubscribableEventSourceConfiguration.create(
+                CodecTestFixtures.defaultCodec(),
+                TopicSubscription.topics("parcels"),
+                "billing"
+        ).pollTimeout(Duration.ofMillis(10)).retryBackoff(Duration.ofMillis(10), Duration.ofMillis(50));
+    }
 
     private KafkaSubscribableEventSource source(KafkaSubscribableEventSourceConfiguration configuration) {
         return new KafkaSubscribableEventSource(clientFactory,
@@ -121,7 +123,7 @@ class KafkaSubscribableEventSourceTest {
                     });
                 }
             });
-            testSubject = source(configuration.withConsumerCount(2));
+            testSubject = source(configuration().consumerCount(2));
 
             // when
             subscribeAndStart();
@@ -167,7 +169,7 @@ class KafkaSubscribableEventSourceTest {
                 }
             };
             testSubject = new KafkaSubscribableEventSource(rejectingSecondClient,
-                                                           configuration.withConsumerCount(2),
+                                                           configuration().consumerCount(2),
                                                            UnitOfWorkTestUtils.SIMPLE_FACTORY,
                                                            new RecordingEntitlementManager());
             testSubject.subscribe((events, context) -> FutureUtils.emptyCompletedFuture());
@@ -178,7 +180,7 @@ class KafkaSubscribableEventSourceTest {
             // then - all consumers are created before any starts, so none was even created
             assertThat(failure).isInstanceOf(IllegalArgumentException.class);
             assertThat(clientFactory.consumers()).isEmpty();
-            assertThat(testSubject.status()).isEqualTo(new KafkaSourceStatus.Stopped());
+            assertThat(testSubject.status()).isEqualTo(KafkaSourceStatus.Stopped.INSTANCE);
         }
 
         @Test
@@ -279,7 +281,7 @@ class KafkaSubscribableEventSourceTest {
                 }
             };
             testSubject = new KafkaSubscribableEventSource(counting,
-                                                           configuration,
+                                                           configuration(),
                                                            UnitOfWorkTestUtils.SIMPLE_FACTORY,
                                                            new RecordingEntitlementManager());
 
@@ -317,10 +319,10 @@ class KafkaSubscribableEventSourceTest {
             testSubject.shutdown().orTimeout(30, TimeUnit.SECONDS).join();
 
             // then
-            assertThat(initially).isEqualTo(new KafkaSourceStatus.Stopped());
-            assertThat(withoutSubscriber).isEqualTo(new KafkaSourceStatus.Stopped());
+            assertThat(initially).isEqualTo(KafkaSourceStatus.Stopped.INSTANCE);
+            assertThat(withoutSubscriber).isEqualTo(KafkaSourceStatus.Stopped.INSTANCE);
             assertThat(running).isEqualTo(new KafkaSourceStatus.Running(List.of()));
-            assertThat(testSubject.status()).isEqualTo(new KafkaSourceStatus.Stopped());
+            assertThat(testSubject.status()).isEqualTo(KafkaSourceStatus.Stopped.INSTANCE);
         }
     }
 
@@ -358,7 +360,7 @@ class KafkaSubscribableEventSourceTest {
         @Test
         void startsTheConfiguredNumberOfConsumers() {
             // given
-            testSubject = source(configuration.withConsumerCount(3));
+            testSubject = source(configuration().consumerCount(3));
 
             // when
             subscribeAndStart();
@@ -465,7 +467,7 @@ class KafkaSubscribableEventSourceTest {
         void deadLetterProducerBlocksTheSendingThreadForTenSecondsAtMostByDefault() {
             // given
             deliverOneEvent();
-            testSubject = source(configuration.withFailedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC));
+            testSubject = source(configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC));
 
             // when
             subscribeFailingAndStart();
@@ -480,7 +482,7 @@ class KafkaSubscribableEventSourceTest {
         void deadLetterProducerIsCreatedForAClientNameOfItsOwn() {
             // given
             deliverOneEvent();
-            testSubject = source(configuration.withFailedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC));
+            testSubject = source(configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC));
 
             // when
             subscribeFailingAndStart();
@@ -494,9 +496,9 @@ class KafkaSubscribableEventSourceTest {
         void deadLetterProducerUsesTheConfiguredSettingsAndSuffix() {
             // given
             deliverOneEvent();
-            testSubject = source(configuration.withFailedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC)
-                                              .withDeadLetterTopicSuffix(".failed")
-                                              .withProducerProperties(Map.of(ProducerConfig.MAX_BLOCK_MS_CONFIG, 500,
+            testSubject = source(configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC)
+                                              .deadLetterTopicSuffix(".failed")
+                                              .producerProperties(Map.of(ProducerConfig.MAX_BLOCK_MS_CONFIG, 500,
                                                                              ProducerConfig.ACKS_CONFIG, "all")));
 
             // when
@@ -518,7 +520,7 @@ class KafkaSubscribableEventSourceTest {
         void deadLetterProducerIsClosedAtShutdown() {
             // given
             deliverOneEvent();
-            testSubject = source(configuration.withFailedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC));
+            testSubject = source(configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC));
             subscribeFailingAndStart();
             await().atMost(Duration.ofSeconds(5)).until(() -> !clientFactory.producers().isEmpty());
 
@@ -550,7 +552,7 @@ class KafkaSubscribableEventSourceTest {
                 typed.addRecord(ConsumedRecords.consumed(produced, 0, 0));
             }));
             List<String> threads = new CopyOnWriteArrayList<>();
-            testSubject = source(configuration.withExecutor(executor));
+            testSubject = source(configuration().executor(executor));
             testSubject.subscribe((events, context) -> {
                 threads.add(Thread.currentThread().getName());
                 return FutureUtils.emptyCompletedFuture();
@@ -605,7 +607,7 @@ class KafkaSubscribableEventSourceTest {
         @Test
         void warnsAboutAGroupIdentifierAndAutomaticCommitsInTheConsumerProperties() {
             // when
-            source(configuration.withConsumerProperties(Map.of(ConsumerConfig.GROUP_ID_CONFIG, "other",
+            source(configuration().consumerProperties(Map.of(ConsumerConfig.GROUP_ID_CONFIG, "other",
                                                                ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, true)));
 
             // then
@@ -658,7 +660,7 @@ class KafkaSubscribableEventSourceTest {
         @Test
         void anExplicitOffsetResetSettingIsKept() {
             // given
-            testSubject = source(configuration.withConsumerProperties(
+            testSubject = source(configuration().consumerProperties(
                     Map.of(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "latest")
             ));
 
@@ -674,7 +676,7 @@ class KafkaSubscribableEventSourceTest {
         @Test
         void everyConsumerGetsAGroupInstanceIdentifierOfItsOwn() {
             // given
-            testSubject = source(configuration.withConsumerCount(3).withConsumerProperties(
+            testSubject = source(configuration().consumerCount(3).consumerProperties(
                     Map.of(ConsumerConfig.GROUP_INSTANCE_ID_CONFIG, "billing-host-1")
             ));
 
@@ -691,7 +693,7 @@ class KafkaSubscribableEventSourceTest {
         @Test
         void everyConsumerIsCreatedForAClientNameOfItsOwn() {
             // given
-            testSubject = source(configuration.withConsumerCount(3));
+            testSubject = source(configuration().consumerCount(3));
 
             // when
             subscribeAndStart();
@@ -725,7 +727,7 @@ class KafkaSubscribableEventSourceTest {
         @Test
         void aSingleConsumerKeepsTheGroupInstanceIdentifierAsItIs() {
             // given
-            testSubject = source(configuration.withConsumerProperties(
+            testSubject = source(configuration().consumerProperties(
                     Map.of(ConsumerConfig.GROUP_INSTANCE_ID_CONFIG, "billing-host-1")
             ));
 
@@ -752,7 +754,7 @@ class KafkaSubscribableEventSourceTest {
         @Test
         void anExplicitIsolationLevelIsKept() {
             // given
-            testSubject = source(configuration.withConsumerProperties(
+            testSubject = source(configuration().consumerProperties(
                     Map.of(ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_uncommitted")
             ));
 

@@ -51,7 +51,7 @@ public enum ConfirmationMode {
      * The producer's {@code max.block.ms} setting bounds how long beginning, sending in and committing a transaction
      * may block. A commit that times out is ambiguous: the transaction may still commit on the broker. The processing
      * context then fails. The commit blocks the thread that commits the processing context, unless the sink has a
-     * {@link KafkaEventSinkConfiguration#withCommitExecutor(java.util.concurrent.Executor) commit executor}.
+     * {@link KafkaEventSinkConfiguration#commitExecutor(java.util.concurrent.Executor) commit executor}.
      * <p>
      * Requires a transactional identifier prefix that is unique to each application instance.
      */

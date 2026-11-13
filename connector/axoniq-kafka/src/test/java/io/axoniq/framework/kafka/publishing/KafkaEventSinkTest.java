@@ -19,18 +19,18 @@ import org.apache.kafka.common.KafkaException;
 import org.apache.kafka.common.errors.ProducerFencedException;
 import org.apache.kafka.common.errors.RecordTooLargeException;
 import org.axonframework.common.FutureUtils;
-import org.axonframework.messaging.core.MessageType;
 import org.axonframework.messaging.core.annotation.AnnotationMessageTypeResolver;
 import org.axonframework.messaging.core.unitofwork.UnitOfWorkTestUtils;
 import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventhandling.EventTestUtils;
 import org.axonframework.messaging.eventhandling.annotation.Event;
+import org.axonframework.messaging.eventhandling.gateway.DefaultEventGateway;
+import org.axonframework.messaging.eventhandling.gateway.EventGateway;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.*;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -53,8 +53,9 @@ class KafkaEventSinkTest {
 
     private final DefaultKafkaEventCodec codec =
             CodecTestFixtures.defaultCodec();
-    private final KafkaEventSinkConfiguration baseConfiguration =
-            KafkaEventSinkConfiguration.create(codec, TopicResolver.fixed(TOPIC));
+    private KafkaEventSinkConfiguration baseConfiguration() {
+        return KafkaEventSinkConfiguration.create(codec, TopicResolver.fixed(TOPIC));
+    }
 
     record ParcelDispatched(String parcelId) {
 
@@ -83,8 +84,8 @@ class KafkaEventSinkTest {
             // given
             KafkaEventSink testSubject = new KafkaEventSink(
                     clientFactory,
-                    baseConfiguration.withConfirmationMode(ConfirmationMode.NONE)
-                                     .withRecordKeyResolver((e, c) -> e.payloadAs(ParcelDispatched.class).parcelId())
+                    baseConfiguration().confirmationMode(ConfirmationMode.NONE)
+                                     .recordKeyResolver((e, c) -> e.payloadAs(ParcelDispatched.class).parcelId())
             );
 
             // when
@@ -133,7 +134,7 @@ class KafkaEventSinkTest {
         void passesSinkSpecificProducerProperties() {
             // given
             KafkaEventSink testSubject = new KafkaEventSink(
-                    clientFactory, baseConfiguration.withProducerProperties(Map.of(ProducerConfig.LINGER_MS_CONFIG, 5))
+                    clientFactory, baseConfiguration().producerProperties(Map.of(ProducerConfig.LINGER_MS_CONFIG, 5))
             );
 
             // when
@@ -155,83 +156,18 @@ class KafkaEventSinkTest {
         private final RecordingKafkaClientFactory clientFactory = new RecordingKafkaClientFactory(true);
 
         @Test
-        void resolvesPayloadTypeHonoringEventAnnotation() {
+        void writesThePayloadTypeAnEventGatewayResolves() {
             // given
-            KafkaEventSink testSubject = new KafkaEventSink(clientFactory, baseConfiguration);
+            KafkaEventSink testSubject = new KafkaEventSink(clientFactory, baseConfiguration());
+            EventGateway gateway = new DefaultEventGateway(testSubject, new AnnotationMessageTypeResolver());
 
             // when
-            EventSinks.publishPayloads(testSubject, null, new AnnotationMessageTypeResolver(),
-                                       new ParcelShipped("p-1"))
-                      .orTimeout(5, TimeUnit.SECONDS).join();
+            gateway.publish(null, new ParcelShipped("p-1")).orTimeout(5, TimeUnit.SECONDS).join();
 
-            // then
+            // then - the type honors the @Event annotation
             ProducerRecord<String, byte[]> sent = clientFactory.<byte[]>producers().getFirst().history().getFirst();
             assertThat(header(sent.headers(), "axon-type")).isEqualTo("parcels.ParcelShipped");
             assertThat(header(sent.headers(), "axon-version")).isEqualTo("2.1");
-        }
-
-        @Test
-        void resolvesPayloadTypeWithConfiguredResolver() {
-            // given
-            MessageType custom = new MessageType("com.example.Custom", "7");
-            KafkaEventSink testSubject = new KafkaEventSink(clientFactory, baseConfiguration);
-
-            // when
-            EventSinks.publishPayloads(testSubject, null, payloadType -> Optional.of(custom),
-                                       new ParcelShipped("p-1"))
-                      .orTimeout(5, TimeUnit.SECONDS).join();
-
-            // then
-            ProducerRecord<String, byte[]> sent = clientFactory.<byte[]>producers().getFirst().history().getFirst();
-            assertThat(header(sent.headers(), "axon-type")).isEqualTo("com.example.Custom");
-        }
-
-        @Test
-        void unresolvablePayloadTypeFailsWithoutPublishingAnything() {
-            // given
-            KafkaEventSink testSubject = new KafkaEventSink(clientFactory, baseConfiguration);
-
-            // when
-            CompletableFuture<Void> result = EventSinks.publishPayloads(testSubject, null,
-                                                                        payloadType -> Optional.empty(),
-                                                                        new ParcelShipped("p-1"));
-
-            // then
-            assertThat(result).failsWithin(Duration.ofSeconds(5));
-            assertThat(clientFactory.producers()).isEmpty();
-        }
-
-        @Test
-        void nullPayloadFailsWithoutPublishingAnything() {
-            // given
-            KafkaEventSink testSubject = new KafkaEventSink(clientFactory, baseConfiguration);
-            List<Object> events = Arrays.asList(new ParcelShipped("p-1"), null);
-
-            // when
-            CompletableFuture<Void> result = EventSinks.publishPayloads(testSubject, null,
-                                                                        new AnnotationMessageTypeResolver(), events);
-
-            // then
-            assertThat(result).failsWithin(Duration.ofSeconds(5))
-                              .withThrowableThat()
-                              .withRootCauseInstanceOf(NullPointerException.class);
-            assertThat(clientFactory.producers()).isEmpty();
-        }
-
-        @Test
-        void publishesEventMessagesAsTheyAre() {
-            // given
-            KafkaEventSink testSubject = new KafkaEventSink(clientFactory, baseConfiguration);
-            EventMessage message = parcel("p-1");
-
-            // when
-            EventSinks.publishPayloads(testSubject, null, new AnnotationMessageTypeResolver(), List.of(message))
-                      .orTimeout(5, TimeUnit.SECONDS).join();
-
-            // then
-            ProducerRecord<String, byte[]> sent = clientFactory.<byte[]>producers().getFirst().history().getFirst();
-            assertThat(header(sent.headers(), "axon-id")).isEqualTo(message.identifier());
-            assertThat(header(sent.headers(), "axon-type")).isEqualTo(message.type().name());
         }
     }
 
@@ -273,7 +209,7 @@ class KafkaEventSinkTest {
 
         private final RecordingKafkaClientFactory clientFactory = new RecordingKafkaClientFactory(false);
         private final KafkaEventSink testSubject =
-                new KafkaEventSink(clientFactory, baseConfiguration.withConfirmationMode(ConfirmationMode.NONE));
+                new KafkaEventSink(clientFactory, baseConfiguration().confirmationMode(ConfirmationMode.NONE));
 
         @Test
         void completesWithoutWaitingForKafka() {
@@ -305,7 +241,7 @@ class KafkaEventSinkTest {
         @Test
         void outsideContextCompletesOnAcknowledgement() {
             // given
-            KafkaEventSink testSubject = new KafkaEventSink(clientFactory, baseConfiguration);
+            KafkaEventSink testSubject = new KafkaEventSink(clientFactory, baseConfiguration());
 
             // when
             CompletableFuture<Void> result = testSubject.publish(null, parcel("p-1"));
@@ -319,7 +255,7 @@ class KafkaEventSinkTest {
         @Test
         void outsideContextFailsOnDeliveryFailure() {
             // given
-            KafkaEventSink testSubject = new KafkaEventSink(clientFactory, baseConfiguration);
+            KafkaEventSink testSubject = new KafkaEventSink(clientFactory, baseConfiguration());
 
             // when
             CompletableFuture<Void> result = testSubject.publish(null, parcel("p-1"));
@@ -332,7 +268,7 @@ class KafkaEventSinkTest {
         @Test
         void contextCommitsOnlyAfterAllRecordsAreAcknowledged() {
             // given
-            KafkaEventSink testSubject = new KafkaEventSink(clientFactory, baseConfiguration);
+            KafkaEventSink testSubject = new KafkaEventSink(clientFactory, baseConfiguration());
 
             // when
             CompletableFuture<Void> result = UnitOfWorkTestUtils.aUnitOfWork().executeWithResult(
@@ -353,7 +289,7 @@ class KafkaEventSinkTest {
         @Test
         void deliveryFailureFailsTheContext() {
             // given
-            KafkaEventSink testSubject = new KafkaEventSink(clientFactory, baseConfiguration);
+            KafkaEventSink testSubject = new KafkaEventSink(clientFactory, baseConfiguration());
 
             // when
             CompletableFuture<Void> result = UnitOfWorkTestUtils.aUnitOfWork().executeWithResult(
@@ -371,7 +307,7 @@ class KafkaEventSinkTest {
         void missingAcknowledgementFailsTheContextAfterTimeout() {
             // given
             KafkaEventSink testSubject =
-                    new KafkaEventSink(clientFactory, baseConfiguration.withAckTimeout(Duration.ofMillis(100)));
+                    new KafkaEventSink(clientFactory, baseConfiguration().ackTimeout(Duration.ofMillis(100)));
 
             // when
             CompletableFuture<Void> result = UnitOfWorkTestUtils.aUnitOfWork().executeWithResult(
@@ -390,15 +326,15 @@ class KafkaEventSinkTest {
         private final RecordingKafkaClientFactory clientFactory = new RecordingKafkaClientFactory(true);
         private final KafkaEventSink testSubject = new KafkaEventSink(
                 clientFactory,
-                baseConfiguration.withConfirmationMode(ConfirmationMode.TRANSACTIONAL)
-                                 .withTransactionalIdPrefix("parcels-1-")
+                baseConfiguration().confirmationMode(ConfirmationMode.TRANSACTIONAL)
+                                 .transactionalIdPrefix("parcels-1-")
         );
 
         @Test
         void requiresTransactionalIdPrefix() {
             // given
             KafkaEventSinkConfiguration configuration =
-                    baseConfiguration.withConfirmationMode(ConfirmationMode.TRANSACTIONAL);
+                    baseConfiguration().confirmationMode(ConfirmationMode.TRANSACTIONAL);
 
             // when / then
             assertThatThrownBy(() -> new KafkaEventSink(clientFactory, configuration))
@@ -542,9 +478,9 @@ class KafkaEventSinkTest {
             private final List<Runnable> commits = new CopyOnWriteArrayList<>();
             private final KafkaEventSink testSubject = new KafkaEventSink(
                     clientFactory,
-                    baseConfiguration.withConfirmationMode(ConfirmationMode.TRANSACTIONAL)
-                                     .withTransactionalIdPrefix("parcels-1-")
-                                     .withCommitExecutor(commits::add)
+                    baseConfiguration().confirmationMode(ConfirmationMode.TRANSACTIONAL)
+                                     .transactionalIdPrefix("parcels-1-")
+                                     .commitExecutor(commits::add)
             );
 
             @Test
@@ -594,9 +530,9 @@ class KafkaEventSinkTest {
                 // given
                 KafkaEventSink rejecting = new KafkaEventSink(
                         clientFactory,
-                        baseConfiguration.withConfirmationMode(ConfirmationMode.TRANSACTIONAL)
-                                         .withTransactionalIdPrefix("parcels-1-")
-                                         .withCommitExecutor(task -> {
+                        baseConfiguration().confirmationMode(ConfirmationMode.TRANSACTIONAL)
+                                         .transactionalIdPrefix("parcels-1-")
+                                         .commitExecutor(task -> {
                                              throw new RejectedExecutionException("executor shut down");
                                          })
                 );
@@ -621,11 +557,11 @@ class KafkaEventSinkTest {
         private final RecordingKafkaClientFactory clientFactory = new RecordingKafkaClientFactory(true);
         private final KafkaEventSink transactional = new KafkaEventSink(
                 clientFactory,
-                baseConfiguration.withConfirmationMode(ConfirmationMode.TRANSACTIONAL)
-                                 .withTransactionalIdPrefix("parcels-1-")
+                baseConfiguration().confirmationMode(ConfirmationMode.TRANSACTIONAL)
+                                 .transactionalIdPrefix("parcels-1-")
         );
         private final KafkaEventSink awaitingAcks = new KafkaEventSink(
-                clientFactory, baseConfiguration.withConfirmationMode(ConfirmationMode.WAIT_FOR_ACK)
+                clientFactory, baseConfiguration().confirmationMode(ConfirmationMode.WAIT_FOR_ACK)
         );
 
         @Test
@@ -841,7 +777,7 @@ class KafkaEventSinkTest {
             // given
             RecordingEntitlementManager entitlementManager = new RecordingEntitlementManager();
             KafkaEventSink testSubject = new KafkaEventSink(
-                    clientFactory, baseConfiguration.withConfirmationMode(ConfirmationMode.NONE), entitlementManager
+                    clientFactory, baseConfiguration().confirmationMode(ConfirmationMode.NONE), entitlementManager
             );
 
             // when
@@ -859,7 +795,7 @@ class KafkaEventSinkTest {
             RecordingKafkaClientFactory unacknowledging = new RecordingKafkaClientFactory(false);
             RecordingEntitlementManager entitlementManager = new RecordingEntitlementManager();
             KafkaEventSink testSubject = new KafkaEventSink(
-                    unacknowledging, baseConfiguration.withAckTimeout(Duration.ofMillis(100)), entitlementManager
+                    unacknowledging, baseConfiguration().ackTimeout(Duration.ofMillis(100)), entitlementManager
             );
 
             // when
@@ -884,8 +820,8 @@ class KafkaEventSinkTest {
             RecordingEntitlementManager entitlementManager = new RecordingEntitlementManager();
             KafkaEventSink testSubject = new KafkaEventSink(
                     clientFactory,
-                    baseConfiguration.withConfirmationMode(ConfirmationMode.TRANSACTIONAL)
-                                     .withTransactionalIdPrefix("parcels-2-"),
+                    baseConfiguration().confirmationMode(ConfirmationMode.TRANSACTIONAL)
+                                     .transactionalIdPrefix("parcels-2-"),
                     entitlementManager
             );
 
@@ -921,7 +857,7 @@ class KafkaEventSinkTest {
         @Test
         void withoutConfirmationPublicationSucceedsAndTheProducerStaysUsable() {
             // given
-            KafkaEventSink testSubject = sink(baseConfiguration.withConfirmationMode(ConfirmationMode.NONE));
+            KafkaEventSink testSubject = sink(baseConfiguration().confirmationMode(ConfirmationMode.NONE));
 
             // when
             CompletableFuture<Void> first = testSubject.publish(null, parcel("p-1"));
@@ -938,7 +874,7 @@ class KafkaEventSinkTest {
         @Test
         void waitingForAcknowledgementPublicationSucceedsAndTheProducerStaysUsable() {
             // given
-            KafkaEventSink testSubject = sink(baseConfiguration.withConfirmationMode(ConfirmationMode.WAIT_FOR_ACK));
+            KafkaEventSink testSubject = sink(baseConfiguration().confirmationMode(ConfirmationMode.WAIT_FOR_ACK));
 
             // when
             CompletableFuture<Void> outsideContext = testSubject.publish(null, parcel("p-1"));
@@ -957,8 +893,8 @@ class KafkaEventSinkTest {
         @Test
         void transactionalPublicationSucceedsAndTheReleasedProducerStaysUsable() {
             // given
-            KafkaEventSink testSubject = sink(baseConfiguration.withConfirmationMode(ConfirmationMode.TRANSACTIONAL)
-                                                               .withTransactionalIdPrefix("parcels-1-"));
+            KafkaEventSink testSubject = sink(baseConfiguration().confirmationMode(ConfirmationMode.TRANSACTIONAL)
+                                                               .transactionalIdPrefix("parcels-1-"));
 
             // when
             CompletableFuture<Void> inContext = UnitOfWorkTestUtils.aUnitOfWork().executeWithResult(
@@ -996,7 +932,7 @@ class KafkaEventSinkTest {
         @Test
         void closesProducersAndRejectsLaterPublications() {
             // given
-            KafkaEventSink testSubject = new KafkaEventSink(clientFactory, baseConfiguration);
+            KafkaEventSink testSubject = new KafkaEventSink(clientFactory, baseConfiguration());
             testSubject.publish(null, parcel("p-1")).orTimeout(30, TimeUnit.SECONDS).join();
 
             // when
@@ -1012,7 +948,7 @@ class KafkaEventSinkTest {
             // given
             CompletableFuture<Void> closing = new CompletableFuture<>();
             clientFactory.holdUpClosingUntil(closing);
-            KafkaEventSink testSubject = new KafkaEventSink(clientFactory, baseConfiguration);
+            KafkaEventSink testSubject = new KafkaEventSink(clientFactory, baseConfiguration());
             testSubject.publish(null, parcel("p-1")).orTimeout(30, TimeUnit.SECONDS).join();
             MockProducer<String, byte[]> producer = clientFactory.<byte[]>producers().getFirst();
 
@@ -1036,8 +972,8 @@ class KafkaEventSinkTest {
             // given
             KafkaEventSink testSubject = new KafkaEventSink(
                     clientFactory,
-                    baseConfiguration.withConfirmationMode(ConfirmationMode.TRANSACTIONAL)
-                                     .withTransactionalIdPrefix("p-")
+                    baseConfiguration().confirmationMode(ConfirmationMode.TRANSACTIONAL)
+                                     .transactionalIdPrefix("p-")
             );
             testSubject.publish(null, parcel("p-1")).orTimeout(30, TimeUnit.SECONDS).join();
 
