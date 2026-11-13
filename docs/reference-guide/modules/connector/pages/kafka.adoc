@@ -35,6 +35,19 @@ To use the connector, add the `axoniq-kafka` dependency:
 </dependency>
 ----
 
+The connector uses `kafka-clients` 4.x by default, and also supports the 3.9 line, which Spring Boot 3.5 uses.
+When the build uses Spring Boot's dependency management, as the Spring Boot parent and the `spring-boot-dependencies` BOM do, Spring Boot chooses the `kafka-clients` version, so a Spring Boot 3.5 application runs on 3.9 without further configuration.
+Without it, declare the `kafka-clients` version in the build to use the 3.9 line:
+
+[source,xml]
+----
+<dependency>
+    <groupId>org.apache.kafka</groupId>
+    <artifactId>kafka-clients</artifactId>
+    <version>3.9.2</version>
+</dependency>
+----
+
 [#publishing]
 == Publishing events
 
@@ -336,6 +349,16 @@ The `DeadLetterHeaders` class holds their names, for applications that consume d
 |The offset of the original record within its partition.
 |===
 
+A dead-letter topic is not the xref:dead-letter-queue:index.adoc[dead-letter queue] of event processors.
+The dead-letter queue is a `SequencedDeadLetterQueue` of a pooled streaming processor, so it applies to the streamable source, not to the subscribable source.
+The two differ in how they treat the events after a failed one:
+
+* The dead-letter topic takes only the failed record, and the source continues with the next record of the partition, also when that record has the same key. Events that depend on the failed one are processed without it. The dead-letter records stay in Kafka, where any consumer can read them, for example a source that reprocesses them, or a tool of another team.
+* The dead-letter queue parks the failed event together with all later events of the same sequence, so that the events of a sequence are never processed out of order, and keeps them in a database. The application retries them through the processor, and Axoniq Platform shows and manages them.
+
+Choose the dead-letter topic for a subscribable source when an event can be processed without the events before it, or when other systems deal with failed records.
+Choose a streamable source with a dead-letter queue when the events of a sequence must be processed in order, and the application itself should retry failed events.
+
 A failed offset commit, for example during a rebalance, is logged as a warning: the records it covers are delivered again, to the same or to another member of the group.
 When Kafka takes a partition away while its records are processed, the source stops processing that partition's records after the record in progress, waiting at most the revocation timeout for it, and commits the progress.
 A consumer that fails unexpectedly, for example because the broker is unreachable or its host name does not resolve yet, rejoins the group with a new Kafka consumer, after a delay that grows with consecutive failures.
@@ -537,6 +560,8 @@ Sink and source names are unique across sinks and both kinds of sources; using a
 Without sinks, nothing is published to Kafka.
 Settings that apply to all Kafka clients, such as security settings, go under `axon.kafka.properties`.
 The connector does not require Spring for Apache Kafka.
+It does not read the `spring.kafka` properties of Spring Boot either, and the brokers under `spring.kafka.bootstrap-servers` do not change its default of `localhost:9092`.
+An application that also uses Spring for Apache Kafka, for example for a `KafkaTemplate` or `@KafkaListener` methods, configures the brokers, and shared settings such as security, in both places: under `spring.kafka` for Spring for Apache Kafka, and under `axon.kafka` for the connector.
 
 The connector is active as soon as the `axoniq-kafka` module is on the classpath, also without any `axon.kafka` properties: it then connects to `localhost:9092`, but only once a sink or source is used.
 Set `axon.kafka.enabled=false` to disable it.
