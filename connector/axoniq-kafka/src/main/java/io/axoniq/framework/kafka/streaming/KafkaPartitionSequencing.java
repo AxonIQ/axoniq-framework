@@ -20,6 +20,11 @@ import java.lang.annotation.Target;
  * Processes the events an event handler receives from Kafka per partition: in order within a partition, and
  * concurrently across partitions. See {@link KafkaPartitionSequencingPolicy}.
  * <p>
+ * Pooled streaming event processors sequence events from Kafka per partition by default, so this annotation is only
+ * needed to override another policy: a sequencing policy configured on the processor, or per-aggregate sequencing of
+ * events published in the legacy format, which carry an aggregate identifier. See
+ * {@link KafkaPartitionSequencingConfigurationEnhancer}.
+ * <p>
  * Place it on an event handler method, or on a class to apply it to all its event handler methods.
  * <pre>{@code
  * @KafkaPartitionSequencing

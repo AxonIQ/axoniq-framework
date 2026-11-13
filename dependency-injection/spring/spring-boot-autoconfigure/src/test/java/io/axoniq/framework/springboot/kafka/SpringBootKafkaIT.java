@@ -16,15 +16,19 @@ import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
+import org.axonframework.common.configuration.AxonConfiguration;
 import org.axonframework.conversion.jackson.JacksonConverter;
 import org.axonframework.messaging.core.MessageTypeResolver;
 import org.axonframework.messaging.core.annotation.AnnotationMessageTypeResolver;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
+import org.axonframework.messaging.core.unitofwork.StubProcessingContext;
 import org.axonframework.messaging.eventhandling.EventBus;
+import org.axonframework.messaging.eventhandling.EventHandlingComponent;
 import org.axonframework.messaging.eventhandling.EventSink;
 import org.axonframework.messaging.eventhandling.GenericEventMessage;
 import org.axonframework.messaging.eventhandling.annotation.Event;
@@ -94,6 +98,9 @@ class SpringBootKafkaIT {
 
     @Autowired
     private EventSink applicationSink;
+
+    @Autowired
+    private AxonConfiguration axonConfiguration;
 
     @Autowired
     @Qualifier("outbound")
@@ -204,6 +211,28 @@ class SpringBootKafkaIT {
         assertThat(applicationSink).isInstanceOf(EventBus.class);
         assertThat(kafkaSink).isNotSameAs(applicationSink)
                              .isInstanceOf(TracingEventSink.class);
+    }
+
+    @Test
+    void processorSequencesEventsFromKafkaByPartitionWithoutAnExplicitPolicy() {
+        // given
+        TopicPartition partition = new TopicPartition(INBOUND, 1);
+        ParcelDispatched payload = new ParcelDispatched("parcel-1");
+        GenericEventMessage event = new GenericEventMessage(TYPES.resolveOrThrow(payload), payload);
+        ProcessingContext fromKafka =
+                new StubProcessingContext().withResource(KafkaResources.TOPIC_PARTITION, partition);
+
+        // when
+        Map<String, EventHandlingComponent> components =
+                axonConfiguration.getModuleConfiguration("EventProcessor[io.axoniq.framework.springboot.kafka]")
+                                 .orElseThrow()
+                                 .getComponents(EventHandlingComponent.class);
+
+        // then
+        assertThat(components).isNotEmpty();
+        assertThat(components.values()).allSatisfy(
+                component -> assertThat(component.sequenceIdentifierFor(event, fromKafka)).isEqualTo(partition)
+        );
     }
 
     /**

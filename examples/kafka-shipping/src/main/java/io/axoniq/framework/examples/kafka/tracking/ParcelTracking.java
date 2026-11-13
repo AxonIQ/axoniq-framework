@@ -9,7 +9,6 @@
 package io.axoniq.framework.examples.kafka.tracking;
 
 import io.axoniq.framework.examples.kafka.ParcelDispatched;
-import io.axoniq.framework.kafka.streaming.KafkaPartitionSequencing;
 import org.axonframework.messaging.eventhandling.annotation.EventHandler;
 import org.springframework.stereotype.Component;
 
@@ -21,14 +20,14 @@ import java.util.concurrent.ConcurrentHashMap;
  * Tracks dispatched parcels, reading {@link ParcelDispatched} events from Kafka.
  * <p>
  * The processor of this package reads the {@code parcel-stream} source, see {@code application.properties}. Events of
- * the same Kafka partition are handled in order, and partitions are handled concurrently.
+ * the same Kafka partition are handled in order, and partitions are handled concurrently: the processor sequences
+ * events from Kafka per partition by default.
  */
 @Component
 public class ParcelTracking {
 
     private final Map<String, String> destinations = new ConcurrentHashMap<>();
 
-    @KafkaPartitionSequencing
     @EventHandler
     public void on(ParcelDispatched event) {
         destinations.put(event.parcelId(), event.destinationCountry());

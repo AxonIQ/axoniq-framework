@@ -28,9 +28,12 @@ import java.util.Optional;
  * that were not consumed from Kafka, for example in a processor that also reads from the event store, are sequenced
  * as the framework does by default: per aggregate, and otherwise one at a time.
  * <p>
- * Events from Kafka carry no aggregate identifier, so without this policy, a processor handles them strictly one at a
- * time. Use {@link KafkaPartitionSequencing @KafkaPartitionSequencing} on an event handler method or class, or
- * configure the policy for an event handling component:
+ * Pooled streaming event processors already sequence events from Kafka per partition when no other policy applies,
+ * through the {@link KafkaPartitionSequencingConfigurationEnhancer}; events with an aggregate identifier are then
+ * sequenced per aggregate. Use this policy explicitly to sequence events from Kafka per partition regardless, for
+ * example in a processor with a processor-wide sequencing policy of its own. Use
+ * {@link KafkaPartitionSequencing @KafkaPartitionSequencing} on an event handler method or class, or configure the
+ * policy for an event handling component:
  * <pre>{@code
  * SimpleEventHandlingComponent.create("parcel-projection", KafkaPartitionSequencingPolicy.INSTANCE);
  * }</pre>

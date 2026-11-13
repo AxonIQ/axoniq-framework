@@ -23,6 +23,7 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.TopicPartition;
 import org.axonframework.common.configuration.AxonConfiguration;
 import org.axonframework.messaging.core.configuration.MessagingConfigurer;
+import org.axonframework.messaging.core.sequencing.SequentialPolicy;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.eventhandling.AsyncInMemoryStreamableEventSource;
 import org.axonframework.messaging.eventhandling.EventMessage;
@@ -31,6 +32,7 @@ import org.axonframework.messaging.eventhandling.annotation.EventHandler;
 import org.axonframework.messaging.eventhandling.configuration.EventProcessorModule;
 import org.axonframework.messaging.eventhandling.processing.EventProcessor;
 import org.axonframework.messaging.eventhandling.processing.streaming.pooled.PooledStreamingEventProcessor;
+import org.axonframework.messaging.eventhandling.processing.streaming.pooled.PooledStreamingEventProcessorConfiguration;
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.TokenStore;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.inmemory.InMemoryTokenStore;
@@ -55,6 +57,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.UnaryOperator;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
 
@@ -134,11 +137,21 @@ class KafkaStreamableEventSourceProcessingIT {
     }
 
     private void start(StreamableEventSource source, Object handler, int segments, TokenStore tokenStore) {
+        start(source, handler, segments, tokenStore, UnaryOperator.identity());
+    }
+
+    private void start(StreamableEventSource source,
+                       Object handler,
+                       int segments,
+                       TokenStore tokenStore,
+                       UnaryOperator<PooledStreamingEventProcessorConfiguration> customization) {
         var module = EventProcessorModule.pooledStreaming(PROCESSOR_NAME)
                                          .eventHandlingComponents(c -> c.autodetected("handler", cfg -> handler))
-                                         .customized((cfg, c) -> c.eventSource(source)
-                                                                  .tokenStore(tokenStore)
-                                                                  .initialSegmentCount(segments));
+                                         .customized((cfg, c) -> customization.apply(
+                                                 c.eventSource(source)
+                                                  .tokenStore(tokenStore)
+                                                  .initialSegmentCount(segments)
+                                         ));
         configuration = MessagingConfigurer.create()
                                            .eventProcessing(ep -> ep.pooledStreaming(ps -> ps.processor(module)))
                                            .build();
@@ -150,7 +163,8 @@ class KafkaStreamableEventSourceProcessingIT {
     }
 
     /**
-     * Records the sequence of every event per partition, and which segments handled events.
+     * Records the sequence of every event per partition, and which segments handled events. It declares no sequencing
+     * policy, so the processor sequences its events by default.
      */
     public static class PartitionRecorder {
 
@@ -158,7 +172,6 @@ class KafkaStreamableEventSourceProcessingIT {
         final List<String> handled = new CopyOnWriteArrayList<>();
         final Set<Integer> segments = ConcurrentHashMap.newKeySet();
 
-        @KafkaPartitionSequencing
         @EventHandler
         public void on(ParcelDispatched event, ProcessingContext context) {
             TopicPartition partition = context.getResource(KafkaResources.TOPIC_PARTITION);
@@ -171,6 +184,19 @@ class KafkaStreamableEventSourceProcessingIT {
             if (segment != null) {
                 segments.add(segment.getSegmentId());
             }
+        }
+    }
+
+    /**
+     * A {@link PartitionRecorder} that sequences its events per partition explicitly.
+     */
+    public static class AnnotatedPartitionRecorder extends PartitionRecorder {
+
+        @Override
+        @KafkaPartitionSequencing
+        @EventHandler
+        public void on(ParcelDispatched event, ProcessingContext context) {
+            super.on(event, context);
         }
     }
 
@@ -189,7 +215,47 @@ class KafkaStreamableEventSourceProcessingIT {
             // then
             await().atMost(Duration.ofSeconds(60)).until(() -> recorder.handled.size() == 160);
             assertThat(recorder.segments).hasSizeGreaterThan(1);
-            // a partition carries several keys; the events of each key, all in one partition, must stay in order
+            assertKeysHandledInOrder(recorder);
+        }
+
+        @Test
+        void processorSequencingPolicyOverridesTheDefaultPartitionSequencing() {
+            // given
+            PartitionRecorder recorder = new PartitionRecorder();
+            IntStream.range(0, 16).forEach(k -> publish("parcel-" + k, 0, 10));
+
+            // when
+            start(kafkaSource(), recorder, 4, new InMemoryTokenStore(),
+                  processor -> processor.sequencingPolicy(SequentialPolicy.INSTANCE));
+
+            // then
+            await().atMost(Duration.ofSeconds(60)).until(() -> recorder.handled.size() == 160);
+            // a single sequence for all events, so a single segment handles them
+            assertThat(recorder.segments).hasSize(1);
+            assertKeysHandledInOrder(recorder);
+        }
+
+        @Test
+        void annotatedHandlerKeepsPartitionSequencingDespiteAProcessorSequencingPolicy() {
+            // given
+            PartitionRecorder recorder = new AnnotatedPartitionRecorder();
+            IntStream.range(0, 16).forEach(k -> publish("parcel-" + k, 0, 10));
+
+            // when
+            start(kafkaSource(), recorder, 4, new InMemoryTokenStore(),
+                  processor -> processor.sequencingPolicy(SequentialPolicy.INSTANCE));
+
+            // then
+            await().atMost(Duration.ofSeconds(60)).until(() -> recorder.handled.size() == 160);
+            assertThat(recorder.segments).hasSizeGreaterThan(1);
+            assertKeysHandledInOrder(recorder);
+        }
+
+        /**
+         * Asserts that the events of each key were handled in order. A partition carries several keys; the events of
+         * each key are all in one partition.
+         */
+        private static void assertKeysHandledInOrder(PartitionRecorder recorder) {
             Map<String, List<Integer>> perKey = new ConcurrentHashMap<>();
             recorder.handled.forEach(h -> {
                 int dash = h.lastIndexOf('-');

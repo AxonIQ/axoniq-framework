@@ -221,18 +221,24 @@ The processor stores its progress as a `KafkaTrackingToken` and distributes the 
 Partitions added to a topic later, and topics created later that match a subscription pattern, are read from their beginning once the source discovers them.
 A pattern also matches the dead-letter topics that subscribable sources write to, when their names match: exclude those in the pattern, for example `orders\.(?!.*\.DLT$).*`.
 
-Events from Kafka carry no aggregate identifier.
-Without further configuration, a processor therefore handles them one at a time.
-`@KafkaPartitionSequencing` processes the events of each partition in order, and events of different partitions concurrently, matching Kafka's own ordering guarantee:
+A pooled streaming processor processes the events of each partition in order, and events of different partitions concurrently, matching Kafka's own ordering guarantee.
+No configuration is needed for that:
 
 [source,java]
 ----
 include::example$connector/kafka/ParcelProjection.java[tag=projection,indent=0]
 ----
-<1> Processes events of the same partition in order. On a class, it applies to all event handlers of that class.
-<2> Every event carries the `KafkaResources` of the record it came from: topic and partition, offset, key and timestamp.
+<1> Every event carries the `KafkaResources` of the record it came from: topic and partition, offset, key and timestamp.
 
+Partition sequencing is the default for events from Kafka that no other sequencing policy applies to.
+Events with an aggregate identifier, such as events from the event store or records in the xref:#codecs[legacy format], are sequenced per aggregate, and other events that do not come from Kafka one at a time, just as the framework does by default.
+A processor that combines Kafka with another source thus keeps the framework's sequencing for the events of that other source.
+
+A sequencing policy of your own takes precedence: on the processor, on an event handling component, or with `@SequencingPolicy` on an event handler.
+`@KafkaPartitionSequencing` on an event handler method or class sequences its events from Kafka per partition, regardless of such a policy on the processor.
 A sequencing policy on a property of the event, such as the property the publisher uses as record key, works as well.
+To fall back to the framework's default for events from Kafka too, handling them one at a time, disable the `KafkaPartitionSequencingConfigurationEnhancer`.
+
 Segments are assigned by hash, so with fewer partitions than segments, some segments stay idle.
 
 [IMPORTANT]

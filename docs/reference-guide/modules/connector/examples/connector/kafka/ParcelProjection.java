@@ -11,7 +11,6 @@ package connector.kafka;
 import connector.kafka.ParcelEvents.ParcelDispatched;
 // tag::projection[]
 import io.axoniq.framework.kafka.common.KafkaResources;
-import io.axoniq.framework.kafka.streaming.KafkaPartitionSequencing;
 import org.apache.kafka.common.TopicPartition;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.eventhandling.annotation.EventHandler;
@@ -23,10 +22,9 @@ public class ParcelProjection {
 
     private final Map<String, String> destinations = new ConcurrentHashMap<>();
 
-    @KafkaPartitionSequencing // <1>
     @EventHandler
     public void on(ParcelDispatched event, ProcessingContext context) {
-        TopicPartition partition = context.getResource(KafkaResources.TOPIC_PARTITION); // <2>
+        TopicPartition partition = context.getResource(KafkaResources.TOPIC_PARTITION); // <1>
         destinations.put(event.parcelId(), event.destinationCountry() + " (" + partition + ")");
     }
 }
