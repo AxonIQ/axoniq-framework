@@ -36,12 +36,20 @@ import static java.util.Objects.requireNonNull;
  * source types the chain transforms into a queried type. Transformed events keep the context of the event they came
  * from, including its tracking token, so that a processor's progress is unaffected.
  * <p>
- * Connectors that read events from outside the application, such as the Kafka connector, wrap their sources with this
- * decorator when an {@link EventTransformerChain} is configured:
+ * Applications do not construct this decorator themselves. When the application registers an
+ * {@link EventTransformerChain}, the
+ * {@link io.axoniq.framework.messaging.transformation.events.configuration.EventTransformationConfigurationEnhancer}
+ * applies it to every component registered as a {@link StreamableEventSource}, such as the streamable sources of
+ * connectors that read events from outside the application. Connectors therefore only register their sources under
+ * that type:
  * <pre>{@code
- * StreamableEventSource transformed =
- *         new TransformingStreamableEventSource(kafkaSource, chain, messageConverter, messageTypeResolver);
+ * MessagingConfigurer.create()
+ *                    .componentRegistry(cr -> cr
+ *                            .registerComponent(StreamableEventSource.class, "external", cfg -> source)
+ *                            .registerComponent(EventTransformerChain.class, cfg -> chain));
+ * // cfg.getComponent(StreamableEventSource.class, "external") returns the source wrapped in this decorator
  * }</pre>
+ * Components registered as a subtype of {@link StreamableEventSource}, such as the event store, are not decorated.
  *
  * @author Allard Buijze
  * @since 5.5.0

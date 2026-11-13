@@ -471,7 +471,8 @@ For the subscribable source, moving the consumer group's offset past the record 
 [#transformation]
 === Event transformations
 
-When the application configures an `EventTransformerChain`, see xref:message-transformation:index.adoc[], both sources apply it to the events they read, just as the event store does for its events.
+When the application configures an `EventTransformerChain`, see xref:message-transformation:index.adoc[], it applies to the events both sources read, just as it does to the events read from the event store.
+The connector registers its sources as a `StreamableEventSource` or `SubscribableEventSource`, and the transformation module decorates every source registered under those types, so there is nothing Kafka-specific to configure.
 Events on the outside evolve too, and their consumers get the same tools.
 
 [#configuration]

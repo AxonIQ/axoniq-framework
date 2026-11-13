@@ -36,12 +36,20 @@ import static java.util.Objects.requireNonNull;
  * event leaves it out of the batch, and one that splits an event puts all resulting events in its place. When no event
  * remains, the subscriber is not called.
  * <p>
- * Connectors that consume events from outside the application, such as the Kafka connector, wrap their sources with
- * this decorator when an {@link EventTransformerChain} is configured:
+ * Applications do not construct this decorator themselves. When the application registers an
+ * {@link EventTransformerChain}, the
+ * {@link io.axoniq.framework.messaging.transformation.events.configuration.EventTransformationConfigurationEnhancer}
+ * applies it to every component registered as a {@link SubscribableEventSource}, such as the subscribable sources of
+ * connectors that read events from outside the application. Connectors therefore only register their sources under
+ * that type:
  * <pre>{@code
- * SubscribableEventSource transformed =
- *         new TransformingSubscribableEventSource(kafkaSource, chain, messageConverter, messageTypeResolver);
+ * MessagingConfigurer.create()
+ *                    .componentRegistry(cr -> cr
+ *                            .registerComponent(SubscribableEventSource.class, "external", cfg -> source)
+ *                            .registerComponent(EventTransformerChain.class, cfg -> chain));
+ * // cfg.getComponent(SubscribableEventSource.class, "external") returns the source wrapped in this decorator
  * }</pre>
+ * Components registered as a subtype of {@link SubscribableEventSource}, such as the event store, are not decorated.
  *
  * @author Allard Buijze
  * @since 5.5.0

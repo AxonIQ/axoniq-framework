@@ -19,6 +19,7 @@ import io.axoniq.framework.kafka.publishing.TopicResolver;
 import io.axoniq.framework.kafka.subscribing.KafkaSourceStatus;
 import io.axoniq.framework.kafka.utils.RecordingKafkaClientFactory;
 import io.axoniq.framework.messaging.transformation.events.EventTransformerChain;
+import io.axoniq.framework.messaging.transformation.events.TransformingStreamableEventSource;
 import io.axoniq.framework.messaging.transformation.events.TransformingSubscribableEventSource;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.KafkaException;
@@ -363,6 +364,22 @@ class KafkaConnectorTest {
             // then
             assertThat(describedProperties(config.getComponent(EventSink.class, "outbound")))
                     .containsEntry("topicResolver", registered);
+        }
+
+        @Test
+        void configuredTransformationsApplyToTheStreamableSource() {
+            // given
+            EventTransformerChain chain = EventTransformerChain.builder().build();
+
+            // when
+            AxonConfiguration config = configure(
+                    connector().streamableSource("stream", TopicSubscription.topics(TOPIC)),
+                    cr -> cr.registerComponent(EventTransformerChain.class, c -> chain)
+            );
+
+            // then
+            assertThat(config.getComponent(StreamableEventSource.class, "stream"))
+                    .isInstanceOf(TransformingStreamableEventSource.class);
         }
 
         @Test

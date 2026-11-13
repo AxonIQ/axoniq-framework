@@ -59,15 +59,15 @@
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-annotations</artifactId>
         </dependency>
+
+        <!-- Test -->
         <dependency>
-            <!-- When present, configured event transformations also apply to events read from Kafka. -->
+            <!-- Verifies that configured event transformations apply to the events read from Kafka. -->
             <groupId>io.axoniq.framework</groupId>
             <artifactId>axoniq-message-transformation</artifactId>
             <version>${project.version}</version>
-            <optional>true</optional>
+            <scope>test</scope>
         </dependency>
-
-        <!-- Test -->
         <dependency>
             <groupId>org.axonframework</groupId>
             <artifactId>axon-common</artifactId>
