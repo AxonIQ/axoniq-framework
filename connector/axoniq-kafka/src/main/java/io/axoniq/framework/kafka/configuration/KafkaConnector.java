@@ -22,12 +22,14 @@ import io.axoniq.framework.kafka.subscribing.KafkaSourceStatus;
 import io.axoniq.framework.kafka.subscribing.KafkaSubscribableEventSource;
 import io.axoniq.framework.kafka.subscribing.KafkaSubscribableEventSourceConfiguration;
 import org.axonframework.common.AxonConfigurationException;
+import org.axonframework.common.FutureUtils;
 import org.axonframework.common.annotation.RegistrationScope;
 import org.axonframework.common.configuration.ComponentDefinition;
-import org.axonframework.common.configuration.ComponentLifecycleHandler;
 import org.axonframework.common.configuration.ComponentRegistry;
 import org.axonframework.common.configuration.Configuration;
 import org.axonframework.common.configuration.ConfigurationEnhancer;
+import org.axonframework.common.configuration.LifecycleRegistry;
+import org.axonframework.common.configuration.Module;
 import org.axonframework.common.lifecycle.Phase;
 import org.axonframework.eventsourcing.eventstore.TagResolver;
 import org.axonframework.messaging.core.MessageTypeResolver;
@@ -49,8 +51,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
@@ -104,7 +106,7 @@ import java.util.stream.Collectors;
  * <p>
  * Sinks close their producers in the {@link Phase#OUTBOUND_EVENT_CONNECTORS} phase. Subscribable sources start and
  * stop consuming in the {@link Phase#INBOUND_EVENT_CONNECTORS} phase. Streamable sources close their clients in the
- * {@link Phase#EXTERNAL_CONNECTIONS} phase.
+ * {@link Phase#EXTERNAL_CONNECTIONS} phase. Shutting down never builds a sink or source that was not used.
  *
  * @author Allard Buijze
  * @since 5.5.0
@@ -137,20 +139,22 @@ public final class KafkaConnector implements ConfigurationEnhancer {
          * Registers the sink as an {@link EventSink}, so that the framework's event sink decorators, such as tracing,
          * apply. The given {@code adjustment} applies after the customization.
          */
-        private void register(ComponentRegistry registry, UnaryOperator<KafkaEventSinkConfiguration> adjustment) {
+        private void register(ComponentRegistry registry,
+                              ShutdownModule shutdown,
+                              UnaryOperator<KafkaEventSinkConfiguration> adjustment) {
+            Created<KafkaEventSink> created = new Created<>();
             registry.registerComponent(
                     ComponentDefinition.ofTypeAndName(EventSink.class, name)
-                                       .withBuilder(config -> new KafkaEventSink(
+                                       .withBuilder(config -> created.remember(new KafkaEventSink(
                                                clientFactory(config, name),
                                                adjustment.apply(customization.apply(
                                                        config,
                                                        KafkaEventSinkConfiguration.create(codec(config),
                                                                                           topicResolver.apply(config))
                                                ))
-                                       ))
-                                       .onShutdown(Phase.OUTBOUND_EVENT_CONNECTORS,
-                                                   onKafkaComponent(KafkaEventSink.class, KafkaEventSink::shutdown))
+                                       )))
             );
+            shutdown.onShutdown(Phase.OUTBOUND_EVENT_CONNECTORS, created, KafkaEventSink::shutdown);
         }
     }
 
@@ -165,19 +169,18 @@ public final class KafkaConnector implements ConfigurationEnhancer {
          * Registers the source as a {@link StreamableEventSource}, so that event source decorators, such as the one
          * applying configured event transformations, apply.
          */
-        private void register(ComponentRegistry registry) {
+        private void register(ComponentRegistry registry, ShutdownModule shutdown) {
+            Created<KafkaStreamableEventSource> created = new Created<>();
             registry.registerComponent(
                     ComponentDefinition.ofTypeAndName(StreamableEventSource.class, name)
-                                       .withBuilder(config -> new KafkaStreamableEventSource(
+                                       .withBuilder(config -> created.remember(new KafkaStreamableEventSource(
                                                clientFactory(config, name),
                                                customization.apply(config,
                                                                    KafkaStreamableEventSourceConfiguration
                                                                            .create(codec(config), subscription))
-                                       ))
-                                       .onShutdown(Phase.EXTERNAL_CONNECTIONS,
-                                                   onKafkaComponent(KafkaStreamableEventSource.class,
-                                                                    KafkaStreamableEventSource::shutdown))
+                                       )))
             );
+            shutdown.onShutdown(Phase.EXTERNAL_CONNECTIONS, created, KafkaStreamableEventSource::shutdown);
         }
     }
 
@@ -194,46 +197,79 @@ public final class KafkaConnector implements ConfigurationEnhancer {
          * applying configured event transformations, apply, returning a supplier of its status, which reports the
          * Kafka source itself.
          */
-        private Supplier<KafkaSourceStatus> register(ComponentRegistry registry) {
-            AtomicReference<@Nullable KafkaSubscribableEventSource> created = new AtomicReference<>();
+        private Supplier<KafkaSourceStatus> register(ComponentRegistry registry, ShutdownModule shutdown) {
+            Created<KafkaSubscribableEventSource> created = new Created<>();
             registry.registerComponent(
                     ComponentDefinition.ofTypeAndName(SubscribableEventSource.class, name)
-                                       .withBuilder(config -> {
-                                           KafkaSubscribableEventSource source = new KafkaSubscribableEventSource(
-                                                   clientFactory(config, name),
-                                                   customization.apply(config,
-                                                                       KafkaSubscribableEventSourceConfiguration
-                                                                               .create(codec(config),
-                                                                                       subscription,
-                                                                                       groupId)),
-                                                   config.getComponent(UnitOfWorkFactory.class)
-                                           );
-                                           created.set(source);
-                                           return source;
-                                       })
+                                       .withBuilder(config -> created.remember(new KafkaSubscribableEventSource(
+                                               clientFactory(config, name),
+                                               customization.apply(config,
+                                                                   KafkaSubscribableEventSourceConfiguration
+                                                                           .create(codec(config),
+                                                                                   subscription,
+                                                                                   groupId)),
+                                               config.getComponent(UnitOfWorkFactory.class)
+                                       )))
+                                       // starting builds the source, so that it consumes even when nothing
+                                       // resolved it before
                                        .onStart(Phase.INBOUND_EVENT_CONNECTORS,
                                                 source -> KafkaSubscribableEventSource.class.cast(source).start())
-                                       .onShutdown(Phase.INBOUND_EVENT_CONNECTORS,
-                                                   onKafkaComponent(KafkaSubscribableEventSource.class,
-                                                                    KafkaSubscribableEventSource::shutdown))
             );
+            shutdown.onShutdown(Phase.INBOUND_EVENT_CONNECTORS, created, KafkaSubscribableEventSource::shutdown);
             return () -> {
-                KafkaSubscribableEventSource kafkaSource = created.get();
+                KafkaSubscribableEventSource kafkaSource = created.component;
                 return kafkaSource == null ? KafkaSourceStatus.Stopped.INSTANCE : kafkaSource.status();
             };
         }
     }
 
     /**
-     * Returns a lifecycle handler that applies the given {@code action} to the Kafka component behind a registered
-     * component. The lifecycle handlers of a component definition receive the component its builder created, never a
-     * decorated one, so they can rely on its Kafka type.
+     * The Kafka component a registered component's builder created, for the shutdown handlers and status that need
+     * the Kafka component itself, without building it. Empty until the component is built.
      */
-    private static <C, K extends C> ComponentLifecycleHandler<C> onKafkaComponent(
-            Class<K> kafkaType,
-            Function<K, CompletableFuture<?>> action
-    ) {
-        return (config, component) -> action.apply(kafkaType.cast(component));
+    private static final class Created<K> {
+
+        private volatile @Nullable K component;
+
+        private K remember(K created) {
+            component = created;
+            return created;
+        }
+    }
+
+    /**
+     * Registers the shutdown handlers of the sinks and sources, which only shut down the ones that were built.
+     * <p>
+     * The lifecycle handlers of a {@link ComponentDefinition} resolve their component before they run, which would
+     * build a sink or source, and with it its Kafka clients, that was never used, merely to shut it down. A
+     * {@link Module} gets the {@link LifecycleRegistry} itself, so its handlers resolve nothing. It registers no
+     * components.
+     */
+    private static final class ShutdownModule implements Module {
+
+        private final List<Consumer<LifecycleRegistry>> registrations = new ArrayList<>();
+
+        /**
+         * Applies the given {@code action} to the component in {@code created} in the given shutdown {@code phase},
+         * if the component was built by then.
+         */
+        private <K> void onShutdown(int phase, Created<K> created, Function<K, CompletableFuture<?>> action) {
+            registrations.add(lifecycleRegistry -> lifecycleRegistry.onShutdown(phase, (Configuration config) -> {
+                K component = created.component;
+                return component == null ? FutureUtils.emptyCompletedFuture() : action.apply(component);
+            }));
+        }
+
+        @Override
+        public String name() {
+            return "KafkaConnector";
+        }
+
+        @Override
+        public Configuration build(Configuration parent, LifecycleRegistry lifecycleRegistry) {
+            registrations.forEach(registration -> registration.accept(lifecycleRegistry));
+            return parent;
+        }
     }
 
     private KafkaConnector(@Nullable Map<String, Object> clientConfiguration) {
@@ -577,13 +613,17 @@ public final class KafkaConnector implements ConfigurationEnhancer {
         boolean legacy = legacyFormat;
         registry.registerIfNotPresent(KafkaEventCodec.class, config -> defaultCodec(config, legacy));
         Set<String> exposingSinks = exposures.stream().map(ExposureDefinition::sinkName).collect(Collectors.toSet());
+        ShutdownModule shutdown = new ShutdownModule();
         sinks.values().forEach(definition -> definition.register(
                 registry,
+                shutdown,
                 exposingSinks.contains(definition.name()) ? KafkaConnector::keyingByAggregate : UnaryOperator.identity()
         ));
-        streamableSources.forEach(definition -> definition.register(registry));
+        streamableSources.forEach(definition -> definition.register(registry, shutdown));
         Map<String, Supplier<KafkaSourceStatus>> statuses = new LinkedHashMap<>();
-        subscribableSources.forEach(definition -> statuses.put(definition.name(), definition.register(registry)));
+        subscribableSources.forEach(definition -> statuses.put(definition.name(),
+                                                               definition.register(registry, shutdown)));
+        registry.registerModule(shutdown);
         registry.registerComponent(KafkaConnectorStatus.class, config -> new KafkaConnectorStatus(statuses));
         exposures.forEach(exposure -> registerExposure(registry, exposure));
     }

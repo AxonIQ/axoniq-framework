@@ -197,6 +197,24 @@ class KafkaConnectorTest {
         }
 
         @Test
+        void shutdownDoesNotBuildSinksAndSourcesThatWereNeverUsed() {
+            // given
+            AxonConfiguration config = configure(
+                    connector().sink("outbound", TopicResolver.fixed(TOPIC))
+                               .streamableSource("stream", TopicSubscription.topics(TOPIC)),
+                    cr -> {
+                    }
+            );
+            config.start();
+
+            // when
+            config.shutdown();
+
+            // then - building a sink or source creates its client factory, which would create Kafka clients
+            assertThat(clientFactory.componentNames()).doesNotContain("outbound", "stream");
+        }
+
+        @Test
         void unnamedEventSinkStillResolvesToTheApplicationsOwn() {
             // given
             configuration = MessagingConfigurer.create()
