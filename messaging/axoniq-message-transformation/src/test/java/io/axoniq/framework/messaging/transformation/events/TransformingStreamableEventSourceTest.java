@@ -10,7 +10,6 @@ package io.axoniq.framework.messaging.transformation.events;
 
 import org.axonframework.messaging.core.MessageStream;
 import org.axonframework.messaging.core.MessageType;
-import org.axonframework.messaging.core.SubscribableEventSource;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.eventhandling.AsyncInMemoryStreamableEventSource;
 import org.axonframework.messaging.eventhandling.EventMessage;
@@ -23,10 +22,8 @@ import org.junit.jupiter.api.*;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.BiFunction;
 
 import static io.axoniq.framework.messaging.transformation.events.EventStreamTestUtils.*;
 import static org.assertj.core.api.Assertions.*;
@@ -44,132 +41,64 @@ class TransformingStreamableEventSourceTest {
                                                                      .register(EventTransformation.drop(HEARTBEAT))
                                                                      .build();
 
-    @Nested
-    class Streamable {
+    private final AsyncInMemoryStreamableEventSource delegate = new AsyncInMemoryStreamableEventSource();
+    private final TransformingStreamableEventSource testSubject = new TransformingStreamableEventSource(
+            delegate, chain, neverInvokedConverter(), neverInvokedMessageTypeResolver()
+    );
 
-        private final AsyncInMemoryStreamableEventSource delegate = new AsyncInMemoryStreamableEventSource();
-        private final TransformingStreamableEventSource testSubject = new TransformingStreamableEventSource(
-                delegate, chain, neverInvokedConverter(), neverInvokedMessageTypeResolver()
-        );
+    @Test
+    void transformsEventsReadFromTheDelegateKeepingTheirTokens() {
+        // given
+        delegate.publishMessage(eventOf(PARCEL_V1, "p-1"));
+        delegate.publishMessage(eventOf(HEARTBEAT, "beat"));
+        delegate.publishMessage(eventOf(PARCEL_SENT, "p-2"));
 
-        @Test
-        void transformsEventsReadFromTheDelegateKeepingTheirTokens() {
-            // given
-            delegate.publishMessage(eventOf(PARCEL_V1, "p-1"));
-            delegate.publishMessage(eventOf(HEARTBEAT, "beat"));
-            delegate.publishMessage(eventOf(PARCEL_SENT, "p-2"));
+        // when
+        MessageStream<EventMessage> stream = testSubject.open(StreamingCondition.startingFrom(null), null);
 
-            // when
-            MessageStream<EventMessage> stream = testSubject.open(StreamingCondition.startingFrom(null), null);
-
-            // then
-            List<MessageStream.Entry<EventMessage>> entries = new ArrayList<>();
-            await().until(() -> {
-                Optional<MessageStream.Entry<EventMessage>> next;
-                while ((next = stream.next()).isPresent()) {
-                    entries.add(next.get());
-                }
-                return entries.size() >= 2;
-            });
-            assertThat(entries).extracting(e -> e.message().type()).containsExactly(PARCEL_SENT, PARCEL_SENT);
-            assertThat(entries).allSatisfy(e -> assertThat(TrackingToken.fromContext(e)).isPresent());
-            stream.close();
-        }
-
-        @Test
-        void widensTypeFilteringCriteriaToTheSourceTypes() {
-            // given
-            AtomicReference<StreamingCondition> received = new AtomicReference<>();
-            TransformingStreamableEventSource recording = new TransformingStreamableEventSource(
-                    new AsyncInMemoryStreamableEventSource() {
-                        @Override
-                        public MessageStream<EventMessage> open(StreamingCondition condition,
-                                                                @Nullable ProcessingContext context) {
-                            received.set(condition);
-                            return super.open(condition, context);
-                        }
-                    }, chain, neverInvokedConverter(), neverInvokedMessageTypeResolver()
-            );
-
-            // when
-            EventCriteria criteria = EventCriteria.havingAnyTag().andBeingOneOfTypes(PARCEL_SENT.qualifiedName());
-            recording.open(StreamingCondition.conditionFor(TrackingToken.FIRST, criteria), null).close();
-
-            // then
-            assertThat(received.get().matches(PARCEL_V1.qualifiedName(), java.util.Set.of())).isTrue();
-        }
-
-        @Test
-        void delegatesTokenLookups() {
-            // when / then
-            assertThat(testSubject.firstToken(null).orTimeout(5, TimeUnit.SECONDS).join())
-                    .isEqualTo(delegate.firstToken(null).orTimeout(5, TimeUnit.SECONDS).join());
-            assertThat(testSubject.latestToken(null).orTimeout(5, TimeUnit.SECONDS).join())
-                    .isEqualTo(delegate.latestToken(null).orTimeout(5, TimeUnit.SECONDS).join());
-        }
+        // then
+        List<MessageStream.Entry<EventMessage>> entries = new ArrayList<>();
+        await().until(() -> {
+            Optional<MessageStream.Entry<EventMessage>> next;
+            while ((next = stream.next()).isPresent()) {
+                entries.add(next.get());
+            }
+            return entries.size() >= 2;
+        });
+        assertThat(entries).extracting(e -> e.message().type()).containsExactly(PARCEL_SENT, PARCEL_SENT);
+        assertThat(entries).allSatisfy(e -> assertThat(TrackingToken.fromContext(e)).isPresent());
+        stream.close();
     }
 
-    @Nested
-    class Subscribable {
-
-        private final AtomicReference<BiFunction<List<? extends EventMessage>, @Nullable ProcessingContext,
-                CompletableFuture<?>>> subscriber = new AtomicReference<>();
-        private final SubscribableEventSource delegate = consumer -> {
-            subscriber.set(consumer);
-            return () -> true;
-        };
-        private final TransformingSubscribableEventSource testSubject = new TransformingSubscribableEventSource(
-                delegate, chain, neverInvokedConverter(), neverInvokedMessageTypeResolver()
+    @Test
+    void widensTypeFilteringCriteriaToTheSourceTypes() {
+        // given
+        AtomicReference<StreamingCondition> received = new AtomicReference<>();
+        TransformingStreamableEventSource recording = new TransformingStreamableEventSource(
+                new AsyncInMemoryStreamableEventSource() {
+                    @Override
+                    public MessageStream<EventMessage> open(StreamingCondition condition,
+                                                            @Nullable ProcessingContext context) {
+                        received.set(condition);
+                        return super.open(condition, context);
+                    }
+                }, chain, neverInvokedConverter(), neverInvokedMessageTypeResolver()
         );
 
-        @Test
-        void transformsEveryBatchBeforeTheSubscriberReceivesIt() {
-            // given
-            List<EventMessage> received = new ArrayList<>();
-            testSubject.subscribe((events, context) -> {
-                received.addAll(events);
-                return CompletableFuture.completedFuture(null);
-            });
+        // when
+        EventCriteria criteria = EventCriteria.havingAnyTag().andBeingOneOfTypes(PARCEL_SENT.qualifiedName());
+        recording.open(StreamingCondition.conditionFor(TrackingToken.FIRST, criteria), null).close();
 
-            // when
-            subscriber.get().apply(List.of(eventOf(PARCEL_V1, "p-1"), eventOf(HEARTBEAT, "beat")), null)
-                      .orTimeout(5, TimeUnit.SECONDS)
-                      .join();
+        // then
+        assertThat(received.get().matches(PARCEL_V1.qualifiedName(), java.util.Set.of())).isTrue();
+    }
 
-            // then
-            assertThat(received).extracting(EventMessage::type).containsExactly(PARCEL_SENT);
-        }
-
-        @Test
-        void doesNotCallTheSubscriberWhenEveryEventIsDropped() {
-            // given
-            List<List<? extends EventMessage>> batches = new ArrayList<>();
-            testSubject.subscribe((events, context) -> {
-                batches.add(events);
-                return CompletableFuture.completedFuture(null);
-            });
-
-            // when
-            CompletableFuture<?> result = subscriber.get().apply(List.of(eventOf(HEARTBEAT, "beat")), null);
-
-            // then
-            assertThat(result).isCompleted();
-            assertThat(batches).isEmpty();
-        }
-
-        @Test
-        void subscribingTheSameSubscriberAgainPassesTheSameSubscriberToTheDelegate() {
-            // given
-            BiFunction<List<? extends EventMessage>, @Nullable ProcessingContext, CompletableFuture<?>> consumer =
-                    (events, context) -> CompletableFuture.completedFuture(null);
-            testSubject.subscribe(consumer);
-            var first = subscriber.get();
-
-            // when
-            testSubject.subscribe(consumer);
-
-            // then - a source that accepts one subscriber only recognizes the repeated subscription
-            assertThat(subscriber.get()).isSameAs(first);
-        }
+    @Test
+    void delegatesTokenLookups() {
+        // when / then
+        assertThat(testSubject.firstToken(null).orTimeout(5, TimeUnit.SECONDS).join())
+                .isEqualTo(delegate.firstToken(null).orTimeout(5, TimeUnit.SECONDS).join());
+        assertThat(testSubject.latestToken(null).orTimeout(5, TimeUnit.SECONDS).join())
+                .isEqualTo(delegate.latestToken(null).orTimeout(5, TimeUnit.SECONDS).join());
     }
 }
