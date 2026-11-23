@@ -44,6 +44,7 @@ import org.axonframework.messaging.core.FluxUtils;
 import org.axonframework.messaging.core.MessageStream;
 import org.axonframework.messaging.core.MessageType;
 import org.axonframework.messaging.core.QualifiedName;
+import org.axonframework.messaging.core.VersionedType;
 import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventhandling.GenericEventMessage;
 import org.axonframework.messaging.eventhandling.conversion.DelegatingEventConverter;
@@ -152,6 +153,13 @@ class AxonServerEventStorageEngineTest {
             snapshotStore = new AxonServerSnapshotStore(connection, eventConverter);
         }
 
+        private void assertSnapshotOfOwnType(MessageStream.Entry<? extends EventMessage> entry) {
+            assertThat(entry.message()).isInstanceOfSatisfying(
+                    SnapshotEventMessage.class,
+                    message -> assertThat(message.snapshotType()).isEqualTo(VersionedType.of(qualifiedName, "0.0.1"))
+            );
+        }
+
         @Test
         void storeDelegatesToTheInternalSnapshotStoreUsingTheSharedKeyFormat() {
             // given
@@ -224,7 +232,7 @@ class AxonServerEventStorageEngineTest {
             // when / then the snapshot is prepended through the separate load(), and the single-round-trip RPC
             // is never attempted, since it is disabled by default
             StepVerifier.create(FluxUtils.of(testSubject.source(condition, null)))
-                        .assertNext(entry -> assertThat(entry.message()).isInstanceOf(SnapshotEventMessage.class))
+                        .assertNext(this::assertSnapshotOfOwnType)
                         .expectNextMatches(entry -> entry.message() instanceof TerminalEventMessage)
                         .verifyComplete();
 
@@ -277,7 +285,7 @@ class AxonServerEventStorageEngineTest {
             // when / then the snapshot comes first, positioned right before the event that follows it
             StepVerifier.create(FluxUtils.of(testSubject.source(condition, null)))
                         .assertNext(entry -> {
-                            assertThat(entry.message()).isInstanceOf(SnapshotEventMessage.class);
+                            assertSnapshotOfOwnType(entry);
                             Snapshot emitted = ((SnapshotEventMessage) entry.message()).payload();
                             assertThat(emitted.position()).isEqualTo(new GlobalIndexPosition(4L));
                         })
@@ -324,7 +332,7 @@ class AxonServerEventStorageEngineTest {
             // events sourced from its position -- snapshots are not disabled just because the single-round-trip
             // RPC is unsupported
             StepVerifier.create(FluxUtils.of(testSubject.source(condition, null)))
-                        .assertNext(entry -> assertThat(entry.message()).isInstanceOf(SnapshotEventMessage.class))
+                        .assertNext(this::assertSnapshotOfOwnType)
                         .expectNextMatches(entry -> entry.message() instanceof TerminalEventMessage)
                         .verifyComplete();
 
@@ -504,7 +512,7 @@ class AxonServerEventStorageEngineTest {
 
             // when / then the snapshot is emitted first, followed by events sourced from the snapshot's position
             StepVerifier.create(FluxUtils.of(testSubject.source(condition, null)))
-                        .assertNext(entry -> assertThat(entry.message()).isInstanceOf(SnapshotEventMessage.class))
+                        .assertNext(this::assertSnapshotOfOwnType)
                         .expectNextMatches(entry -> entry.message() instanceof TerminalEventMessage)
                         .verifyComplete();
 
