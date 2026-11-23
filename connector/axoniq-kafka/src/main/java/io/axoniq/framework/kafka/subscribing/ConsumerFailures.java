@@ -93,10 +93,10 @@ final class ConsumerFailures {
 
     /**
      * Returns whether the given {@code failure} reports that none of the bootstrap servers resolves, which the
-     * {@code KafkaConsumer} constructor raises as a {@link ConfigException}. The host names may not be registered in
-     * DNS yet, for example while the Kafka cluster starts alongside the application, or DNS may be briefly
-     * unavailable, so retrying can resolve it. Kafka has no dedicated exception type for it, so the message is
-     * matched; it is the same in the 3.x and 4.x lines of kafka-clients.
+     * {@link org.apache.kafka.clients.consumer.KafkaConsumer} constructor raises as a {@link ConfigException}. The host
+     * names may not be registered in DNS yet, for example while the Kafka cluster starts alongside the application, or
+     * DNS may be briefly unavailable, so retrying can resolve it. Kafka has no dedicated exception type for it, so the
+     * message is matched; it is the same in the 3.x and 4.x lines of kafka-clients.
      *
      * @param failure the failure to classify, not its causes
      * @return {@code true} if the failure reports bootstrap servers that do not resolve

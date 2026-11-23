@@ -165,7 +165,7 @@ public final class KafkaTrackingToken implements TrackingToken {
      * @return the next offset to read in the given {@code partition}
      */
     public long offsetOf(TopicPartition partition) {
-        return positions.getOrDefault(partition, 0L);
+        return positions.getOrDefault(Objects.requireNonNull(partition, "The partition must not be null."), 0L);
     }
 
     /**
@@ -177,6 +177,7 @@ public final class KafkaTrackingToken implements TrackingToken {
      * @return a token advanced to the given {@code nextOffset} in the given {@code partition}
      */
     public KafkaTrackingToken advancedTo(TopicPartition partition, long nextOffset) {
+        Objects.requireNonNull(partition, "The partition must not be null.");
         Map<TopicPartition, Long> advanced = new HashMap<>(positions);
         advanced.put(partition, nextOffset);
         return create(advanced);

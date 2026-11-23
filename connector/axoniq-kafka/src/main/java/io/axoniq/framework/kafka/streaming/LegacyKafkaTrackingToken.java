@@ -35,7 +35,7 @@ import java.util.TreeMap;
  * different values, but the two {@link #samePositionAs(TrackingToken) are at the same position} and
  * {@link #covers(TrackingToken) cover} each other.
  * <p>
- * Token stores read these tokens through the {@link KafkaLegacyTokenTypeMapper}.
+ * Token stores read these tokens through the {@link LegacyKafkaTokenTypeMapper}.
  *
  * @author Allard Buijze
  * @since 5.5.0

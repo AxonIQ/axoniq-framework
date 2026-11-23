@@ -137,6 +137,8 @@ public class LegacyKafkaEventCodec implements KafkaEventCodec<byte[]>, Describab
                                                  String topic,
                                                  @Nullable String key,
                                                  @Nullable ProcessingContext context) {
+        Objects.requireNonNull(event, "The event must not be null.");
+        Objects.requireNonNull(topic, "The topic must not be null.");
         ProducerRecord<String, byte[]> record = delegate.encode(event, topic, key, context);
         Headers headers = record.headers();
         headers.add(MESSAGE_ID, text(event.identifier()));
@@ -165,6 +167,7 @@ public class LegacyKafkaEventCodec implements KafkaEventCodec<byte[]>, Describab
 
     @Override
     public Optional<DecodedRecord> decode(ConsumerRecord<String, byte[]> record) {
+        Objects.requireNonNull(record, "The record must not be null.");
         Optional<DecodedRecord> decoded = delegate.decode(record);
         if (decoded.isPresent()) {
             return decoded.map(d -> new DecodedRecord(d.event(), withAggregate(d.resources(), record.headers())));

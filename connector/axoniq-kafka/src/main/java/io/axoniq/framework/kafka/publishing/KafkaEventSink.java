@@ -38,7 +38,7 @@ import java.util.concurrent.TimeoutException;
  * An {@link EventSink} that publishes events to Kafka topics.
  * <p>
  * Events are published to the sink explicitly, typically from an event handler. Obtain the sink by name, with
- * {@code configuration.getComponent(EventSink.class, "outbound")}, or in Spring by injecting an {@code EventSink}
+ * {@code configuration.getComponent(EventSink.class, "outbound")}, or in Spring by injecting an {@link EventSink}
  * qualified with {@code @Qualifier("outbound")}:
  * <pre>{@code
  * @EventHandler
@@ -66,9 +66,10 @@ import java.util.concurrent.TimeoutException;
  * it only logs failed sends. In every mode, publishing after {@link #shutdown()} is rejected with an
  * {@link IllegalStateException}.
  * <p>
- * From a pooled streaming processor's handler, {@code WAIT_FOR_ACK} and {@code TRANSACTIONAL} deliver events at least
- * once only when the processor's token store takes part in the processing context's transaction, as the JPA and JDBC
- * token stores do with a transaction manager. Otherwise, a failed confirmation can lose that context's events.
+ * From a pooled streaming processor's handler, {@link ConfirmationMode#WAIT_FOR_ACK} and
+ * {@link ConfirmationMode#TRANSACTIONAL} deliver events at least once only when the processor's token store takes part
+ * in the processing context's transaction, as the JPA and JDBC token stores do with a transaction manager. Otherwise, a
+ * failed confirmation can lose that context's events.
  * <p>
  * The {@link io.axoniq.framework.kafka.configuration.KafkaConnector} registers each sink as an {@link EventSink}
  * component under the sink's name, separate from the application's own event sink. The registered component may be

@@ -166,6 +166,7 @@ public class CloudEventKafkaEventCodec implements KafkaEventCodec<byte[]>, Descr
                                                  @Nullable String key,
                                                  @Nullable ProcessingContext context) {
         Objects.requireNonNull(event, "The event must not be null.");
+        Objects.requireNonNull(topic, "The topic must not be null.");
         CloudEventBuilder builder = CloudEventBuilder.v1()
                                                      .withId(event.identifier())
                                                      .withSource(source)

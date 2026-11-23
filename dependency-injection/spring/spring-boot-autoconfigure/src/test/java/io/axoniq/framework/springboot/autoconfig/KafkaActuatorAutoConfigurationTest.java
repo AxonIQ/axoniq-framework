@@ -34,7 +34,9 @@ class KafkaActuatorAutoConfigurationTest {
 
     @Test
     void registersTheHealthIndicator() {
+        // when
         testContext.run(context -> {
+            // then
             assertThat(context).hasSingleBean(KafkaConnectorHealthIndicator.class);
             // Without a connector status, there is nothing to report.
             assertThat(context.getBean(KafkaConnectorHealthIndicator.class).health().getStatus())
@@ -44,29 +46,54 @@ class KafkaActuatorAutoConfigurationTest {
 
     @Test
     void healthIndicatorCanBeDisabled() {
-        testContext.withPropertyValues("management.health.kafka-connector.enabled=false")
-                   .run(context -> assertThat(context).doesNotHaveBean(KafkaConnectorHealthIndicator.class));
+        // given
+        ApplicationContextRunner disabled =
+                testContext.withPropertyValues("management.health.kafka-connector.enabled=false");
+
+        // when
+        disabled.run(context -> {
+            // then
+            assertThat(context).doesNotHaveBean(KafkaConnectorHealthIndicator.class);
+        });
     }
 
     @Test
     void healthIndicatorIsAbsentWhenTheConnectorIsDisabled() {
-        testContext.withPropertyValues("axon.kafka.enabled=false")
-                   .run(context -> assertThat(context).doesNotHaveBean(KafkaConnectorHealthIndicator.class));
+        // given
+        ApplicationContextRunner connectorDisabled = testContext.withPropertyValues("axon.kafka.enabled=false");
+
+        // when
+        connectorDisabled.run(context -> {
+            // then
+            assertThat(context).doesNotHaveBean(KafkaConnectorHealthIndicator.class);
+        });
     }
 
     @Test
     void healthIndicatorIsAbsentWithoutActuator() {
-        testContext.withClassLoader(new FilteredClassLoader("org.springframework.boot.actuate"))
-                   .run(context -> assertThat(context).doesNotHaveBean(KafkaConnectorHealthIndicator.class));
+        // given
+        ApplicationContextRunner withoutActuator =
+                testContext.withClassLoader(new FilteredClassLoader("org.springframework.boot.actuate"));
+
+        // when
+        withoutActuator.run(context -> {
+            // then
+            assertThat(context).doesNotHaveBean(KafkaConnectorHealthIndicator.class);
+        });
     }
 
     @Test
     void applicationHealthIndicatorReplacesTheAutoconfiguredOne() {
-        testContext.withUserConfiguration(CustomHealthIndicatorConfiguration.class)
-                   .run(context -> {
-                       assertThat(context).hasSingleBean(KafkaConnectorHealthIndicator.class);
-                       assertThat(context).hasBean("customKafkaConnectorHealthIndicator");
-                   });
+        // given
+        ApplicationContextRunner withCustomIndicator =
+                testContext.withUserConfiguration(CustomHealthIndicatorConfiguration.class);
+
+        // when
+        withCustomIndicator.run(context -> {
+            // then
+            assertThat(context).hasSingleBean(KafkaConnectorHealthIndicator.class);
+            assertThat(context).hasBean("customKafkaConnectorHealthIndicator");
+        });
     }
 
     @Configuration

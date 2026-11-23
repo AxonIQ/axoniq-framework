@@ -84,7 +84,7 @@ public sealed interface TopicSubscription {
 
         @Override
         public boolean includes(String topic) {
-            return names.contains(topic);
+            return names.contains(Objects.requireNonNull(topic, "The topic must not be null."));
         }
     }
 
@@ -106,7 +106,7 @@ public sealed interface TopicSubscription {
 
         @Override
         public boolean includes(String topic) {
-            return pattern.matcher(topic).matches();
+            return pattern.matcher(Objects.requireNonNull(topic, "The topic must not be null.")).matches();
         }
     }
 }

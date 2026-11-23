@@ -28,7 +28,7 @@ import java.util.Map;
 @Internal
 @Deprecated(since = "5.5.0", forRemoval = true)
 @SuppressWarnings("removal") // the bridge is temporary; LegacyKafkaTrackingToken works without it
-public final class KafkaLegacyTokenTypeMapper implements LegacyTokenTypeMapper {
+public final class LegacyKafkaTokenTypeMapper implements LegacyTokenTypeMapper {
 
     /**
      * The class name under which Axon Framework 4 stored its Kafka tracking tokens.

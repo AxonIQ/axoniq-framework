@@ -146,7 +146,8 @@ public final class KafkaStreamableEventSourceConfiguration {
     }
 
     /**
-     * Returns a copy of this configuration with the given {@code undecodableRecordPolicy}.
+     * Returns a copy of this configuration with the given {@code undecodableRecordPolicy}. Defaults to
+     * {@link #DEFAULT_UNDECODABLE_RECORD_POLICY}.
      *
      * @param undecodableRecordPolicy what to do with records that carry no event
      * @return a copy of this configuration with the given {@code undecodableRecordPolicy}
@@ -158,7 +159,8 @@ public final class KafkaStreamableEventSourceConfiguration {
     }
 
     /**
-     * Returns a copy of this configuration with the given {@code retentionGapPolicy}.
+     * Returns a copy of this configuration with the given {@code retentionGapPolicy}. Defaults to
+     * {@link #DEFAULT_RETENTION_GAP_POLICY}.
      *
      * @param retentionGapPolicy what to do when a position was lost to retention
      * @return a copy of this configuration with the given {@code retentionGapPolicy}
@@ -168,7 +170,7 @@ public final class KafkaStreamableEventSourceConfiguration {
     }
 
     /**
-     * Returns a copy of this configuration with the given {@code bufferSize}.
+     * Returns a copy of this configuration with the given {@code bufferSize}. Defaults to {@link #DEFAULT_BUFFER_SIZE}.
      *
      * @param bufferSize the number of events buffered between the consumer and the processor, at least 1
      * @return a copy of this configuration with the given {@code bufferSize}
@@ -179,7 +181,8 @@ public final class KafkaStreamableEventSourceConfiguration {
     }
 
     /**
-     * Returns a copy of this configuration with the given {@code pollTimeout}.
+     * Returns a copy of this configuration with the given {@code pollTimeout}. Defaults to
+     * {@link #DEFAULT_POLL_TIMEOUT}.
      *
      * @param pollTimeout the longest time a single poll of the consumer waits for records, which must be positive
      * @return a copy of this configuration with the given {@code pollTimeout}
@@ -191,8 +194,9 @@ public final class KafkaStreamableEventSourceConfiguration {
 
     /**
      * Returns a copy of this configuration with the given {@code metadataRefreshInterval}: how often every open stream
-     * looks for new partitions of its topics, and, with a topic pattern, for new matching topics. Each lookup
-     * describes the named topics, or, with a topic pattern, lists all topics of the cluster.
+     * looks for new partitions of its topics, and, with a topic pattern, for new matching topics. Each lookup describes
+     * the named topics, or, with a topic pattern, lists all topics of the cluster. Defaults to
+     * {@link #DEFAULT_METADATA_REFRESH_INTERVAL}.
      *
      * @param metadataRefreshInterval how often to look for new partitions and topics, which must be positive
      * @return a copy of this configuration with the given {@code metadataRefreshInterval}
@@ -206,7 +210,8 @@ public final class KafkaStreamableEventSourceConfiguration {
      * Returns a copy of this configuration with the given consumer settings, which take precedence over those of the
      * {@link io.axoniq.framework.kafka.common.KafkaClientFactory}. Settings the source relies on cannot be overridden:
      * a {@code group.id}, an {@code enable.auto.commit} other than {@code false} or an {@code auto.offset.reset} other
-     * than {@code none} given here is not used, and the source logs a warning.
+     * than {@code none} given here is not used, and the source logs a warning. Defaults to no consumer settings besides
+     * those of the client factory.
      *
      * @param consumerProperties the consumer settings specific to this source, using the property names of the
      *                           {@code kafka-clients} library

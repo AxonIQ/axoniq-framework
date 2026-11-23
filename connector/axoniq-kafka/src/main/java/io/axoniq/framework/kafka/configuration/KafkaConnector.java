@@ -61,8 +61,8 @@ import java.util.stream.Collectors;
  * <p>
  * Every sink and source is a named component, and names are unique across all sinks and sources. A sink is registered
  * as an {@link EventSink} under its name, and code obtains it with
- * {@code configuration.getComponent(EventSink.class, "<name>")} (in Spring, with an {@code EventSink} parameter
- * qualified with the sink's name). The application's own, unnamed {@code EventSink} is not affected. Processors select
+ * {@code configuration.getComponent(EventSink.class, "<name>")} (in Spring, with an {@link EventSink} parameter
+ * qualified with the sink's name). The application's own, unnamed {@link EventSink} is not affected. Processors select
  * a source by name. Nothing is published to Kafka unless a sink is configured and events are published to it, by a
  * handler or through {@link #exposeEvents(String, String, Class[]) exposeEvents}.
  * <pre>{@code

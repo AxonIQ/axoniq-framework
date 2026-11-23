@@ -110,6 +110,6 @@ class LegacyKafkaTrackingTokenTest {
         // then
         assertThat(mappers.stream().map(ServiceLoader.Provider::get))
                 .anySatisfy(mapper -> assertThat(mapper.mappings())
-                        .containsEntry(KafkaLegacyTokenTypeMapper.LEGACY_TOKEN_TYPE, LegacyKafkaTrackingToken.class));
+                        .containsEntry(LegacyKafkaTokenTypeMapper.LEGACY_TOKEN_TYPE, LegacyKafkaTrackingToken.class));
     }
 }

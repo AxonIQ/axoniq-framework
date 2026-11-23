@@ -151,7 +151,8 @@ public final class KafkaEventSinkConfiguration {
     }
 
     /**
-     * Returns a copy of this configuration that resolves record keys with the given {@code recordKeyResolver}.
+     * Returns a copy of this configuration that resolves record keys with the given {@code recordKeyResolver}. Defaults
+     * to {@link RecordKeyResolver#none()}, which publishes records without a key.
      *
      * @param recordKeyResolver the resolver of the key of each record
      * @return a copy of this configuration with the given {@code recordKeyResolver}
@@ -162,8 +163,8 @@ public final class KafkaEventSinkConfiguration {
 
     /**
      * Returns a copy of this configuration with the given {@code confirmationMode}. The
-     * {@link ConfirmationMode#TRANSACTIONAL} mode also requires a
-     * {@link #withTransactionalIdPrefix(String) transactional identifier prefix}.
+     * {@link ConfirmationMode#TRANSACTIONAL} mode also requires a {@link #withTransactionalIdPrefix(String)
+     * transactional identifier prefix}. Defaults to {@link #DEFAULT_CONFIRMATION_MODE}.
      *
      * @param confirmationMode how the sink confirms that records reached Kafka
      * @return a copy of this configuration with the given {@code confirmationMode}
@@ -174,7 +175,7 @@ public final class KafkaEventSinkConfiguration {
 
     /**
      * Returns a copy of this configuration that waits the given {@code ackTimeout} for acknowledgements in the
-     * {@link ConfirmationMode#WAIT_FOR_ACK} mode.
+     * {@link ConfirmationMode#WAIT_FOR_ACK} mode. Defaults to {@link #DEFAULT_ACK_TIMEOUT}.
      *
      * @param ackTimeout how long to wait for Kafka to acknowledge records, which must be positive
      * @return a copy of this configuration with the given {@code ackTimeout}
@@ -190,7 +191,7 @@ public final class KafkaEventSinkConfiguration {
      * <p>
      * The prefix must be unique to each application instance and stable across its restarts: instances that share a
      * prefix fence off each other's producers. After a restart, open transactions under identifiers the instance no
-     * longer uses expire after the producer's {@code transaction.timeout.ms}.
+     * longer uses expire after the producer's {@code transaction.timeout.ms}. Defaults to no prefix.
      *
      * @param transactionalIdPrefix the prefix of the transactional identifiers of this sink's producers
      * @return a copy of this configuration with the given {@code transactionalIdPrefix}
@@ -203,9 +204,9 @@ public final class KafkaEventSinkConfiguration {
 
     /**
      * Returns a copy of this configuration with the given producer settings, which take precedence over those of the
-     * {@link io.axoniq.framework.kafka.common.KafkaClientFactory}. They must not set {@code transactional.id}: the
-     * sink sets the transactional identifiers of its producers itself, from the
-     * {@link #withTransactionalIdPrefix(String) transactional identifier prefix}.
+     * {@link io.axoniq.framework.kafka.common.KafkaClientFactory}. They must not set {@code transactional.id}: the sink
+     * sets the transactional identifiers of its producers itself, from the {@link #withTransactionalIdPrefix(String)
+     * transactional identifier prefix}. Defaults to no producer settings besides those of the client factory.
      *
      * @param producerProperties the producer settings specific to this sink, using the property names of the
      *                           {@code kafka-clients} library

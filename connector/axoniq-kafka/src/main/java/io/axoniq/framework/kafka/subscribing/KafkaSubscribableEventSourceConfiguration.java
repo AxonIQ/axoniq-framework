@@ -238,7 +238,7 @@ public final class KafkaSubscribableEventSourceConfiguration {
     /**
      * Returns a copy of this configuration that runs the given number of consumers in each application instance. The
      * consumer group spreads the partitions over all consumers of all instances, so more consumers than partitions
-     * leaves consumers idle.
+     * leaves consumers idle. Defaults to {@link #DEFAULT_CONSUMER_COUNT}.
      *
      * @param consumerCount the number of consumers per application instance, at least 1
      * @return a copy of this configuration with the given {@code consumerCount}
@@ -249,7 +249,8 @@ public final class KafkaSubscribableEventSourceConfiguration {
     }
 
     /**
-     * Returns a copy of this configuration with the given {@code failedRecordPolicy}.
+     * Returns a copy of this configuration with the given {@code failedRecordPolicy}. Defaults to
+     * {@link #DEFAULT_FAILED_RECORD_POLICY}.
      *
      * @param failedRecordPolicy what to do with records whose event fails to be processed
      * @return a copy of this configuration with the given {@code failedRecordPolicy}
@@ -259,7 +260,8 @@ public final class KafkaSubscribableEventSourceConfiguration {
     }
 
     /**
-     * Returns a copy of this configuration with the given retry delays.
+     * Returns a copy of this configuration with the given retry delays. Defaults to
+     * {@link #DEFAULT_RETRY_INITIAL_BACKOFF} and {@link #DEFAULT_RETRY_MAX_BACKOFF}.
      *
      * @param initialBackoff the delay before the first retry, which must be positive and at most the
      *                       {@code maxBackoff}
@@ -277,7 +279,8 @@ public final class KafkaSubscribableEventSourceConfiguration {
 
     /**
      * Returns a copy of this configuration with the given {@code undecodableRecordPolicy}. See
-     * {@link UndecodableRecordPolicy#FAIL} for how a rejected record stops its partition.
+     * {@link UndecodableRecordPolicy#FAIL} for how a rejected record stops its partition. Defaults to
+     * {@link #DEFAULT_UNDECODABLE_RECORD_POLICY}.
      *
      * @param undecodableRecordPolicy what to do with records that carry no event
      * @return a copy of this configuration with the given {@code undecodableRecordPolicy}
@@ -294,7 +297,7 @@ public final class KafkaSubscribableEventSourceConfiguration {
      * offset under the topic's retention settings.
      * <p>
      * Applies only while {@code auto.offset.reset} is {@code none}, the source's default; see
-     * {@link #withConsumerProperties(Map)}.
+     * {@link #withConsumerProperties(Map)}. Defaults to {@link #DEFAULT_RETENTION_GAP_POLICY}.
      *
      * @param retentionGapPolicy what to do when a committed offset was lost to retention
      * @return a copy of this configuration with the given {@code retentionGapPolicy}
@@ -309,9 +312,9 @@ public final class KafkaSubscribableEventSourceConfiguration {
      * partitions that are added to a topic later. Partitions with a committed offset continue from there, whatever the
      * initial position.
      * <p>
-     * The initial position is independent of the {@link #withRetentionGapPolicy(RetentionGapPolicy) retention gap
-     * policy}. Applies only while {@code auto.offset.reset} is {@code none}, the source's default; see
-     * {@link #withConsumerProperties(Map)}.
+     * The initial position is independent of the {@link #withRetentionGapPolicy(RetentionGapPolicy)
+     * retention gap policy}. Applies only while {@code auto.offset.reset} is {@code none}, the source's default; see
+     * {@link #withConsumerProperties(Map)}. Defaults to {@link #DEFAULT_INITIAL_POSITION}.
      *
      * @param initialPosition where to start consuming a partition without a committed offset
      * @return a copy of this configuration with the given {@code initialPosition}
@@ -321,7 +324,8 @@ public final class KafkaSubscribableEventSourceConfiguration {
     }
 
     /**
-     * Returns a copy of this configuration with the given {@code deadLetterTopicSuffix}.
+     * Returns a copy of this configuration with the given {@code deadLetterTopicSuffix}. Defaults to
+     * {@link #DEFAULT_DEAD_LETTER_TOPIC_SUFFIX}.
      *
      * @param deadLetterTopicSuffix the suffix appended to a topic's name to name its dead-letter topic
      * @return a copy of this configuration with the given {@code deadLetterTopicSuffix}
@@ -332,7 +336,8 @@ public final class KafkaSubscribableEventSourceConfiguration {
     }
 
     /**
-     * Returns a copy of this configuration with the given {@code pollTimeout}.
+     * Returns a copy of this configuration with the given {@code pollTimeout}. Defaults to
+     * {@link #DEFAULT_POLL_TIMEOUT}.
      *
      * @param pollTimeout the longest time a single poll waits for records, which must be positive
      * @return a copy of this configuration with the given {@code pollTimeout}
@@ -351,7 +356,8 @@ public final class KafkaSubscribableEventSourceConfiguration {
      * must stay well below the consumer's {@code max.poll.interval.ms} (5 minutes by default).
      * <p>
      * The source also gives events in progress the revocation timeout when it stops; see
-     * {@link KafkaSubscribableEventSource#shutdown()} for how long stopping takes.
+     * {@link KafkaSubscribableEventSource#shutdown()} for how long stopping takes. Defaults to
+     * {@link #DEFAULT_REVOCATION_TIMEOUT}.
      *
      * @param revocationTimeout how long to wait for events in progress, which must be positive
      * @return a copy of this configuration with the given {@code revocationTimeout}
@@ -375,8 +381,9 @@ public final class KafkaSubscribableEventSourceConfiguration {
      * <p>
      * Setting {@code auto.offset.reset} to another value than {@code none} replaces the
      * {@link #withRetentionGapPolicy(RetentionGapPolicy) retention gap policy} and the
-     * {@link #withInitialPosition(InitialPosition) initial position} with Kafka's own reset behavior.
-     * With {@code latest}, a retention gap then silently skips to the end of the partition.
+     * {@link #withInitialPosition(InitialPosition) initial position} with Kafka's own reset behavior. With
+     * {@code latest}, a retention gap then silently skips to the end of the partition. Defaults to no consumer settings
+     * besides those of the client factory.
      *
      * @param consumerProperties the consumer settings specific to this source, using the property names of the
      *                           {@code kafka-clients} library
@@ -396,7 +403,8 @@ public final class KafkaSubscribableEventSourceConfiguration {
      * this must stay well below the consumer's {@code max.poll.interval.ms} (5 minutes by default).
      * <p>
      * A {@code max.block.ms} above the revocation timeout plus 10 seconds extends how long stopping may take; see
-     * {@link KafkaSubscribableEventSource#shutdown()}. The settings must not set {@code transactional.id}.
+     * {@link KafkaSubscribableEventSource#shutdown()}. The settings must not set {@code transactional.id}. Defaults to
+     * no producer settings besides those of the client factory.
      *
      * @param producerProperties the producer settings, using the property names of the {@code kafka-clients} library
      * @return a copy of this configuration with the given {@code producerProperties}
