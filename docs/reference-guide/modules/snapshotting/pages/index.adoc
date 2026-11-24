@@ -177,3 +177,53 @@ This behavior ensures that incompatible or corrupted snapshots do not affect cor
 When a snapshot is successfully loaded, sourcing resumes from the snapshot's position. Only the events that occurred after that position are applied to bring the entity to its current state.
 
 If a snapshot cannot be used, the full event stream is replayed and a new snapshot may be created after sourcing completes, depending on the configured `SnapshotPolicy`. This new snapshot replaces the previous one according to the current storage behavior.
+
+[#snapshot_transformation]
+== Snapshot transformation
+
+An entity only uses a snapshot of its own name and version.
+When the entity is renamed, or its version changes because its state changed shape, existing snapshots no longer match, and every entity is sourced from its full event stream until new snapshots have been taken.
+A snapshot transformation declares how snapshots stored under an earlier name or version are transformed into the current one, so they can be used instead.
+
+Snapshot transformation is part of the `axoniq-message-transformation` module, described in xref:message-transformation:index.adoc#_adding_the_module[Adding the module].
+It is enabled by registering a `SnapshotTransformerChain` as a component:
+
+[source,java,role=pseudocode]
+----
+SnapshotTransformerChain chain = SnapshotTransformerChain.builder()
+        .register(SnapshotTransformation
+                .from(VersionedType.of("account", "1.0.0"))
+                .to("2.0.0")
+                .transform(AccountV1.class, v1 -> new AccountV2(v1.id(), v1.balanceInCents() / 100)))
+        .register(SnapshotTransformation.rename(VersionedType.of("account", "2.0.0"),
+                                                VersionedType.of("ledger", "2.0.0")))
+        .build();
+
+configurer.componentRegistry(registry -> registry.registerComponent(SnapshotTransformerChain.class, c -> chain));
+----
+
+A transformation leads from the name and version snapshots are stored under to a new name or version:
+
+* `from(...)` starts at snapshots stored under the given name and version.
+* `fromAggregateBased(...)` starts at an aggregate-based snapshot, such as one taken by Axon Framework 4.
+See xref:migration:paths/snapshotting.adoc#reusing_existing_snapshots[Reusing existing Axon Framework 4 snapshots].
+* `storedBy(...)` (optional), directly after the start, declares the `Converter` the stored snapshots were written with.
+It is only needed when they were not written with the application's generic `Converter` (the `GeneralConverter`), and is required for aggregate-based snapshots.
+* `to(...)` followed by `transform(...)` maps the state into the shape of the new version or name.
+The mapper receives the state converted to the given input type.
+* `rename(...)` changes the name or version only, and carries the state over untouched.
+
+Transformations are joined where one leads to the name and version another starts from, so a snapshot stored under `account` `1.0.0` in the example is transformed to `ledger` `2.0.0` through both.
+
+When an entity is sourced, its snapshot is also looked up under every earlier name and version that a registered transformation leads from, in a single call to the snapshot store, nearest first.
+A snapshot found under one of them is transformed into the entity's current name and version before the entity receives it.
+The transformed snapshot is not stored; the entity takes snapshots of its own type as its `SnapshotPolicy` decides.
+
+A snapshot that cannot be transformed is never fatal.
+The entity is sourced from its full event stream instead when:
+
+* a mapper returns `null`, which is how a mapper declines a snapshot it cannot use;
+* a mapper throws an exception, which is also logged as a warning;
+* the stored state cannot be converted to a mapper's input type.
+
+`SnapshotTransformerChain.Builder` rejects a set of transformations with a `ChainConfigurationException` when two transformations start from the same name and version, when the transformations form a cycle, when snapshots of one entity type can be transformed from aggregate-based snapshots of more than one payload type, or when the payload type and revision of an aggregate-based snapshot coincide with a name and version a regular snapshot of the same entity may be stored under.
