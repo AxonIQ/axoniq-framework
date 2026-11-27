@@ -1,20 +1,12 @@
 /*
- * Copyright (c) 2010-2022. Axon Framework
+ * Copyright (c) 2010-2026. Axoniq B.V.
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *    http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * Licensed under the Axoniq Terms of Service (the "Terms"). You may not
+ * use this file except in compliance with the Terms, available at
+ * https://www.axoniq.io/legal/terms-of-service
  */
 
-package org.axonframework.extensions.mongo.eventhandling.deadletter;
+package io.axoniq.framework.mongo.deadletter;
 
 import org.bson.Document;
 
@@ -23,7 +15,6 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
-import javax.annotation.Nonnull;
 
 /**
  * Mongo entity for an {@link Instant} such that no precision is lost.
@@ -35,9 +26,8 @@ public class InstantEntry {
 
     static final String SECONDS_KEY = "seconds";
     static final String NANOSECONDS_KEY = "nanoseconds";
-    static final Set<String> KEY_SET = Stream
-            .of(SECONDS_KEY, NANOSECONDS_KEY)
-            .collect(Collectors.toCollection(HashSet::new));
+    static final Set<String> KEY_SET = Stream.of(SECONDS_KEY, NANOSECONDS_KEY)
+                                             .collect(Collectors.toCollection(HashSet::new));
 
     private final Instant instant;
 
@@ -51,13 +41,13 @@ public class InstantEntry {
     }
 
     /**
-     * Initializes an {@link InstantEntry} entry using a DBObject containing the Mongo Document. Throws
+     * Initializes an {@code InstantEntry} entry using a DBObject containing the Mongo Document. Throws
      * {@link NotAnInstantDocumentException} if the provided document does not have only {@code seconds} and
      * {@code nanoseconds} as keys.
      *
      * @param dbInstantEntry the {@link Document} representation of the entity.
      */
-    public InstantEntry(@Nonnull Document dbInstantEntry) {
+    public InstantEntry(Document dbInstantEntry) {
         Set<String> entryKeys = dbInstantEntry.keySet();
         if (!entryKeys.equals(KEY_SET)) {
             throw new NotAnInstantDocumentException(
@@ -70,7 +60,7 @@ public class InstantEntry {
     }
 
     /**
-     * Initializes a {@link InstantEntry} entry using an {@link Instant}.
+     * Initializes a {@code InstantEntry} entry using an {@link Instant}.
      *
      * @param instant the {@link Instant} representation of the entity.
      */
@@ -84,8 +74,7 @@ public class InstantEntry {
      * @return Document representing the instant.
      */
     public Document asDocument() {
-        return new Document()
-                .append(SECONDS_KEY, instant.getEpochSecond())
-                .append(NANOSECONDS_KEY, instant.getNano());
+        return new Document().append(SECONDS_KEY, instant.getEpochSecond())
+                             .append(NANOSECONDS_KEY, instant.getNano());
     }
 }

@@ -8,7 +8,10 @@
 
 package io.axoniq.framework.springboot.autoconfig;
 
+import io.axoniq.framework.messaging.eventhandling.deadletter.SequencedDeadLetterQueueFactory;
 import io.axoniq.framework.mongo.MongoTemplate;
+import io.axoniq.framework.mongo.deadletter.MongoSequencedDeadLetterQueueConfiguration;
+import io.axoniq.framework.mongo.deadletter.MongoSequencedDeadLetterQueueFactory;
 import io.axoniq.framework.mongo.token.MongoTokenStore;
 import io.axoniq.framework.mongo.token.MongoTokenStoreConfiguration;
 import io.axoniq.framework.mongo.transaction.MongoTransactionalExecutorProvider;
@@ -16,6 +19,9 @@ import io.axoniq.framework.springboot.mongo.MockMongoDatabaseFactory;
 import io.axoniq.framework.springboot.mongo.SpringMongoTemplate;
 import io.axoniq.framework.springboot.mongo.SpringMongoTransactionManager;
 import org.axonframework.common.configuration.AxonConfiguration;
+import org.axonframework.extension.springboot.autoconfig.ConverterAutoConfiguration;
+import org.axonframework.extension.springboot.autoconfig.Jackson2ConverterAutoConfiguration;
+import org.axonframework.extension.springboot.autoconfig.Jackson2MapperAutoConfiguration;
 import org.axonframework.messaging.core.unitofwork.transaction.NoTransactionManager;
 import org.axonframework.messaging.core.unitofwork.transaction.TransactionManager;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.TokenStore;
@@ -24,6 +30,7 @@ import org.junit.jupiter.api.*;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.autoconfigure.data.jpa.JpaRepositoriesAutoConfiguration;
+import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration;
 import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
 import org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration;
 import org.springframework.boot.test.context.FilteredClassLoader;
@@ -59,8 +66,16 @@ class MongoAutoConfigurationTest {
     @BeforeEach
     void setUp() {
         testContext = new ApplicationContextRunner()
-                .withConfiguration(AutoConfigurations.of(MongoAutoConfiguration.class))
-                .withPropertyValues("axon.axonserver.enabled=false");
+                .withConfiguration(AutoConfigurations.of(JacksonAutoConfiguration.class,
+                                                         Jackson2MapperAutoConfiguration.class,
+                                                         Jackson2ConverterAutoConfiguration.class,
+                                                         ConverterAutoConfiguration.class,
+                                                         MongoAutoConfiguration.class,
+                                                         MongoDeadLetterQueueAutoConfiguration.class))
+                .withPropertyValues("axon.axonserver.enabled=false",
+                                    "axon.converter.general=jackson2",
+                                    "axon.converter.messages=jackson2",
+                                    "axon.converter.events=jackson2");
     }
 
     private ApplicationContextRunner withDatabaseFactory() {
@@ -221,28 +236,101 @@ class MongoAutoConfigurationTest {
         @Test
         void keepsAnInMemoryTokenStoreBeanTheUserDeclared() {
             selectionContext.withUserConfiguration(InMemoryTokenStoreContext.class)
-                       .run(context -> assertThat(
-                               context.getBean(AxonConfiguration.class).getComponent(TokenStore.class)
-                       ).isInstanceOf(InMemoryTokenStore.class));
+                            .run(context -> assertThat(
+                                    context.getBean(AxonConfiguration.class).getComponent(TokenStore.class)
+                            ).isInstanceOf(InMemoryTokenStore.class));
         }
 
         @Test
         void ignoresTheAxonFramework4PropertyThatDisabledTheMongoTokenStore() {
             selectionContext.withPropertyValues("axon.mongo.token-store.enabled=false")
-                       .run(context -> assertThat(
-                               context.getBean(AxonConfiguration.class).getComponent(TokenStore.class)
-                       ).isInstanceOf(MongoTokenStore.class));
+                            .run(context -> assertThat(
+                                    context.getBean(AxonConfiguration.class).getComponent(TokenStore.class)
+                            ).isInstanceOf(MongoTokenStore.class));
         }
 
         @Test
         void yieldsToTheJdbcTokenStoreWhenADataSourceIsPresent() {
             selectionContext.withBean(DataSource.class, () -> mock(DataSource.class))
-                       .run(context -> assertThat(
-                               context.getBean(AxonConfiguration.class)
-                                      .getComponent(TokenStore.class)
-                                      .getClass()
-                                      .getSimpleName()
-                       ).isEqualTo("JdbcTokenStore"));
+                            .run(context -> assertThat(
+                                    context.getBean(AxonConfiguration.class)
+                                           .getComponent(TokenStore.class)
+                                           .getClass()
+                                           .getSimpleName()
+                            ).isEqualTo("JdbcTokenStore"));
+        }
+    }
+
+    @Nested
+    class DeadLetterQueueConfiguration {
+
+        @Test
+        void defaultsToTheDefaultConfigurationOfTheQueue() {
+            withDatabaseFactory().run(context -> assertThat(
+                    context.getBean(MongoSequencedDeadLetterQueueConfiguration.class)
+            ).isEqualTo(MongoSequencedDeadLetterQueueConfiguration.DEFAULT));
+        }
+
+        @Test
+        void bindsTheDeadLetterQueueProperties() {
+            withDatabaseFactory().withPropertyValues("axon.mongo.dead-letter-queue.max-sequences=5",
+                                                     "axon.mongo.dead-letter-queue.claim-duration=2m",
+                                                     "axon.mongo.dead-letter-queue.allow-disk-use=false")
+                                 .run(context -> {
+                                     MongoSequencedDeadLetterQueueConfiguration result =
+                                             context.getBean(MongoSequencedDeadLetterQueueConfiguration.class);
+
+                                     assertThat(result.maxSequences()).isEqualTo(5);
+                                     assertThat(result.claimDuration()).isEqualTo(Duration.ofMinutes(2));
+                                     assertThat(result.allowDiskUse()).isFalse();
+                                 });
+        }
+
+        @Test
+        void userDeclaredConfigurationWins() {
+            MongoSequencedDeadLetterQueueConfiguration custom =
+                    MongoSequencedDeadLetterQueueConfiguration.DEFAULT.maxSequences(3);
+            withDatabaseFactory().withBean(MongoSequencedDeadLetterQueueConfiguration.class, () -> custom)
+                                 .withPropertyValues("axon.mongo.dead-letter-queue.max-sequences=5")
+                                 .run(context -> assertThat(
+                                         context.getBean(MongoSequencedDeadLetterQueueConfiguration.class)
+                                 ).isSameAs(custom));
+        }
+
+        @Test
+        void isNotRegisteredWhenTheDeadLetterQueueIsNotOnTheClasspath() {
+            withDatabaseFactory().withClassLoader(new FilteredClassLoader(SequencedDeadLetterQueueFactory.class))
+                                 .run(context -> assertThat(context)
+                                         .doesNotHaveBean(MongoSequencedDeadLetterQueueConfiguration.class));
+        }
+    }
+
+    @Nested
+    class DeadLetterQueueFactory {
+
+        @Test
+        void registersTheMongoFactoryAsABeanAsTheDeadLetterQueueSupportOnlyActsOnAFactoryBean() {
+            withDatabaseFactory().run(context -> {
+                assertThat(context).hasSingleBean(SequencedDeadLetterQueueFactory.class);
+                assertThat(context.getBean(SequencedDeadLetterQueueFactory.class))
+                        .isInstanceOf(MongoSequencedDeadLetterQueueFactory.class);
+            });
+        }
+
+        @Test
+        void userDeclaredFactoryWins() {
+            SequencedDeadLetterQueueFactory custom = (processingGroup, configuration) -> {
+                throw new UnsupportedOperationException();
+            };
+            withDatabaseFactory().withBean(SequencedDeadLetterQueueFactory.class, () -> custom).run(context -> {
+                assertThat(context).hasSingleBean(SequencedDeadLetterQueueFactory.class);
+                assertThat(context.getBean(SequencedDeadLetterQueueFactory.class)).isSameAs(custom);
+            });
+        }
+
+        @Test
+        void isNotRegisteredWithoutAMongoDatabaseFactory() {
+            testContext.run(context -> assertThat(context).doesNotHaveBean(SequencedDeadLetterQueueFactory.class));
         }
     }
 
@@ -254,6 +342,7 @@ class MongoAutoConfigurationTest {
             testContext.run(context -> {
                 assertThat(context).doesNotHaveBean(MongoTemplate.class);
                 assertThat(context).doesNotHaveBean(MongoTokenStoreConfiguration.class);
+                assertThat(context).doesNotHaveBean(MongoSequencedDeadLetterQueueConfiguration.class);
                 assertThat(context).doesNotHaveBean(MongoTransactionalExecutorProvider.class);
             });
         }
