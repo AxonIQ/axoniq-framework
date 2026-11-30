@@ -222,10 +222,10 @@ public final class CheckpointingProgressStrategy implements SegmentProgressStrat
         recorded.whenComplete((ignored, error) -> context.scheduleWorker());
         CompletableFuture.delayedExecutor(agreementWarningThreshold.toMillis(), TimeUnit.MILLISECONDS).execute(() -> {
             if (!agreement.isDone() && !checkpointsReleased.get()) {
-                logger.warn("The checkpointing components of {} have not agreed on checkpoint {} for {}. The stored "
+                logger.warn("The checkpointing components of {} have not agreed on checkpoint {} for {}ms. The stored "
                                     + "token does not advance until they do. A component that cannot reach it should "
                                     + "complete its future exceptionally.",
-                            context.segment(), requested, agreementWarningThreshold);
+                            context.segment(), requested, agreementWarningThreshold.toMillis());
             }
         });
     }
