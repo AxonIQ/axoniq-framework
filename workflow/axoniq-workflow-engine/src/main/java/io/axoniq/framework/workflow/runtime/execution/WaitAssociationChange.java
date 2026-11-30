@@ -39,10 +39,10 @@ sealed interface WaitAssociationChange {
      */
     static @Nullable WaitAssociationChange of(EventMessage event) {
         var metadata = event.metadata();
-        if (!MetadataUtils.hasWorkflowId().test(metadata)) {
+        var workflowId = metadata.get(MetadataUtils.METADATA_KEY_WORKFLOW_ID);
+        if (workflowId == null) {
             return null;
         }
-        var workflowId = MetadataUtils.getWorkflowId(metadata);
         if (MetadataUtils.getWorkflowStatus(metadata).filter(WorkflowStatus::isTerminal).isPresent()) {
             return new WorkflowTerminated(workflowId);
         }
