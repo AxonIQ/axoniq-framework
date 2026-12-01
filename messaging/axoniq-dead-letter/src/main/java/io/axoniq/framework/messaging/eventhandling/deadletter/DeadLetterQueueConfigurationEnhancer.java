@@ -24,9 +24,11 @@ import org.axonframework.common.configuration.SearchScope;
 import org.axonframework.common.infra.ComponentDescriptor;
 import org.axonframework.messaging.eventhandling.EventHandlingComponent;
 import org.axonframework.messaging.eventhandling.EventMessage;
+import org.axonframework.messaging.eventhandling.configuration.EventProcessorConfiguration;
 import org.axonframework.messaging.eventhandling.processing.streaming.pooled.PooledStreamingEventProcessorConfiguration;
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.SegmentChangeListener;
+import org.axonframework.messaging.eventhandling.processing.subscribing.SubscribingEventProcessorConfiguration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -36,7 +38,8 @@ import java.util.Optional;
 /**
  * A {@link ConfigurationEnhancer} that adds Dead Letter Queue (DLQ) support to
  * {@link EventHandlingComponent EventHandlingComponents} within a
- * {@link PooledStreamingEventProcessorConfiguration pooled streaming event processor} module.
+ * {@link PooledStreamingEventProcessorConfiguration pooled streaming} or
+ * {@link SubscribingEventProcessorConfiguration subscribing} event processor module.
  * <p>
  * This enhancer registers:
  * <ul>
@@ -51,16 +54,15 @@ import java.util.Optional;
  *         components discoverable as dead letter processors, via the {@link DeadLetterProcessorRegistry}</li>
  * </ul>
  * <p>
- * This enhancer operates only within module scopes that contain a
- * {@link PooledStreamingEventProcessorConfiguration}. In all other contexts (e.g., non-pooled processors),
- * the decorator returns the delegate unchanged.
+ * Subscribing processors do not claim segments, so the {@link CachingSequencedDeadLetterQueue} and its segment change
+ * listener are only applied to pooled streaming processors.
  *
  * @author Mateusz Nowak
- * @since 5.1.0
  * @see DeadLetterQueueConfiguration
  * @see DeadLetteringEventHandlingComponent
  * @see CachingSequencedDeadLetterQueue
  * @see DeadLetterProcessorRegistry
+ * @since 5.1.0
  */
 public class DeadLetterQueueConfigurationEnhancer implements ConfigurationEnhancer {
 
@@ -95,14 +97,14 @@ public class DeadLetterQueueConfigurationEnhancer implements ConfigurationEnhanc
      * Registers a type-level decorator for {@link PooledStreamingEventProcessorConfiguration} that adds a
      * {@link SegmentChangeListener} for cache invalidation when DLQ caching is enabled.
      * <p>
-     * The listener lazily looks up all {@link CachingSequencedDeadLetterQueue} instances at invocation time
-     * (segment release), by which point all DLQs have been created by the {@link DeadLetterQueueComponentFactory}.
+     * The listener lazily looks up all {@link CachingSequencedDeadLetterQueue} instances at invocation time (segment
+     * release), by which point all DLQs have been created by the {@link DeadLetterQueueComponentFactory}.
      */
     private static void registerSegmentChangeListenerDecorator(ComponentRegistry registry) {
         registry.registerDecorator(
                 DecoratorDefinition
                         .forType(PooledStreamingEventProcessorConfiguration.class)
-                        .<PooledStreamingEventProcessorConfiguration>with((config, name, delegate) -> {
+                        .with((config, name, delegate) -> {
                             DeadLetterQueueConfiguration dlqConfig =
                                     delegate.extension(DeadLetterQueueConfiguration.class);
                             if (dlqConfig != null && dlqConfig.isEnabled() && dlqConfig.cacheMaxSize() > 0) {
@@ -140,8 +142,8 @@ public class DeadLetterQueueConfigurationEnhancer implements ConfigurationEnhanc
     }
 
     /**
-     * Decorates the given {@code delegate} with dead-lettering support if the processor configuration
-     * has DLQ enabled via {@link DeadLetterQueueConfiguration}.
+     * Decorates the given {@code delegate} with dead-lettering support if the processor configuration has DLQ enabled
+     * via {@link DeadLetterQueueConfiguration}.
      */
     private static EventHandlingComponent decorateWithDeadLettering(
             Configuration config,
@@ -152,12 +154,11 @@ public class DeadLetterQueueConfigurationEnhancer implements ConfigurationEnhanc
             return delegate;
         }
 
-        Optional<PooledStreamingEventProcessorConfiguration> optionalProcessorConfig =
-                config.getOptionalComponent(PooledStreamingEventProcessorConfiguration.class);
+        Optional<EventProcessorConfiguration> optionalProcessorConfig = processorConfigurationFrom(config);
         if (optionalProcessorConfig.isEmpty()) {
             return delegate;
         }
-        PooledStreamingEventProcessorConfiguration processorConfig = optionalProcessorConfig.get();
+        EventProcessorConfiguration processorConfig = optionalProcessorConfig.get();
 
         DeadLetterQueueConfiguration dlqConfig =
                 processorConfig.extension(DeadLetterQueueConfiguration.class);
@@ -187,21 +188,30 @@ public class DeadLetterQueueConfigurationEnhancer implements ConfigurationEnhanc
         return deadLetteringComponent;
     }
 
+    private static Optional<EventProcessorConfiguration> processorConfigurationFrom(Configuration config) {
+        Optional<EventProcessorConfiguration> pooled =
+                config.getOptionalComponent(PooledStreamingEventProcessorConfiguration.class)
+                      .map(EventProcessorConfiguration.class::cast);
+        return pooled.isPresent()
+                ? pooled
+                : config.getOptionalComponent(SubscribingEventProcessorConfiguration.class)
+                        .map(EventProcessorConfiguration.class::cast);
+    }
+
     /**
      * Derives the DLQ name from the event handling component's registered name.
      * <p>
-     * Wraps the component name in {@code "DeadLetterQueue["} and {@code "]"}, producing
-     * e.g. {@code "DeadLetterQueue[EventHandlingComponent[myProcessor][myComponent]]"}.
+     * Wraps the component name in {@code "DeadLetterQueue["} and {@code "]"}, producing e.g.
+     * {@code "DeadLetterQueue[EventHandlingComponent[myProcessor][myComponent]]"}.
      *
-     * @param componentName The full component name as registered in the configuration.
-     * @return The DLQ name.
+     * @param componentName the full component name as registered in the configuration
+     * @return the DLQ name
      */
     static String dlqNameFrom(String componentName) {
         return "DeadLetterQueue[" + componentName + "]";
     }
 
-    private static final TypeReference<SequencedDeadLetterQueue<EventMessage>> DLQ_TYPE_REF =
-            new TypeReference<>() {};
+    private static final TypeReference<SequencedDeadLetterQueue<EventMessage>> DLQ_TYPE_REF = new TypeReference<>() {};
 
     private static final TypeReference<SequencedDeadLetterProcessor<EventMessage>> DLP_TYPE_REF =
             new TypeReference<>() {};
@@ -209,11 +219,13 @@ public class DeadLetterQueueConfigurationEnhancer implements ConfigurationEnhanc
     /**
      * A {@link ComponentFactory} that creates {@link SequencedDeadLetterQueue} instances on demand.
      * <p>
-     * When a queue is requested by name (e.g., {@code "DeadLetterQueue[processorName][componentName]"}),
-     * this factory reads the {@link DeadLetterQueueConfiguration} from the processor configuration and
-     * creates the queue using the configured {@link SequencedDeadLetterQueueFactory}. If caching is enabled,
-     * the queue is wrapped with {@link CachingSequencedDeadLetterQueue} and a {@link SegmentChangeListener}
-     * is registered for cache invalidation.
+     * When a queue is requested by name (e.g., {@code "DeadLetterQueue[processorName][componentName]"}), this factory
+     * reads the {@link DeadLetterQueueConfiguration} from the processor configuration and creates the queue using the
+     * configured {@link SequencedDeadLetterQueueFactory}.
+     * <p>
+     * If caching is enabled and the processor is a pooled streaming processor, the queue is wrapped with
+     * {@link CachingSequencedDeadLetterQueue} and a {@link SegmentChangeListener} is registered for cache invalidation.
+     * Subscribing processors never use the caching wrapper.
      */
     private static class DeadLetterQueueComponentFactory
             implements ComponentFactory<SequencedDeadLetterQueue<EventMessage>> {
@@ -225,13 +237,12 @@ public class DeadLetterQueueConfigurationEnhancer implements ConfigurationEnhanc
 
         @Override
         public Optional<Component<SequencedDeadLetterQueue<EventMessage>>> construct(String name,
-                                                                                      Configuration config) {
-            Optional<PooledStreamingEventProcessorConfiguration> optionalProcessorConfig =
-                    config.getOptionalComponent(PooledStreamingEventProcessorConfiguration.class);
+                                                                                     Configuration config) {
+            Optional<EventProcessorConfiguration> optionalProcessorConfig = processorConfigurationFrom(config);
             if (optionalProcessorConfig.isEmpty()) {
                 return Optional.empty();
             }
-            PooledStreamingEventProcessorConfiguration processorConfig = optionalProcessorConfig.get();
+            EventProcessorConfiguration processorConfig = optionalProcessorConfig.get();
 
             DeadLetterQueueConfiguration dlqConfig =
                     processorConfig.extension(DeadLetterQueueConfiguration.class);
@@ -241,7 +252,8 @@ public class DeadLetterQueueConfigurationEnhancer implements ConfigurationEnhanc
 
             SequencedDeadLetterQueue<EventMessage> dlq = dlqConfig.factory().create(name, config);
 
-            if (dlqConfig.cacheMaxSize() > 0) {
+            if (processorConfig instanceof PooledStreamingEventProcessorConfiguration
+                    && dlqConfig.cacheMaxSize() > 0) {
                 dlq = new CachingSequencedDeadLetterQueue<>(dlq, dlqConfig.cacheMaxSize());
             }
 
@@ -259,22 +271,23 @@ public class DeadLetterQueueConfigurationEnhancer implements ConfigurationEnhanc
         @Override
         public void describeTo(ComponentDescriptor descriptor) {
             descriptor.describeProperty("type", DLQ_TYPE_REF.getType());
-            descriptor.describeProperty("description",
-                    "Creates SequencedDeadLetterQueue instances per event handling component");
+            descriptor.describeProperty(
+                    "description",
+                    "Creates SequencedDeadLetterQueue instances per event handling component"
+            );
         }
     }
 
     /**
-     * A {@link ComponentFactory} that provides {@link SequencedDeadLetterProcessor} instances by looking them up
-     * in the {@link DeadLetterProcessorRegistry}, keyed by the name of the {@link EventHandlingComponent} they were
-     * created for.
+     * A {@link ComponentFactory} that provides {@link SequencedDeadLetterProcessor} instances by looking them up in the
+     * {@link DeadLetterProcessorRegistry}, keyed by the name of the {@link EventHandlingComponent} they were created
+     * for.
      * <p>
      * First resolves the {@link EventHandlingComponent} registered under that name, to trigger its decoration -
-     * including dead-lettering, if enabled - as a side effect. It does not then check whether the resolved
-     * component itself is a {@link SequencedDeadLetterProcessor}, since a later decorator (e.g. messaging tracing)
-     * may wrap the dead-lettering component further. Instead, it reads the processor from the
-     * {@link DeadLetterProcessorRegistry}, which the dead-lettering decorator populated before any such later
-     * decorator had a chance to wrap it.
+     * including dead-lettering, if enabled - as a side effect. It does not then check whether the resolved component
+     * itself is a {@link SequencedDeadLetterProcessor}, since a later decorator (e.g. messaging tracing) may wrap the
+     * dead-lettering component further. Instead, it reads the processor from the {@link DeadLetterProcessorRegistry},
+     * which the dead-lettering decorator populated before any such later decorator had a chance to wrap it.
      */
     private static class SequencedDeadLetterProcessorFactory
             implements ComponentFactory<SequencedDeadLetterProcessor<EventMessage>> {
@@ -285,7 +298,8 @@ public class DeadLetterQueueConfigurationEnhancer implements ConfigurationEnhanc
         }
 
         @Override
-        public Optional<Component<SequencedDeadLetterProcessor<EventMessage>>> construct(String name, Configuration config) {
+        public Optional<Component<SequencedDeadLetterProcessor<EventMessage>>> construct(String name,
+                                                                                         Configuration config) {
             // Resolving the EventHandlingComponent triggers its decoration - including dead-lettering,
             // which is what populates the DeadLetterProcessorRegistry
             config.getOptionalComponent(EventHandlingComponent.class, name);
@@ -305,8 +319,10 @@ public class DeadLetterQueueConfigurationEnhancer implements ConfigurationEnhanc
         @Override
         public void describeTo(ComponentDescriptor descriptor) {
             descriptor.describeProperty("type", DLP_TYPE_REF.getType());
-            descriptor.describeProperty("description",
-                    "Discovers SequencedDeadLetterProcessor instances from DLQ-decorated EventHandlingComponents");
+            descriptor.describeProperty(
+                    "description",
+                    "Discovers SequencedDeadLetterProcessor instances from DLQ-decorated EventHandlingComponents"
+            );
         }
     }
 }
