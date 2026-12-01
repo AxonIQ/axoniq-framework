@@ -1,22 +1,12 @@
 /*
- * Copyright (c) 2010-2026. AxonIQ B.V.
+ * Copyright (c) 2010-2026. Axoniq B.V.
  *
- * Licensed under the AXONIQ SOFTWARE SUBSCRIPTION AGREEMENT TERMS,
- * Version September 2025 (the "License");
- * The software is available under Non-Production Free License.
- * Production use requires a paid license. See the License for the
- * specific language governing permissions and limitations under
- * the License.
- *
- * You may not use this file except in compliance with the License.
- * You may obtain a copy of the License at:
- *
- *    https://www.axoniq.io/legal/terms-of-service
- *
- *
+ * Licensed under the Axoniq Terms of Service (the "Terms"). You may not
+ * use this file except in compliance with the Terms, available at
+ * https://www.axoniq.io/legal/terms-of-service
  */
 
-package org.axonframework.messaging.eventhandling.scheduling.dbscheduler;
+package org.axonframework.eventhandling.scheduling.dbscheduler;
 
 import com.github.kagkarlsson.scheduler.Scheduler;
 import com.github.kagkarlsson.scheduler.SchedulerState;
@@ -24,43 +14,80 @@ import com.github.kagkarlsson.scheduler.task.Task;
 import com.github.kagkarlsson.scheduler.task.TaskDescriptor;
 import com.github.kagkarlsson.scheduler.task.TaskInstance;
 import com.github.kagkarlsson.scheduler.task.helper.Tasks;
+import io.axoniq.framework.legacy.LegacySupportAxoniqAddon;
+import io.axoniq.license.entitlement.EntitlementManager;
 import org.axonframework.common.AxonConfigurationException;
+import org.axonframework.common.ClockUtils;
 import org.axonframework.common.IdentifierFactory;
-import org.axonframework.messaging.core.unitofwork.transaction.NoTransactionManager;
-import org.axonframework.messaging.core.unitofwork.transaction.TransactionManager;
-import org.axonframework.messaging.eventhandling.EventBus;
-import org.axonframework.messaging.eventhandling.EventMessage;
-import org.axonframework.messaging.eventhandling.GenericEventMessage;
-import org.axonframework.messaging.eventhandling.scheduling.EventScheduler;
-import org.axonframework.messaging.eventhandling.scheduling.ScheduleToken;
-import org.axonframework.messaging.eventhandling.scheduling.SchedulingException;
-import org.axonframework.messaging.core.ClassBasedMessageTypeResolver;
-import org.axonframework.messaging.core.Message;
+import org.axonframework.conversion.Converter;
+import org.axonframework.eventhandling.scheduling.EventScheduler;
+import org.axonframework.eventhandling.scheduling.ScheduleToken;
+import org.axonframework.eventhandling.scheduling.ScheduledEventPublisher;
+import org.axonframework.eventhandling.scheduling.SchedulingException;
+import org.axonframework.eventhandling.scheduling.StoredEventConverter;
 import org.axonframework.messaging.core.MessageTypeResolver;
-import org.axonframework.messaging.core.Metadata;
-import org.axonframework.messaging.core.QualifiedName;
-import org.axonframework.messaging.unitofwork.LegacyDefaultUnitOfWork;
-import org.axonframework.messaging.unitofwork.LegacyUnitOfWork;
-import org.axonframework.conversion.SerializedObject;
-import org.axonframework.conversion.Serializer;
-import org.axonframework.conversion.SimpleSerializedObject;
+import org.axonframework.messaging.core.annotation.AnnotationMessageTypeResolver;
+import org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory;
+import org.axonframework.messaging.eventhandling.EventMessage;
+import org.axonframework.messaging.eventhandling.EventSink;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
-import static java.util.Objects.isNull;
 import static org.axonframework.common.BuilderUtils.assertNonNull;
-import static org.axonframework.messaging.eventhandling.GenericEventMessage.clock;
-import static org.axonframework.messaging.eventhandling.scheduling.dbscheduler.DbSchedulerScheduleToken.TASK_NAME;
+import static org.axonframework.eventhandling.scheduling.dbscheduler.DbSchedulerScheduleToken.TASK_NAME;
 import static org.slf4j.LoggerFactory.getLogger;
 
 /**
- * EventScheduler implementation that delegates scheduling and triggering to a db-scheduler Scheduler.
+ * An {@link EventScheduler} implementation that delegates scheduling and triggering to a db-scheduler
+ * {@link Scheduler}.
+ * <p>
+ * Each event is stored as an instance of the task named {@code AxonScheduledEvent}, whose data is a
+ * {@link DbSchedulerBinaryEventData} or, without {@link Builder#useBinaryPojo(boolean) useBinaryPojo}, a
+ * {@link DbSchedulerHumanReadableEventData}. The scheduler has to know the matching task, from
+ * {@link #binaryTask(Supplier)} or {@link #humanReadableTask(Supplier)}. The data keeps the layout of Axon Framework
+ * 4.13, so that events scheduled by Axon Framework 4 fire here, and events scheduled here fire on Axon Framework 4
+ * nodes sharing the scheduler's table. The payload and metadata are converted with the configured {@link Converter},
+ * which has to match the serializer the Axon Framework 4 event scheduler used.
+ * <p>
+ * A fired event is a new {@link EventMessage}, with a new identifier and the firing time as timestamp, carrying the
+ * stored payload and metadata. Its type is resolved from the payload through the configured
+ * {@link MessageTypeResolver}, and it is published on the configured {@link EventSink} in a unit of work from the
+ * configured {@link UnitOfWorkFactory}. A payload class that cannot be loaded, or a failing publication, fails the task,
+ * which db-scheduler then retries.
+ * <p>
+ * Register it as the {@link EventScheduler} component of the configuration. The configuration then calls
+ * {@link #start()} when the application starts, which starts the scheduler unless the
+ * {@link Builder#startScheduler(boolean) startScheduler} setting leaves that to the application, and
+ * {@link #shutdown()} when the application stops, which stops the scheduler unless the
+ * {@link Builder#stopScheduler(boolean) stopScheduler} setting leaves that to the application:
+ * <pre>{@code
+ * DbSchedulerEventSchedulerSupplier supplier = new DbSchedulerEventSchedulerSupplier();
+ * Scheduler scheduler = Scheduler.create(dataSource, DbSchedulerEventScheduler.binaryTask(supplier)).build();
+ * MessagingConfigurer.create().componentRegistry(registry -> registry.registerComponent(
+ *         EventScheduler.class,
+ *         config -> {
+ *             DbSchedulerEventScheduler eventScheduler =
+ *                     DbSchedulerEventScheduler.builder()
+ *                                              .scheduler(scheduler)
+ *                                              .converter(new JacksonConverter())
+ *                                              .eventSink(config.getComponent(EventSink.class))
+ *                                              .unitOfWorkFactory(config.getComponent(UnitOfWorkFactory.class))
+ *                                              .messageTypeResolver(config.getComponent(MessageTypeResolver.class))
+ *                                              .build();
+ *             supplier.set(eventScheduler);
+ *             return eventScheduler;
+ *         }
+ * ));
+ * }</pre>
  *
  * @author Gerard Klijs
+ * @author Jakob Hatzl
  * @since 4.8.0
  */
 @SuppressWarnings("Duplicates")
@@ -71,230 +98,163 @@ public class DbSchedulerEventScheduler implements EventScheduler {
             TaskDescriptor.of(TASK_NAME, DbSchedulerHumanReadableEventData.class);
     private static final TaskDescriptor<DbSchedulerBinaryEventData> binaryTaskDescriptor =
             TaskDescriptor.of(TASK_NAME, DbSchedulerBinaryEventData.class);
+
     private final Scheduler scheduler;
-    private final Serializer serializer;
-    private final TransactionManager transactionManager;
-    private final EventBus eventBus;
+    private final StoredEventConverter converter;
+    private final ScheduledEventPublisher publisher;
     private final boolean useBinaryPojo;
     private final boolean startScheduler;
     private final boolean stopScheduler;
-    private final MessageTypeResolver messageTypeResolver;
     private final AtomicBoolean isShutdown = new AtomicBoolean(false);
 
     /**
-     * Instantiate a {@link DbSchedulerEventScheduler} based on the fields contained in the
-     * {@link DbSchedulerEventScheduler.Builder}.
+     * Instantiate a {@code DbSchedulerEventScheduler} based on the fields contained in the {@link Builder}.
      * <p>
-     * Will assert that the {@link Scheduler}, {@link Serializer} and {@link EventBus} are not {@code null}, and will
-     * throw an {@link AxonConfigurationException} if any of them is {@code null}.
+     * Will assert that the {@link Scheduler}, {@link Converter}, {@link EventSink} and {@link UnitOfWorkFactory} are
+     * not {@code null}, and will throw an {@link AxonConfigurationException} if any of them is {@code null}.
      *
-     * @param builder the {@link Builder} used to instantiate a {@link DbSchedulerEventScheduler} instance
+     * @param builder the {@link Builder} used to instantiate a {@code DbSchedulerEventScheduler} instance
      */
     protected DbSchedulerEventScheduler(Builder builder) {
         builder.validate();
-        scheduler = builder.scheduler;
-        serializer = builder.serializer;
-        transactionManager = builder.transactionManager;
-        eventBus = builder.eventBus;
-        useBinaryPojo = builder.useBinaryPojo;
-        startScheduler = builder.startScheduler;
-        stopScheduler = builder.stopScheduler;
-        messageTypeResolver = builder.messageTypeResolver;
+        this.scheduler = Objects.requireNonNull(builder.scheduler);
+        this.converter = new StoredEventConverter(Objects.requireNonNull(builder.converter));
+        this.publisher = new ScheduledEventPublisher(Objects.requireNonNull(builder.eventSink),
+                                                     Objects.requireNonNull(builder.unitOfWorkFactory),
+                                                     builder.messageTypeResolver);
+        this.useBinaryPojo = builder.useBinaryPojo;
+        this.startScheduler = builder.startScheduler;
+        this.stopScheduler = builder.stopScheduler;
+        EntitlementManager.INSTANCE.registerAddon(LegacySupportAxoniqAddon.class);
     }
 
     /**
-     * Instantiate a Builder to be able to create a {@link DbSchedulerEventScheduler}.
+     * Instantiate a Builder to be able to create a {@code DbSchedulerEventScheduler}.
      * <p>
-     * The {@link TransactionManager} is defaulted to a {@link NoTransactionManager}. The {@code useBinaryPojo} is
-     * defaulted to {@code true}.
-     * <p>
-     * The {@link Scheduler}, {@link Serializer} and {@link EventBus} are <b>hard requirements</b> and as such should be
-     * provided.
+     * The {@code useBinaryPojo}, {@code startScheduler} and {@code stopScheduler} settings are defaulted to
+     * {@code true}, and the {@link MessageTypeResolver} to an {@link AnnotationMessageTypeResolver}, as in the
+     * configuration. The {@link Scheduler}, {@link Converter}, {@link EventSink} and {@link UnitOfWorkFactory} are
+     * <b>hard requirements</b> and as such should be provided.
      *
-     * @return a Builder to be able to create a {@link DbSchedulerEventScheduler}
+     * @return a Builder to be able to create a {@code DbSchedulerEventScheduler}
      */
     public static Builder builder() {
         return new Builder();
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * @deprecated scheduling new events through an {@code EventScheduler} is supported only to keep Axon Framework 4
+     *             code running while migrating. Schedule with a scheduler of choice that publishes through the
+     *             {@link org.axonframework.messaging.eventhandling.gateway.EventGateway} instead
+     */
     @Override
+    @Deprecated(since = "5.5.0")
     public ScheduleToken schedule(Instant triggerDateTime, Object event) {
+        Objects.requireNonNull(triggerDateTime, "The trigger date time may not be null.");
+        Objects.requireNonNull(event, "The event may not be null.");
         String identifier = IdentifierFactory.getInstance().generateIdentifier();
         DbSchedulerScheduleToken taskInstanceId = new DbSchedulerScheduleToken(identifier);
         try {
-            TaskInstance<?> taskInstance;
-            if (useBinaryPojo) {
-                taskInstance = getBinaryTask(taskInstanceId, event);
-            } else {
-                taskInstance = getHumanReadableTask(taskInstanceId, event);
-            }
+            TaskInstance<?> taskInstance = useBinaryPojo
+                    ? binaryTaskDescriptor.instance(identifier)
+                                          .data(DbSchedulerBinaryEventData.serialized(event, converter))
+                                          .build()
+                    : humanReadableTaskDescriptor.instance(identifier)
+                                                 .data(DbSchedulerHumanReadableEventData.serialized(event, converter))
+                                                 .build();
             scheduler.schedule(taskInstance, triggerDateTime);
         } catch (Exception e) {
             throw new SchedulingException("An error occurred while scheduling an event.", e);
         }
+        logger.debug("Task with id: [{}] was successfully created.", identifier);
         return taskInstanceId;
     }
 
     /**
-     * Gives the {@link Task} using {@link DbSchedulerBinaryEventData} to publish an event via a {@link Scheduler}. To
-     * be able to execute the task, this should be added to the task list, used to create the scheduler.
+     * {@inheritDoc}
      *
-     * @param eventSchedulerSupplier a {@link Supplier} of a {@link DbSchedulerEventScheduler}. Preferably a method
-     *                               involving dependency injection is used. When those are not available the
-     *                               {@link DbSchedulerEventSchedulerSupplier} can be used instead.
-     * @return a {@link Task} to publish an event
+     * @deprecated scheduling new events through an {@code EventScheduler} is supported only to keep Axon Framework 4
+     *             code running while migrating. Schedule with a scheduler of choice that publishes through the
+     *             {@link org.axonframework.messaging.eventhandling.gateway.EventGateway} instead
+     */
+    @Override
+    @Deprecated(since = "5.5.0")
+    public ScheduleToken schedule(Duration triggerDuration, Object event) {
+        Objects.requireNonNull(triggerDuration, "The trigger duration may not be null.");
+        return schedule(ClockUtils.instant().plus(triggerDuration), event);
+    }
+
+    /**
+     * {@inheritDoc}
+     * <p>
+     * As in Axon Framework 4, cancelling an event that has already fired, or was cancelled before, fails with the
+     * {@link com.github.kagkarlsson.scheduler.exceptions.TaskInstanceNotFoundException} of db-scheduler.
+     */
+    @Override
+    public void cancelSchedule(ScheduleToken scheduleToken) {
+        if (!(scheduleToken instanceof DbSchedulerScheduleToken dbSchedulerScheduleToken)) {
+            throw new IllegalArgumentException("The given ScheduleToken was not provided by this scheduler.");
+        }
+        scheduler.cancel(dbSchedulerScheduleToken);
+    }
+
+    /**
+     * Gives the {@link Task} firing events stored as {@link DbSchedulerBinaryEventData}, the data of a scheduler built
+     * with {@link Builder#useBinaryPojo(boolean) useBinaryPojo} set to {@code true}, the default. Add it to the tasks
+     * the {@link Scheduler} is created with.
+     *
+     * @param eventSchedulerSupplier a {@link Supplier} of the {@link DbSchedulerEventScheduler}, preferably one using
+     *                               dependency injection, or a {@link DbSchedulerEventSchedulerSupplier} where that is
+     *                               not available
+     * @return a {@link Task} firing scheduled events
+     */
+    public static Task<DbSchedulerBinaryEventData> binaryTask(
+            Supplier<DbSchedulerEventScheduler> eventSchedulerSupplier
+    ) {
+        return new Tasks.OneTimeTaskBuilder<>(TASK_NAME, DbSchedulerBinaryEventData.class)
+                .execute((taskInstance, context) -> supplied(eventSchedulerSupplier).fire(taskInstance.getData()));
+    }
+
+    /**
+     * Gives the {@link Task} firing events stored as {@link DbSchedulerHumanReadableEventData}, the data of a scheduler
+     * built with {@link Builder#useBinaryPojo(boolean) useBinaryPojo} set to {@code false}. Add it to the tasks the
+     * {@link Scheduler} is created with.
+     *
+     * @param eventSchedulerSupplier a {@link Supplier} of the {@link DbSchedulerEventScheduler}, preferably one using
+     *                               dependency injection, or a {@link DbSchedulerEventSchedulerSupplier} where that is
+     *                               not available
+     * @return a {@link Task} firing scheduled events
      */
     public static Task<DbSchedulerHumanReadableEventData> humanReadableTask(
             Supplier<DbSchedulerEventScheduler> eventSchedulerSupplier
     ) {
         return new Tasks.OneTimeTaskBuilder<>(TASK_NAME, DbSchedulerHumanReadableEventData.class)
-                .execute((ti, context) -> {
-                    DbSchedulerEventScheduler eventScheduler = eventSchedulerSupplier.get();
-                    if (isNull(eventScheduler)) {
-                        throw new EventSchedulerNotSuppliedException();
-                    }
-                    EventMessage eventMessage = eventScheduler.fromDbSchedulerEventData(ti.getData());
-                    eventScheduler.publishEventMessage(eventMessage);
-                });
+                .execute((taskInstance, context) -> supplied(eventSchedulerSupplier).fire(taskInstance.getData()));
+    }
+
+    private static DbSchedulerEventScheduler supplied(
+            Supplier<DbSchedulerEventScheduler> eventSchedulerSupplier
+    ) {
+        DbSchedulerEventScheduler eventScheduler = eventSchedulerSupplier.get();
+        if (eventScheduler == null) {
+            throw new EventSchedulerNotSuppliedException();
+        }
+        return eventScheduler;
+    }
+
+    private void fire(DbSchedulerBinaryEventData data) {
+        publisher.publish(data.payload(converter), data.metadata(converter));
+    }
+
+    private void fire(DbSchedulerHumanReadableEventData data) {
+        publisher.publish(data.payload(converter), data.metadata(converter));
     }
 
     /**
-     * Gives the {@link Task} using {@link DbSchedulerHumanReadableEventData} to publish an event via a
-     * {@link Scheduler}. To be able to execute the task, this should be added to the task list, used to create the
-     * scheduler.
-     *
-     * @param eventSchedulerSupplier a {@link Supplier} of a {@link DbSchedulerEventScheduler}. Preferably a method
-     *                               involving dependency injection is used. When those are not available the
-     *                               {@link DbSchedulerEventSchedulerSupplier} can be used instead.
-     * @return a {@link Task} to publish an event
-     */
-    public static Task<DbSchedulerBinaryEventData> binaryTask(
-            Supplier<DbSchedulerEventScheduler> eventSchedulerSupplier) {
-        return new Tasks.OneTimeTaskBuilder<>(TASK_NAME, DbSchedulerBinaryEventData.class)
-                .execute((ti, context) -> {
-                    DbSchedulerEventScheduler eventScheduler = eventSchedulerSupplier.get();
-                    if (isNull(eventScheduler)) {
-                        throw new EventSchedulerNotSuppliedException();
-                    }
-                    EventMessage eventMessage = eventScheduler.fromDbSchedulerEventData(ti.getData());
-                    eventScheduler.publishEventMessage(eventMessage);
-                });
-    }
-
-    private TaskInstance<?> getBinaryTask(DbSchedulerScheduleToken taskInstanceId, Object event) {
-        DbSchedulerBinaryEventData data;
-        if (event instanceof EventMessage) {
-            data = binaryDataFromEvent((EventMessage) event);
-        } else {
-            data = binaryDataFromObject(event);
-        }
-        return binaryTaskDescriptor.instance(taskInstanceId.getId()).data(data).build();
-    }
-
-    private DbSchedulerBinaryEventData binaryDataFromObject(Object event) {
-        SerializedObject<byte[]> serialized = serializer.serialize(event, byte[].class);
-        byte[] serializedPayload = serialized.getData();
-        String payloadClass = serialized.getType().getName();
-        String revision = serialized.getType().getRevision();
-        return new DbSchedulerBinaryEventData(serializedPayload, payloadClass, revision, null);
-    }
-
-    private DbSchedulerBinaryEventData binaryDataFromEvent(EventMessage eventMessage) {
-        SerializedObject<byte[]> serialized = serializer.serialize(eventMessage.payload(), byte[].class);
-        byte[] serializedPayload = serialized.getData();
-        String payloadClass = serialized.getType().getName();
-        String revision = serialized.getType().getRevision();
-        byte[] serializedMetadata = serializer.serialize(eventMessage.metadata(), byte[].class).getData();
-        return new DbSchedulerBinaryEventData(serializedPayload, payloadClass, revision, serializedMetadata);
-    }
-
-    private TaskInstance<?> getHumanReadableTask(DbSchedulerScheduleToken taskInstanceId, Object event) {
-        DbSchedulerHumanReadableEventData data;
-        if (event instanceof EventMessage) {
-            data = humanReadableDataFromEvent((EventMessage) event);
-        } else {
-            data = humanReadableDataFromObject(event);
-        }
-        return humanReadableTaskDescriptor.instance(taskInstanceId.getId()).data(data).build();
-    }
-
-    private DbSchedulerHumanReadableEventData humanReadableDataFromObject(Object event) {
-        SerializedObject<String> serialized = serializer.serialize(event, String.class);
-        String serializedPayload = serialized.getData();
-        String payloadClass = serialized.getType().getName();
-        String revision = serialized.getType().getRevision();
-        return new DbSchedulerHumanReadableEventData(serializedPayload, payloadClass, revision, null);
-    }
-
-    private DbSchedulerHumanReadableEventData humanReadableDataFromEvent(EventMessage eventMessage) {
-        SerializedObject<String> serialized = serializer.serialize(eventMessage.payload(), String.class);
-        String serializedPayload = serialized.getData();
-        String payloadClass = serialized.getType().getName();
-        String revision = serialized.getType().getRevision();
-        String serializedMetadata = serializer.serialize(eventMessage.metadata(), String.class).getData();
-        return new DbSchedulerHumanReadableEventData(serializedPayload, payloadClass, revision, serializedMetadata);
-    }
-
-    private EventMessage fromDbSchedulerEventData(DbSchedulerBinaryEventData data) {
-        SimpleSerializedObject<byte[]> serializedObject = new SimpleSerializedObject<>(
-                data.getP(), byte[].class, data.getC(), data.getR()
-        );
-        Object deserializedPayload = serializer.deserialize(serializedObject);
-        EventMessage eventMessage = asEventMessage(deserializedPayload);
-        if (!isNull(data.getM())) {
-            SimpleSerializedObject<byte[]> serializedMetadata = new SimpleSerializedObject<>(
-                    data.getM(), byte[].class, Metadata.class.getName(), null
-            );
-            eventMessage = eventMessage.andMetadata(serializer.deserialize(serializedMetadata));
-        }
-        return eventMessage;
-    }
-
-    private EventMessage asEventMessage(Object event) {
-        if (event instanceof EventMessage e) {
-            return e;
-        }
-        if (event instanceof Message message) {
-            return new GenericEventMessage(message, () -> GenericEventMessage.clock.instant());
-        }
-        return new GenericEventMessage(
-                messageTypeResolver.resolveOrThrow(event),
-                event,
-                Metadata.emptyInstance()
-        );
-    }
-
-    private EventMessage fromDbSchedulerEventData(DbSchedulerHumanReadableEventData data) {
-        SimpleSerializedObject<String> serializedObject = new SimpleSerializedObject<>(
-                data.getSerializedPayload(), String.class, data.getPayloadClass(), data.getRevision()
-        );
-        Object deserializedPayload = serializer.deserialize(serializedObject);
-        EventMessage eventMessage = asEventMessage(deserializedPayload);
-        if (!isNull(data.getSerializedMetadata())) {
-            SimpleSerializedObject<String> serializedMetadata = new SimpleSerializedObject<>(
-                    data.getSerializedMetadata(), String.class, Metadata.class.getName(), null
-            );
-            eventMessage = eventMessage.andMetadata(serializer.deserialize(serializedMetadata));
-        }
-        return eventMessage;
-    }
-
-    @Override
-    public ScheduleToken schedule(Duration triggerDuration, Object event) {
-        return schedule(clock.instant().plus(triggerDuration), event);
-    }
-
-    @Override
-    public void cancelSchedule(ScheduleToken scheduleToken) {
-        if (!(scheduleToken instanceof DbSchedulerScheduleToken)) {
-            throw new IllegalArgumentException("The given ScheduleToken was not provided by this scheduler.");
-        }
-        DbSchedulerScheduleToken reference = (DbSchedulerScheduleToken) scheduleToken;
-        scheduler.cancel(reference);
-    }
-
-    /**
-     * Will start the {@link Scheduler} depending on its current state and the value of {@code startScheduler},
+     * Starts the {@link Scheduler}, unless the {@code startScheduler} setting is {@code false}, or the scheduler is
+     * already started or shutting down.
      */
     public void start() {
         if (!startScheduler) {
@@ -302,7 +262,7 @@ public class DbSchedulerEventScheduler implements EventScheduler {
         }
         SchedulerState state = scheduler.getSchedulerState();
         if (state.isShuttingDown()) {
-            logger.warn("Scheduler is shutting down - will not attempting to start");
+            logger.warn("Scheduler is shutting down - will not attempt to start");
             return;
         }
         if (state.isStarted()) {
@@ -313,6 +273,11 @@ public class DbSchedulerEventScheduler implements EventScheduler {
         scheduler.start();
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>
+     * Stops the {@link Scheduler} once, unless the {@code stopScheduler} setting is {@code false}.
+     */
     @Override
     public void shutdown() {
         if (isShutdown.compareAndSet(false, true) && stopScheduler) {
@@ -320,41 +285,32 @@ public class DbSchedulerEventScheduler implements EventScheduler {
         }
     }
 
-    private void publishEventMessage(EventMessage eventMessage) {
-        LegacyUnitOfWork<EventMessage> unitOfWork = LegacyDefaultUnitOfWork.startAndGet(null);
-        unitOfWork.attachTransaction(transactionManager);
-        unitOfWork.execute((ctx) -> eventBus.publish(null, eventMessage));
-    }
-
     /**
      * Builder class to instantiate a {@link DbSchedulerEventScheduler}.
      * <p>
-     * The {@link TransactionManager} is defaulted to a {@link NoTransactionManager}. The {@code useBinaryPojo} and
-     * {@code startScheduler} are defaulted to {@code true}.
-     * <p>
-     * The {@link Scheduler}, {@link Serializer} and {@link EventBus} are <b>hard requirements</b> and as such should be
-     * provided.
+     * The {@code useBinaryPojo}, {@code startScheduler} and {@code stopScheduler} settings are defaulted to
+     * {@code true}, and the {@link MessageTypeResolver} to an {@link AnnotationMessageTypeResolver}, as in the
+     * configuration. The {@link Scheduler}, {@link Converter}, {@link EventSink} and {@link UnitOfWorkFactory} are
+     * <b>hard requirements</b> and as such should be provided.
      */
     public static class Builder {
 
-        private Scheduler scheduler;
-        private Serializer serializer;
-        private TransactionManager transactionManager = NoTransactionManager.INSTANCE;
-        private EventBus eventBus;
+        private @Nullable Scheduler scheduler;
+        private @Nullable Converter converter;
+        private @Nullable EventSink eventSink;
+        private @Nullable UnitOfWorkFactory unitOfWorkFactory;
+        private MessageTypeResolver messageTypeResolver = new AnnotationMessageTypeResolver();
         private boolean useBinaryPojo = true;
         private boolean startScheduler = true;
         private boolean stopScheduler = true;
-        private MessageTypeResolver messageTypeResolver = new ClassBasedMessageTypeResolver();
 
         /**
-         * Sets the {@link Scheduler} used for scheduling and triggering purposes of the events. It should have either
-         * the {@link #binaryTask(Supplier)} or the {@link #humanReadableTask(Supplier)} from this class as one of its
-         * tasks to work. Which one depends on the setting of {@code useBinaryPojo}. When {@code true}, use
-         * {@link #binaryTask(Supplier)} else {@link #humanReadableTask(Supplier)}. Depending on you application, you
-         * can manage when to start the scheduler, or leave {@code startScheduler} to true, to start it via the
-         * {@link Lifecycle}.
+         * Sets the {@link Scheduler} used for scheduling and triggering events. It has to know
+         * {@link #binaryTask(Supplier)} or {@link #humanReadableTask(Supplier)}, matching the {@code useBinaryPojo}
+         * setting: {@link #binaryTask(Supplier)} when it is {@code true}, {@link #humanReadableTask(Supplier)}
+         * otherwise.
          *
-         * @param scheduler a {@link Scheduler} used for scheduling and triggering purposes of the events
+         * @param scheduler a {@link Scheduler} used for scheduling and triggering events
          * @return the current Builder instance, for fluent interfacing
          */
         public Builder scheduler(Scheduler scheduler) {
@@ -364,48 +320,75 @@ public class DbSchedulerEventScheduler implements EventScheduler {
         }
 
         /**
-         * Sets the {@link Serializer} used to de-/serialize the {@code payload} and the {@link Metadata}.
+         * Sets the {@link Converter} used to convert the payload and metadata of an event to and from their stored form
+         * in the task data. To keep reading events scheduled by Axon Framework 4, it has to match the serializer the
+         * Axon Framework 4 event scheduler used, such as a {@link org.axonframework.conversion.jackson.JacksonConverter}
+         * for a {@code JacksonSerializer}. For a scheduler that Axon Framework 4's Spring Boot auto-configuration
+         * built, that is the counterpart of the event serializer, the
+         * {@link org.axonframework.messaging.eventhandling.conversion.EventConverter}.
          *
-         * @param serializer a {@link Serializer} used to de-/serialize the {@code payload}, and {@link Metadata}.
+         * @param converter the {@link Converter} used to convert the event's payload and metadata
          * @return the current Builder instance, for fluent interfacing
          */
-        public Builder serializer(Serializer serializer) {
-            assertNonNull(serializer, "Serializer may not be null");
-            this.serializer = serializer;
+        public Builder converter(Converter converter) {
+            assertNonNull(converter, "Converter may not be null");
+            this.converter = converter;
             return this;
         }
 
         /**
-         * Sets the {@link TransactionManager} used to build transactions and ties them on event publication. Defaults
-         * to a {@link NoTransactionManager}.
+         * Sets the {@link EventSink} used to publish events on to, once the schedule has been met. Pass the
+         * {@code EventSink} of the application's configuration, which is its event store when it has one, so that a
+         * fired event is stored and handled like any other published event.
          *
-         * @param transactionManager a {@link TransactionManager} used to build transactions and ties them on event
-         *                           publication
+         * @param eventSink the {@link EventSink} used to publish events on to, once the schedule has been met
          * @return the current Builder instance, for fluent interfacing
          */
-        public Builder transactionManager(TransactionManager transactionManager) {
-            assertNonNull(transactionManager, "TransactionManager may not be null");
-            this.transactionManager = transactionManager;
+        public Builder eventSink(EventSink eventSink) {
+            assertNonNull(eventSink, "EventSink may not be null");
+            this.eventSink = eventSink;
             return this;
         }
 
         /**
-         * Sets the {@link EventBus} used to publish events on once the schedule has been met.
+         * Sets the {@link UnitOfWorkFactory} creating the unit of work a fired event is published in. Pass the factory
+         * of the application's configuration, so that a fired event is published in the same kind of unit of work as
+         * other messages: transactional if the factory is, and with a
+         * {@link org.axonframework.messaging.core.unitofwork.ProcessingContext} that resolves components.
          *
-         * @param eventBus a {@link EventBus} used to publish events on once the schedule has been met
+         * @param unitOfWorkFactory the factory creating the unit of work a fired event is published in
          * @return the current Builder instance, for fluent interfacing
          */
-        public Builder eventBus(EventBus eventBus) {
-            assertNonNull(eventBus, "EventBus may not be null");
-            this.eventBus = eventBus;
+        public Builder unitOfWorkFactory(UnitOfWorkFactory unitOfWorkFactory) {
+            assertNonNull(unitOfWorkFactory, "UnitOfWorkFactory may not be null");
+            this.unitOfWorkFactory = unitOfWorkFactory;
             return this;
         }
 
         /**
-         * Sets whether to use a pojo optimized for size, {@link DbSchedulerBinaryEventData}, compared to a pojo
-         * optimized for readability, {@link DbSchedulerEventScheduler}.
+         * Sets the {@link MessageTypeResolver} resolving the type of a fired event from its payload, as the stored
+         * event holds no type. Pass the resolver of the application's configuration, so that a fired event gets the
+         * same type as when it is published through the
+         * {@link org.axonframework.messaging.eventhandling.gateway.EventGateway}. Defaults to an
+         * {@link AnnotationMessageTypeResolver}, the configuration's default, which takes the name of an
+         * {@link org.axonframework.messaging.eventhandling.annotation.Event @Event} payload class and the class name
+         * otherwise.
          *
-         * @param useBinaryPojo a {@code boolean} to determine whether to use a binary format.
+         * @param messageTypeResolver the {@link MessageTypeResolver} resolving the type of a fired event
+         * @return the current Builder instance, for fluent interfacing
+         */
+        public Builder messageTypeResolver(MessageTypeResolver messageTypeResolver) {
+            assertNonNull(messageTypeResolver, "MessageTypeResolver may not be null");
+            this.messageTypeResolver = messageTypeResolver;
+            return this;
+        }
+
+        /**
+         * Sets whether to store events as {@link DbSchedulerBinaryEventData}, optimized for size, or as
+         * {@link DbSchedulerHumanReadableEventData}, optimized for readability. Defaults to {@code true}, the binary
+         * form.
+         *
+         * @param useBinaryPojo a {@code boolean} to determine whether to use the binary form
          * @return the current Builder instance, for fluent interfacing
          */
         public Builder useBinaryPojo(boolean useBinaryPojo) {
@@ -414,10 +397,10 @@ public class DbSchedulerEventScheduler implements EventScheduler {
         }
 
         /**
-         * Sets whether to start the {@link Scheduler} using the {@link Lifecycle}, or to never start the scheduler from
-         * this component instead. Defaults to {@code true}.
+         * Sets whether {@link DbSchedulerEventScheduler#start()} starts the {@link Scheduler}, or leaves starting it to
+         * the application. Defaults to {@code true}.
          *
-         * @param startScheduler a {@code boolean} to determine whether to start the scheduler.
+         * @param startScheduler a {@code boolean} to determine whether to start the scheduler
          * @return the current Builder instance, for fluent interfacing
          */
         public Builder startScheduler(boolean startScheduler) {
@@ -426,27 +409,14 @@ public class DbSchedulerEventScheduler implements EventScheduler {
         }
 
         /**
-         * Sets whether to stop the {@link Scheduler} using the {@link Lifecycle}, or to never stop the scheduler from
-         * this component instead. Defaults to {@code true}.
+         * Sets whether {@link DbSchedulerEventScheduler#shutdown()} stops the {@link Scheduler}, or leaves stopping it
+         * to the application. Defaults to {@code true}.
          *
-         * @param stopScheduler a {@code boolean} to determine whether to stop the scheduler.
+         * @param stopScheduler a {@code boolean} to determine whether to stop the scheduler
          * @return the current Builder instance, for fluent interfacing
          */
         public Builder stopScheduler(boolean stopScheduler) {
             this.stopScheduler = stopScheduler;
-            return this;
-        }
-
-        /**
-         * Sets the {@link MessageTypeResolver} used to resolve the {@link QualifiedName} when publishing {@link EventMessage EventMessages}.
-         * If not set, a {@link ClassBasedMessageTypeResolver} is used by default.
-         *
-         * @param messageTypeResolver The {@link MessageTypeResolver} used to provide the {@link QualifiedName} for {@link EventMessage EventMessages}.
-         * @return The current Builder instance, for fluent interfacing.
-         */
-        public Builder messageNameResolver(MessageTypeResolver messageTypeResolver) {
-            assertNonNull(messageTypeResolver, "MessageNameResolver may not be null");
-            this.messageTypeResolver = messageTypeResolver;
             return this;
         }
 
@@ -467,8 +437,9 @@ public class DbSchedulerEventScheduler implements EventScheduler {
          */
         protected void validate() throws AxonConfigurationException {
             assertNonNull(scheduler, "The Scheduler is a hard requirement and should be provided.");
-            assertNonNull(serializer, "The Serializer is a hard requirement and should be provided.");
-            assertNonNull(eventBus, "The EventBus is a hard requirement and should be provided.");
+            assertNonNull(converter, "The Converter is a hard requirement and should be provided.");
+            assertNonNull(eventSink, "The EventSink is a hard requirement and should be provided.");
+            assertNonNull(unitOfWorkFactory, "The UnitOfWorkFactory is a hard requirement and should be provided.");
         }
     }
 }

@@ -1,23 +1,19 @@
 /*
- * Copyright (c) 2010-2026. AxonIQ B.V.
+ * Copyright (c) 2010-2026. Axoniq B.V.
  *
- * Licensed under the AXONIQ SOFTWARE SUBSCRIPTION AGREEMENT TERMS,
- * Version September 2025 (the "License");
- * The software is available under Non-Production Free License.
- * Production use requires a paid license. See the License for the
- * specific language governing permissions and limitations under
- * the License.
- *
- * You may not use this file except in compliance with the License.
- * You may obtain a copy of the License at:
- *
- *    https://www.axoniq.io/legal/terms-of-service
- *
- *
+ * Licensed under the Axoniq Terms of Service (the "Terms"). You may not
+ * use this file except in compliance with the Terms, available at
+ * https://www.axoniq.io/legal/terms-of-service
  */
 
-package org.axonframework.messaging.eventhandling.scheduling.dbscheduler;
+package org.axonframework.eventhandling.scheduling.dbscheduler;
 
+import org.axonframework.eventhandling.scheduling.StoredEventConverter;
+import org.axonframework.messaging.core.Metadata;
+import org.axonframework.messaging.eventhandling.EventMessage;
+import org.jspecify.annotations.Nullable;
+
+import java.io.Serial;
 import java.io.Serializable;
 import java.util.Arrays;
 import java.util.Objects;
@@ -25,77 +21,106 @@ import java.util.Objects;
 import static java.lang.String.format;
 
 /**
- * Pojo for the data needed by the db-scheduler Scheduler. This will need to be serializable by the
- * {@link com.github.kagkarlsson.scheduler.serializer.Serializer} configured on the
- * {@link com.github.kagkarlsson.scheduler.Scheduler}. This one is used with the
- * {@link DbSchedulerEventScheduler#binaryTask()}
+ * Pojo holding a scheduled event for the task created by
+ * {@link DbSchedulerEventScheduler#binaryTask(java.util.function.Supplier)}, in binary form, optimized for size. It is
+ * stored by the {@link com.github.kagkarlsson.scheduler.serializer.Serializer} of the db-scheduler
+ * {@link com.github.kagkarlsson.scheduler.Scheduler}, Java serialization by default. The payload and metadata it holds
+ * are converted with the {@link org.axonframework.conversion.Converter} of the {@link DbSchedulerEventScheduler}.
+ * <p>
+ * The short field names and the {@code serialVersionUID} are those of Axon Framework 4.13, so that both versions read
+ * each other's tasks.
  *
  * @author Gerard Klijs
  * @since 4.8.0
  */
 public class DbSchedulerBinaryEventData implements Serializable {
 
+    /**
+     * The value Java serialization computed for the Axon Framework 4.13 version of this class, which declared none.
+     */
+    @Serial
+    private static final long serialVersionUID = 5490561342395105748L;
+
     private byte[] p;
     private String c;
-    private String r;
-    private byte[] m;
+    private @Nullable String r;
+    private byte @Nullable [] m;
+
+    @SuppressWarnings({"NotNullFieldNotInitialized", "unused"})
+    DbSchedulerBinaryEventData() {
+        // no-args constructor needed for deserialization
+    }
 
     /**
-     * Crates a new {@link DbSchedulerHumanReadableEventData} with all the fields set.
+     * Creates a new {@code DbSchedulerBinaryEventData} from the stored form of a scheduled event.
      *
-     * @param serializedPayload  The {@code byte[]} with the payload.
-     * @param payloadClass       The {@link String} which tells what the class of the scope payload is.
-     * @param revision           The {@link String} with the revision value of the payload.
-     * @param serializedMetadata The {@code byte[]} containing the metadata about the deadline.
+     * @param serializedPayload  the stored payload of the event
+     * @param payloadClass       the type name of the payload
+     * @param revision           the revision of the payload type, if any
+     * @param serializedMetadata the stored metadata of the event, if any
      */
-    public DbSchedulerBinaryEventData(
-            byte[] serializedPayload,
-            String payloadClass,
-            String revision,
-            byte[] serializedMetadata
-    ) {
+    public DbSchedulerBinaryEventData(byte[] serializedPayload,
+                                      String payloadClass,
+                                      @Nullable String revision,
+                                      byte @Nullable [] serializedMetadata) {
         this.p = serializedPayload;
         this.c = payloadClass;
         this.r = revision;
         this.m = serializedMetadata;
     }
 
-    @SuppressWarnings("unused")
-    DbSchedulerBinaryEventData() {
-
+    /**
+     * Converts the given scheduled {@code event} into {@code DbSchedulerBinaryEventData}, as Axon Framework 4
+     * stored it: the payload and metadata of an {@link EventMessage}, or the given object as payload without metadata.
+     *
+     * @param event     the scheduled event or payload
+     * @param converter the converter used to convert the payload and metadata
+     * @return the {@code DbSchedulerBinaryEventData} of the given event
+     */
+    static DbSchedulerBinaryEventData serialized(Object event, StoredEventConverter converter) {
+        Object payload = event instanceof EventMessage eventMessage ? eventMessage.payload() : event;
+        byte @Nullable [] storedMetadata = event instanceof EventMessage eventMessage
+                ? converter.toStored(eventMessage.metadata(), byte[].class)
+                : null;
+        return new DbSchedulerBinaryEventData(
+                Objects.requireNonNull(converter.payloadToStored(payload, byte[].class)),
+                StoredEventConverter.typeNameOf(payload),
+                null,
+                storedMetadata
+        );
     }
 
     /**
-     * Gets the serialized payload.
+     * Returns the stored payload of the event.
      *
-     * @return the payload as {@link String}
+     * @return the stored payload of the event
      */
     public byte[] getP() {
         return p;
     }
 
     /**
-     * Sets the serialized payload.
+     * Sets the stored payload of the event.
      *
-     * @param p as {@link String}
+     * @param p the stored payload of the event
      */
     public void setP(byte[] p) {
         this.p = p;
     }
 
     /**
-     * Gets the payload class.
+     * Returns the type name of the payload.
      *
-     * @return the payload class as {@link String}
+     * @return the type name of the payload
      */
     public String getC() {
         return c;
     }
 
     /**
-     * Sets the payload class.
+     * Sets the type name of the payload.
      *
-     * @param c as {@link String}
+     * @param c the type name of the payload
      */
     @SuppressWarnings("unused")
     public void setC(String c) {
@@ -103,48 +128,70 @@ public class DbSchedulerBinaryEventData implements Serializable {
     }
 
     /**
-     * Gets the revision.
+     * Returns the revision of the payload type.
      *
-     * @return the revision as {@link String}
+     * @return the revision of the payload type, if any
      */
-    public String getR() {
+    public @Nullable String getR() {
         return r;
     }
 
     /**
-     * Sets the revision.
+     * Sets the revision of the payload type.
      *
-     * @param r as {@link String}
+     * @param r the revision of the payload type, if any
      */
-    public void setR(String r) {
+    public void setR(@Nullable String r) {
         this.r = r;
     }
 
     /**
-     * Gets the serialized metadata.
+     * Returns the stored metadata of the event.
      *
-     * @return the serialized meta data as {@link String}
+     * @return the stored metadata of the event, if any
      */
-    public byte[] getM() {
+    public byte @Nullable [] getM() {
         return m;
     }
 
     /**
-     * Sets the serialized metadata.
+     * Sets the stored metadata of the event.
      *
-     * @param m as {@link String}
+     * @param m the stored metadata of the event, if any
      */
     @SuppressWarnings("unused")
-    public void setM(byte[] m) {
+    public void setM(byte @Nullable [] m) {
         this.m = m;
+    }
+
+    /**
+     * Converts the stored payload back into its class.
+     *
+     * @param converter the converter used to convert the stored payload
+     * @return the payload of the scheduled event, {@code null} if none was stored
+     * @throws org.axonframework.eventhandling.scheduling.SchedulingException if the payload class cannot be loaded, or
+     *                                                                        the payload cannot be converted
+     */
+    @Nullable Object payload(StoredEventConverter converter) {
+        return converter.payload(c, r, p);
+    }
+
+    /**
+     * Converts the stored metadata back into {@link Metadata}.
+     *
+     * @param converter the converter used to convert the stored metadata
+     * @return the metadata of the scheduled event, empty if none was stored
+     */
+    Metadata metadata(StoredEventConverter converter) {
+        return m == null ? Metadata.emptyInstance() : converter.metadata(m);
     }
 
     @Override
     public String toString() {
-        return format("DbScheduler event data, serializedPayload: [%s], " +
-                              "payloadClass: [%s], " +
-                              "revision: [%s], " +
-                              "serializedMetadata: [%s]",
+        return format("DbScheduler event data, serializedPayload: [%s], "
+                              + "payloadClass: [%s], "
+                              + "revision: [%s], "
+                              + "serializedMetadata: [%s]",
                       Arrays.toString(p), c, r, Arrays.toString(m));
     }
 
@@ -154,7 +201,7 @@ public class DbSchedulerBinaryEventData implements Serializable {
     }
 
     @Override
-    public boolean equals(Object obj) {
+    public boolean equals(@Nullable Object obj) {
         if (this == obj) {
             return true;
         }
@@ -162,9 +209,9 @@ public class DbSchedulerBinaryEventData implements Serializable {
             return false;
         }
         final DbSchedulerBinaryEventData other = (DbSchedulerBinaryEventData) obj;
-        return Arrays.equals(this.p, other.p) &&
-                Objects.equals(this.c, other.c) &&
-                Objects.equals(this.r, other.r) &&
-                Arrays.equals(this.m, other.m);
+        return Arrays.equals(this.p, other.p)
+                && Objects.equals(this.c, other.c)
+                && Objects.equals(this.r, other.r)
+                && Arrays.equals(this.m, other.m);
     }
 }

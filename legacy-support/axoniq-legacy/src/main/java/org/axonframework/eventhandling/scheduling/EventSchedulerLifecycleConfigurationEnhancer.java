@@ -22,7 +22,10 @@ import org.axonframework.common.lifecycle.Phase;
  * {@link EventScheduler#shutdown()} in the {@link Phase#INBOUND_EVENT_CONNECTORS} shutdown phase, as Axon Framework 4
  * did. Scheduled events thereby stop firing before the components that handle them shut down. The decorator applies to
  * every component that is an {@code EventScheduler}, under whichever type it is registered. It runs before every other
- * decorator, so it sees the scheduler itself rather than a wrapper of it.
+ * decorator, so it sees the scheduler itself rather than a wrapper of it. Starting a scheduler that needs it is left to
+ * an enhancer of its own, like
+ * {@link org.axonframework.eventhandling.scheduling.dbscheduler.DbSchedulerEventSchedulerLifecycleConfigurationEnhancer
+ * the db-scheduler one}.
  * <p>
  * Applications therefore do not shut down an {@code EventScheduler} of the configuration themselves. An
  * {@code EventScheduler} may still be shut down more than once, for example when Spring calls the {@code shutdown()}

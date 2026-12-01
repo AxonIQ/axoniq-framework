@@ -1,282 +1,353 @@
 /*
- * Copyright (c) 2010-2026. AxonIQ B.V.
+ * Copyright (c) 2010-2026. Axoniq B.V.
  *
- * Licensed under the AXONIQ SOFTWARE SUBSCRIPTION AGREEMENT TERMS,
- * Version September 2025 (the "License");
- * The software is available under Non-Production Free License.
- * Production use requires a paid license. See the License for the
- * specific language governing permissions and limitations under
- * the License.
- *
- * You may not use this file except in compliance with the License.
- * You may obtain a copy of the License at:
- *
- *    https://www.axoniq.io/legal/terms-of-service
- *
- *
+ * Licensed under the Axoniq Terms of Service (the "Terms"). You may not
+ * use this file except in compliance with the Terms, available at
+ * https://www.axoniq.io/legal/terms-of-service
  */
 
-package org.axonframework.messaging.eventhandling.scheduling.dbscheduler;
+package org.axonframework.eventhandling.scheduling.dbscheduler;
 
+import com.github.kagkarlsson.scheduler.ScheduledExecution;
 import com.github.kagkarlsson.scheduler.Scheduler;
+import com.github.kagkarlsson.scheduler.exceptions.TaskInstanceNotFoundException;
 import com.github.kagkarlsson.scheduler.task.Task;
-import org.jspecify.annotations.Nullable;
-import org.axonframework.common.FutureUtils;
-import org.axonframework.common.Registration;
-import org.axonframework.common.infra.ComponentDescriptor;
-import org.axonframework.messaging.eventhandling.EventBus;
+import com.github.kagkarlsson.scheduler.task.TaskInstance;
+import com.github.kagkarlsson.scheduler.task.TaskInstanceId;
+import org.axonframework.conversion.jackson.JacksonConverter;
+import org.axonframework.eventhandling.scheduling.ScheduleToken;
+import org.axonframework.eventhandling.scheduling.java.SimpleScheduleToken;
+import org.axonframework.messaging.core.MessageType;
+import org.axonframework.messaging.core.annotation.AnnotationMessageTypeResolver;
+import org.axonframework.messaging.core.unitofwork.ProcessingContext;
+import org.axonframework.messaging.core.unitofwork.UnitOfWorkTestUtils;
 import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventhandling.GenericEventMessage;
+import org.axonframework.messaging.eventhandling.SimpleEventBus;
 import org.axonframework.messaging.eventhandling.annotation.Event;
-import org.axonframework.messaging.eventhandling.scheduling.ScheduleToken;
-import org.axonframework.messaging.eventhandling.scheduling.java.SimpleScheduleToken;
-import org.axonframework.messaging.core.MessageType;
-import org.axonframework.messaging.core.unitofwork.ProcessingContext;
-import org.axonframework.conversion.json.JacksonSerializer;
 import org.hsqldb.jdbc.JDBCDataSource;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.*;
-import org.junit.jupiter.api.extension.*;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
-import org.springframework.test.context.ContextConfiguration;
-import org.springframework.test.context.junit.jupiter.SpringExtension;
 
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
-import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
-import java.util.function.BiFunction;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
-import org.jspecify.annotations.NonNull;
-
-import javax.sql.DataSource;
-
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.axonframework.common.util.DbSchedulerTestUtil.getScheduler;
 import static org.axonframework.common.util.DbSchedulerTestUtil.reCreateTable;
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
 
-@ContextConfiguration
-@ExtendWith(SpringExtension.class)
+/**
+ * Test class validating the {@link DbSchedulerEventScheduler} on an in-memory database, for both forms of the stored
+ * event data.
+ *
+ * @author Gerard Klijs
+ * @author Jakob Hatzl
+ */
+@SuppressWarnings("deprecation")
 abstract class AbstractDbSchedulerEventSchedulerTest {
 
-    @Autowired
-    protected DataSource dataSource;
+    /**
+     * The delay of an event a test cancels or replaces before it fires, long enough that a slow test thread still gets
+     * to it first.
+     */
+    private static final Duration CANCEL_WINDOW = Duration.ofMillis(500);
+    private static final Duration FIRING_TIMEOUT = Duration.ofSeconds(5);
 
-    private List<EventMessage> publishedMessages;
-    protected DbSchedulerEventScheduler eventScheduler;
-    protected Scheduler scheduler;
+    private final BlockingQueue<Published> published = new LinkedBlockingQueue<>();
+    private final DbSchedulerEventSchedulerSupplier supplier = new DbSchedulerEventSchedulerSupplier();
+    private Scheduler scheduler;
+    private SimpleEventBus eventBus;
+    private DbSchedulerEventScheduler testSubject;
 
-    abstract Task<?> getTask(Supplier<DbSchedulerEventScheduler> eventSchedulerSupplier);
+    /**
+     * Returns the task matching the form of the stored event data under test.
+     *
+     * @param eventSchedulerSupplier the supplier of the event scheduler firing the events
+     * @return the task firing the events
+     */
+    abstract Task<?> task(Supplier<DbSchedulerEventScheduler> eventSchedulerSupplier);
 
+    /**
+     * Returns whether the stored event data under test is the binary form.
+     *
+     * @return {@code true} for the binary form, {@code false} for the human-readable form
+     */
     abstract boolean useBinaryPojo();
 
-    @AfterEach
-    void cleanUp() {
-        if (!Objects.isNull(eventScheduler)) {
-            eventScheduler.shutdown();
-            eventScheduler = null;
-        }
-    }
+    /**
+     * Creates a task instance holding an event in the stored form under test, as Axon Framework 4 would have stored
+     * it: the given JSON payload under the given payload class, without metadata.
+     *
+     * @param id           the identifier of the task instance
+     * @param payload      the stored JSON payload
+     * @param payloadClass the stored payload class name
+     * @return the task instance
+     */
+    abstract TaskInstance<?> storedEvent(String id, String payload, String payloadClass);
 
     @BeforeEach
-    void prepare() {
+    void setUp() {
+        JDBCDataSource dataSource = new JDBCDataSource();
+        dataSource.setUrl("jdbc:hsqldb:mem:dbSchedulerEventSchedulerTest");
+        dataSource.setUser("sa");
         reCreateTable(dataSource);
-        publishedMessages = new ArrayList<>();
-        EventBus eventBus = new InMemoryEventBus(publishedMessages);
-        DbSchedulerEventSchedulerSupplier supplier = new DbSchedulerEventSchedulerSupplier();
-        scheduler = spy(getScheduler(dataSource, getTask(supplier)));
-        eventScheduler = DbSchedulerEventScheduler
-                .builder()
-                .scheduler(scheduler)
-                .serializer(JacksonSerializer.defaultSerializer())
-                .eventBus(eventBus)
-                .useBinaryPojo(useBinaryPojo())
-                .build();
-        supplier.set(eventScheduler);
+        scheduler = getScheduler(dataSource, task(supplier));
+        eventBus = new SimpleEventBus();
+        eventBus.subscribe((events, context) -> {
+            events.forEach(event -> published.add(new Published(event, context)));
+            return CompletableFuture.completedFuture(null);
+        });
+        testSubject = builder().eventSink(eventBus).build();
+        supplier.set(testSubject);
         scheduler.start();
     }
 
-    @Test
-    void whenScheduleIsCalledThanShouldPublishEvent() {
-        eventScheduler.schedule(Duration.ZERO, 1);
-        Instant rightAfterSchedule = Instant.now();
-
-        await().atMost(Duration.ofSeconds(2)).until(() -> !publishedMessages.isEmpty());
-        assertEquals(1, publishedMessages.size());
-
-        EventMessage publishedMessage = publishedMessages.getFirst();
-
-        assertEquals(1, publishedMessage.payload());
-        assertTrue(rightAfterSchedule.isBefore(publishedMessage.timestamp()));
-        assertTrue(publishedMessage.metadata().isEmpty());
+    @AfterEach
+    void tearDown() {
+        scheduler.stop();
     }
 
-    @Test
-    void whenScheduledInPastIsCalledThanShouldPublishEvent() {
-        eventScheduler.schedule(Duration.ofSeconds(-10L), 1);
-
-        await().atMost(Duration.ofSeconds(2)).until(() -> !publishedMessages.isEmpty());
-        assertEquals(1, publishedMessages.size());
-
-        EventMessage publishedMessage = publishedMessages.getFirst();
-
-        assertEquals(1, publishedMessage.payload());
+    private DbSchedulerEventScheduler.Builder builder() {
+        return DbSchedulerEventScheduler.builder()
+                                        .scheduler(scheduler)
+                                        .converter(new JacksonConverter())
+                                        .unitOfWorkFactory(UnitOfWorkTestUtils.SIMPLE_FACTORY)
+                                        .useBinaryPojo(useBinaryPojo());
     }
 
-    @Test
-    void whenScheduleIsCalledWithEventMessageMetadataShouldBePreserved() {
-        Map<String, String> metadata = new HashMap<>();
-        metadata.put("foo", "bar");
-        EventMessage originalMessage =
-                new GenericEventMessage(new MessageType("event"), 2, metadata);
-        eventScheduler.schedule(Instant.now(), originalMessage);
-        Instant rightAfterSchedule = Instant.now();
+    @Nested
+    class Firing {
 
-        await().atMost(Duration.ofSeconds(2)).until(() -> !publishedMessages.isEmpty());
-        assertEquals(1, publishedMessages.size());
+        @Test
+        void publishesTheScheduledPayloadAsANewEventInAUnitOfWork() {
+            // given
+            Instant beforeScheduling = Instant.now();
 
-        EventMessage publishedMessage = publishedMessages.getFirst();
+            // when
+            testSubject.schedule(Duration.ZERO, "payload");
 
-        assertEquals(2, publishedMessage.payload());
-        assertTrue(rightAfterSchedule.isBefore(publishedMessage.timestamp()));
-        assertEquals(metadata, publishedMessage.metadata());
-    }
-
-    @Test
-    void whenScheduleIsCalledAndThereIsARevisionThanShouldPublishEvent() {
-        eventScheduler.schedule(Duration.ZERO, new PayloadWithRevision());
-        Instant rightAfterSchedule = Instant.now();
-
-        await().atMost(Duration.ofSeconds(2)).until(() -> !publishedMessages.isEmpty());
-        assertEquals(1, publishedMessages.size());
-
-        EventMessage publishedMessage = publishedMessages.getFirst();
-
-        assertEquals(new PayloadWithRevision(), publishedMessage.payload());
-        assertTrue(rightAfterSchedule.isBefore(publishedMessage.timestamp()));
-        assertTrue(publishedMessage.metadata().isEmpty());
-    }
-
-    @Test
-    void whenScheduleIsCalledWithEventThatHasARevisionPayloadMessageMetadataShouldBePreserved() {
-        Map<String, String> metadata = new HashMap<>();
-        metadata.put("foo", "bar");
-        EventMessage originalMessage = new GenericEventMessage(
-                new MessageType("event"), new PayloadWithRevision(), metadata
-        );
-        eventScheduler.schedule(Instant.now(), originalMessage);
-        Instant rightAfterSchedule = Instant.now();
-
-        await().atMost(Duration.ofSeconds(2)).until(() -> !publishedMessages.isEmpty());
-        assertEquals(1, publishedMessages.size());
-
-        EventMessage publishedMessage = publishedMessages.getFirst();
-
-        assertEquals(new PayloadWithRevision(), publishedMessage.payload());
-        assertTrue(rightAfterSchedule.isBefore(publishedMessage.timestamp()));
-        assertEquals(metadata, publishedMessage.metadata());
-    }
-
-    @Test
-    void rescheduleWithDurationShouldWork() {
-        ScheduleToken token = eventScheduler.schedule(Duration.ofMillis(100L), 3);
-        eventScheduler.reschedule(token, Duration.ofMillis(100L), 4);
-
-        await().atMost(Duration.ofSeconds(2)).until(() -> !publishedMessages.isEmpty());
-        assertEquals(1, publishedMessages.size());
-
-        EventMessage publishedMessage = publishedMessages.getFirst();
-        assertEquals(4, publishedMessage.payload());
-    }
-
-    @Test
-    void rescheduleWithInstantShouldWork() {
-        ScheduleToken token = eventScheduler.schedule(Instant.now().plusMillis(100L), 5);
-        eventScheduler.reschedule(token, Instant.now().plusMillis(100L), 6);
-
-        await().atMost(Duration.ofSeconds(2)).until(() -> !publishedMessages.isEmpty());
-        assertEquals(1, publishedMessages.size());
-
-        EventMessage publishedMessage = publishedMessages.getFirst();
-        assertEquals(6, publishedMessage.payload());
-    }
-
-    @Test
-    void shutdownCalledOnScheduler() {
-        eventScheduler.shutdown();
-        verify(scheduler, times(1)).stop();
-    }
-
-    @Test
-    void incorrectTokenClassShouldThrow() {
-        ScheduleToken token = new SimpleScheduleToken("ff");
-        assertThrows(IllegalArgumentException.class, () -> eventScheduler.cancelSchedule(token));
-    }
-
-    private static class InMemoryEventBus implements EventBus {
-
-        private final List<EventMessage> publishedMessages;
-
-        private InMemoryEventBus(List<EventMessage> publishedMessages) {
-            this.publishedMessages = publishedMessages;
+            // then
+            Published result = nextPublished();
+            assertThat(result.event().payload()).isEqualTo("payload");
+            assertThat(result.event().type()).isEqualTo(new MessageType(String.class));
+            assertThat(result.event().metadata()).isEmpty();
+            assertThat(result.event().timestamp()).isAfterOrEqualTo(beforeScheduling);
+            assertThat(result.context()).isNotNull();
         }
 
-        @Override
-        public @NonNull CompletableFuture<Void> publish(@Nullable ProcessingContext context, EventMessage... events) {
-            return publish(context, Arrays.asList(events));
+        @Test
+        void keepsThePayloadAndMetadataOfAScheduledEventMessageButNotItsIdentifier() {
+            // given
+            EventMessage scheduled = new GenericEventMessage(new MessageType("scheduled"),
+                                                             new ScheduledPayload("text"),
+                                                             Map.of("key", "value"));
+
+            // when
+            testSubject.schedule(Instant.now(), scheduled);
+
+            // then
+            EventMessage result = nextPublished().event();
+            assertThat(result.payload()).isEqualTo(new ScheduledPayload("text"));
+            assertThat(result.metadata()).containsExactlyEntriesOf(Map.of("key", "value"));
+            assertThat(result.identifier()).isNotEqualTo(scheduled.identifier());
         }
 
-        @Override
-        public @NonNull CompletableFuture<Void> publish(@Nullable ProcessingContext context,
-                                                        @NonNull List<? extends EventMessage> events) {
-            publishedMessages.addAll(events);
-            return FutureUtils.emptyCompletedFuture();
+        @Test
+        void resolvesTheTypeOfTheFiredEventFromItsPayloadThroughTheMessageTypeResolver() {
+            // given
+            EventMessage scheduled =
+                    new GenericEventMessage(new MessageType("ignored"), new NamedPayload("text"), Map.of());
+
+            // when
+            testSubject.schedule(Duration.ZERO, scheduled);
+
+            // then
+            assertThat(nextPublished().event().type())
+                    .isEqualTo(new AnnotationMessageTypeResolver().resolveOrThrow(NamedPayload.class));
         }
 
-        @Override
-        public @NonNull Registration subscribe(@NonNull BiFunction<List<? extends EventMessage>, ProcessingContext, CompletableFuture<?>> eventsBatchConsumer) {
-            throw new UnsupportedOperationException();
+        @Test
+        void publishesAnEventScheduledInThePast() {
+            // when
+            testSubject.schedule(Duration.ofSeconds(-10), "late");
+
+            // then
+            assertThat(nextPublished().event().payload()).isEqualTo("late");
         }
 
-        @Override
-        public void describeTo(@NonNull ComponentDescriptor descriptor) {
-            // not needed in the test
+        @Test
+        void aStoredEventWhosePayloadClassCannotBeLoadedIsNotPublishedButKeptForARetry() {
+            // given
+            String id = "unknown-payload";
+
+            // when
+            scheduler.schedule(storedEvent(id, "{}", "com.example.RemovedEvent"), Instant.now());
+
+            // then
+            await().atMost(FIRING_TIMEOUT)
+                   .untilAsserted(() -> assertThat(execution(id))
+                           .hasValueSatisfying(execution -> assertThat(execution.getConsecutiveFailures())
+                                   .isGreaterThanOrEqualTo(1)));
+            assertThat(published).isEmpty();
         }
-    }
 
-    @Event(version = "Foo")
-    private static class PayloadWithRevision {
-
-        PayloadWithRevision() {
-            //nothing needs to happen here
-        }
-
-        @Override
-        public boolean equals(Object obj) {
-            return obj instanceof PayloadWithRevision;
-        }
-    }
-
-    @Configuration
-    public static class Context {
-
-        @SuppressWarnings("Duplicates")
-        @Bean
-        public DataSource dataSource() {
+        @Test
+        void anEventIsNotPublishedButKeptForARetryWhileNoEventSchedulerIsSupplied() {
+            // given
+            DbSchedulerEventSchedulerSupplier emptySupplier = new DbSchedulerEventSchedulerSupplier();
+            scheduler.stop();
             JDBCDataSource dataSource = new JDBCDataSource();
-            dataSource.setUrl("jdbc:hsqldb:mem:testdb");
+            dataSource.setUrl("jdbc:hsqldb:mem:dbSchedulerEventSchedulerTest");
             dataSource.setUser("sa");
-            dataSource.setPassword("");
-            return dataSource;
+            scheduler = getScheduler(dataSource, task(emptySupplier));
+            scheduler.start();
+            String id = "not-supplied";
+
+            // when
+            scheduler.schedule(storedEvent(id, "\"payload\"", String.class.getName()), Instant.now());
+
+            // then
+            await().atMost(FIRING_TIMEOUT)
+                   .untilAsserted(() -> assertThat(execution(id))
+                           .hasValueSatisfying(execution -> assertThat(execution.getConsecutiveFailures())
+                                   .isGreaterThanOrEqualTo(1)));
+            assertThat(published).isEmpty();
         }
+    }
+
+    @Nested
+    class Cancelling {
+
+        @Test
+        void aCancelledEventDoesNotFire() throws InterruptedException {
+            // given
+            ScheduleToken token = testSubject.schedule(CANCEL_WINDOW, "cancelled");
+
+            // when
+            testSubject.cancelSchedule(token);
+
+            // then
+            assertThat(published.poll(CANCEL_WINDOW.multipliedBy(2).toMillis(), TimeUnit.MILLISECONDS)).isNull();
+        }
+
+        @Test
+        void cancellingAnEventThatAlreadyFiredFailsAsInAxonFramework4() {
+            // given
+            ScheduleToken token = testSubject.schedule(Duration.ZERO, "fired");
+            nextPublished();
+
+            // when / then
+            await().atMost(FIRING_TIMEOUT).untilAsserted(
+                    () -> assertThatThrownBy(() -> testSubject.cancelSchedule(token))
+                            .isInstanceOf(TaskInstanceNotFoundException.class)
+            );
+        }
+
+        @Test
+        void rejectsATokenOfAnotherScheduler() {
+            // when / then
+            assertThatThrownBy(() -> testSubject.cancelSchedule(new SimpleScheduleToken("other")))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    @Nested
+    class Rescheduling {
+
+        @Test
+        void reschedulingWithADurationReplacesTheEvent() {
+            // given
+            ScheduleToken token = testSubject.schedule(CANCEL_WINDOW, "original");
+
+            // when
+            testSubject.reschedule(token, Duration.ofMillis(50), "replacement");
+
+            // then
+            assertThat(nextPublished().event().payload()).isEqualTo("replacement");
+            // the original does not fire either, not even once its own trigger time has passed
+            await().during(CANCEL_WINDOW.multipliedBy(2))
+                   .atMost(CANCEL_WINDOW.multipliedBy(3))
+                   .until(published::isEmpty);
+        }
+
+        @Test
+        void reschedulingAtAnInstantReplacesTheEvent() {
+            // given
+            ScheduleToken token = testSubject.schedule(Instant.now().plus(CANCEL_WINDOW), "original");
+
+            // when
+            testSubject.reschedule(token, Instant.now().plusMillis(50), "replacement");
+
+            // then
+            assertThat(nextPublished().event().payload()).isEqualTo("replacement");
+            // the original does not fire either, not even once its own trigger time has passed
+            await().during(CANCEL_WINDOW.multipliedBy(2))
+                   .atMost(CANCEL_WINDOW.multipliedBy(3))
+                   .until(published::isEmpty);
+        }
+    }
+
+    @Nested
+    class Lifecycle {
+
+        @Test
+        void shutdownStopsTheScheduler() {
+            // when
+            testSubject.shutdown();
+
+            // then
+            assertThat(scheduler.getSchedulerState().isShuttingDown()).isTrue();
+        }
+
+        @Test
+        void shutdownLeavesTheSchedulerRunningWithoutStopScheduler() {
+            // given
+            DbSchedulerEventScheduler eventScheduler = builder().eventSink(eventBus)
+                                                                .stopScheduler(false)
+                                                                .build();
+
+            // when
+            eventScheduler.shutdown();
+
+            // then
+            assertThat(scheduler.getSchedulerState().isShuttingDown()).isFalse();
+        }
+    }
+
+    private Published nextPublished() {
+        try {
+            Published next = published.poll(FIRING_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+            assertThat(next).as("an event fired within %s", FIRING_TIMEOUT).isNotNull();
+            return next;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private Optional<ScheduledExecution<Object>> execution(String id) {
+        return scheduler.getScheduledExecution(TaskInstanceId.of(DbSchedulerScheduleToken.TASK_NAME, id));
+    }
+
+    private record Published(EventMessage event, @Nullable ProcessingContext context) {
+
+    }
+
+    record ScheduledPayload(String text) {
+
+    }
+
+    @Event(name = "named-payload")
+    record NamedPayload(String text) {
+
     }
 }

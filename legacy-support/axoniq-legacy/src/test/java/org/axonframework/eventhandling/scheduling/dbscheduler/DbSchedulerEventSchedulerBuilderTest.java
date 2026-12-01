@@ -1,80 +1,122 @@
 /*
- * Copyright (c) 2010-2026. AxonIQ B.V.
+ * Copyright (c) 2010-2026. Axoniq B.V.
  *
- * Licensed under the AXONIQ SOFTWARE SUBSCRIPTION AGREEMENT TERMS,
- * Version September 2025 (the "License");
- * The software is available under Non-Production Free License.
- * Production use requires a paid license. See the License for the
- * specific language governing permissions and limitations under
- * the License.
- *
- * You may not use this file except in compliance with the License.
- * You may obtain a copy of the License at:
- *
- *    https://www.axoniq.io/legal/terms-of-service
- *
- *
+ * Licensed under the Axoniq Terms of Service (the "Terms"). You may not
+ * use this file except in compliance with the Terms, available at
+ * https://www.axoniq.io/legal/terms-of-service
  */
 
-package org.axonframework.messaging.eventhandling.scheduling.dbscheduler;
+package org.axonframework.eventhandling.scheduling.dbscheduler;
 
 import com.github.kagkarlsson.scheduler.Scheduler;
 import org.axonframework.common.AxonConfigurationException;
-import org.axonframework.messaging.core.unitofwork.transaction.TransactionManager;
-import org.axonframework.messaging.eventhandling.EventBus;
-import org.axonframework.conversion.json.JacksonSerializer;
+import org.axonframework.conversion.jackson.JacksonConverter;
+import org.axonframework.messaging.core.unitofwork.UnitOfWorkTestUtils;
+import org.axonframework.messaging.eventhandling.SimpleEventBus;
+import org.hsqldb.jdbc.JDBCDataSource;
 import org.junit.jupiter.api.*;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.axonframework.common.util.DbSchedulerTestUtil.getScheduler;
 
+/**
+ * Test class validating the {@link DbSchedulerEventScheduler.Builder}.
+ *
+ * @author Gerard Klijs
+ * @author Jakob Hatzl
+ */
 class DbSchedulerEventSchedulerBuilderTest {
 
-    private DbSchedulerEventScheduler.Builder builder;
-    private final Scheduler scheduler = mock(Scheduler.class);
-    private final TransactionManager transactionManager = mock(TransactionManager.class);
-    private final EventBus eventBus = mock(EventBus.class);
+    private Scheduler scheduler;
 
     @BeforeEach
-    void newBuilder() {
-        builder = DbSchedulerEventScheduler.builder();
+    void setUp() {
+        JDBCDataSource dataSource = new JDBCDataSource();
+        dataSource.setUrl("jdbc:hsqldb:mem:eventSchedulerBuilderTest");
+        dataSource.setUser("sa");
+        scheduler = getScheduler(dataSource, DbSchedulerEventScheduler.binaryTask(() -> null));
     }
 
     @Test
-    void whenAllPropertiesAreSetCreatesManager() {
-        DbSchedulerEventScheduler eventScheduler = builder.transactionManager(transactionManager)
-                                                          .scheduler(scheduler)
-                                                          .serializer(JacksonSerializer.defaultSerializer())
-                                                          .eventBus(eventBus)
-                                                          .build();
+    void createsTheSchedulerWhenAllRequiredComponentsAreSet() {
+        // when
+        DbSchedulerEventScheduler result = completeBuilder().build();
 
-        assertNotNull(eventScheduler);
+        // then
+        assertThat(result).isNotNull();
     }
 
     @Test
-    void validateNeedsAllPropertiesSet() {
-        builder.scheduler(scheduler)
-               .transactionManager(transactionManager);
-        assertThrows(AxonConfigurationException.class, () -> builder.build());
+    void validateNeedsTheScheduler() {
+        // given
+        DbSchedulerEventScheduler.Builder builder =
+                DbSchedulerEventScheduler.builder()
+                                         .converter(new JacksonConverter())
+                                         .eventSink(new SimpleEventBus())
+                                         .unitOfWorkFactory(UnitOfWorkTestUtils.SIMPLE_FACTORY);
+
+        // when / then
+        assertThatThrownBy(builder::build).isInstanceOf(AxonConfigurationException.class);
     }
 
     @Test
-    void whenSettingSchedulerWithNullThrowError() {
-        assertThrows(AxonConfigurationException.class, () -> builder.scheduler(null));
+    void validateNeedsTheConverter() {
+        // given
+        DbSchedulerEventScheduler.Builder builder =
+                DbSchedulerEventScheduler.builder()
+                                         .scheduler(scheduler)
+                                         .eventSink(new SimpleEventBus())
+                                         .unitOfWorkFactory(UnitOfWorkTestUtils.SIMPLE_FACTORY);
+
+        // when / then
+        assertThatThrownBy(builder::build).isInstanceOf(AxonConfigurationException.class);
     }
 
     @Test
-    void whenSettingTransactionManagerWithNullThrowError() {
-        assertThrows(AxonConfigurationException.class, () -> builder.transactionManager(null));
+    void validateNeedsTheEventSink() {
+        // given
+        DbSchedulerEventScheduler.Builder builder =
+                DbSchedulerEventScheduler.builder()
+                                         .scheduler(scheduler)
+                                         .converter(new JacksonConverter())
+                                         .unitOfWorkFactory(UnitOfWorkTestUtils.SIMPLE_FACTORY);
+
+        // when / then
+        assertThatThrownBy(builder::build).isInstanceOf(AxonConfigurationException.class);
     }
 
     @Test
-    void whenSettingSerializerWithNullThrowError() {
-        assertThrows(AxonConfigurationException.class, () -> builder.serializer(null));
+    void validateNeedsTheUnitOfWorkFactory() {
+        // given
+        DbSchedulerEventScheduler.Builder builder = DbSchedulerEventScheduler.builder()
+                                                                             .scheduler(scheduler)
+                                                                             .converter(new JacksonConverter())
+                                                                             .eventSink(new SimpleEventBus());
+
+        // when / then
+        assertThatThrownBy(builder::build).isInstanceOf(AxonConfigurationException.class);
     }
 
+    @SuppressWarnings("DataFlowIssue")
     @Test
-    void whenSettingEventBusWithNullThrowError() {
-        assertThrows(AxonConfigurationException.class, () -> builder.eventBus(null));
+    void settingANullComponentThrows() {
+        // given
+        DbSchedulerEventScheduler.Builder builder = DbSchedulerEventScheduler.builder();
+
+        // when / then
+        assertThatThrownBy(() -> builder.scheduler(null)).isInstanceOf(AxonConfigurationException.class);
+        assertThatThrownBy(() -> builder.converter(null)).isInstanceOf(AxonConfigurationException.class);
+        assertThatThrownBy(() -> builder.eventSink(null)).isInstanceOf(AxonConfigurationException.class);
+        assertThatThrownBy(() -> builder.unitOfWorkFactory(null)).isInstanceOf(AxonConfigurationException.class);
+        assertThatThrownBy(() -> builder.messageTypeResolver(null)).isInstanceOf(AxonConfigurationException.class);
+    }
+
+    private DbSchedulerEventScheduler.Builder completeBuilder() {
+        return DbSchedulerEventScheduler.builder()
+                                        .scheduler(scheduler)
+                                        .converter(new JacksonConverter())
+                                        .eventSink(new SimpleEventBus())
+                                        .unitOfWorkFactory(UnitOfWorkTestUtils.SIMPLE_FACTORY);
     }
 }
