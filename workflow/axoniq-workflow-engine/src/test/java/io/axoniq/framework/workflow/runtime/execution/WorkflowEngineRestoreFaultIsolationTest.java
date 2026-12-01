@@ -178,6 +178,25 @@ class WorkflowEngineRestoreFaultIsolationTest {
                 .hasSize(1);
     }
 
+    @Test
+    void aFailedLoadOfTheOpenWaitsStillStartsTheRestoredWorkflows() {
+        // given
+        registerDefinition(HEALTHY_WORKFLOW, "1.0.0");
+        restorable(HEALTHY_ID, HEALTHY_WORKFLOW, "1.0.0");
+        when(workflowStore.loadWaitAssociations(any()))
+                .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("open waits unavailable")));
+
+        // when
+        var restore = workflowEngine.restoreWorkflowsFor(ONLY_SEGMENT, null, sourcingContext(),
+                                                         new StubProcessingContext());
+
+        // then: without the open waits the segment hands every event to every workflow it owns, which is correct,
+        // so the restored workflows can still run
+        var failure = org.assertj.core.api.Assertions.catchThrowable(restore::join);
+        assertThat(bodyStarts).containsExactly(HEALTHY_ID);
+        assertThat(failure).isNull();
+    }
+
     /**
      * Registers a definition whose restored execution records its own body start.
      */
