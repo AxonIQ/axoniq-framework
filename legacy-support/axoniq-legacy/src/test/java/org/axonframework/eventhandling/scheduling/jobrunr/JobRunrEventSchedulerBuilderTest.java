@@ -1,85 +1,114 @@
 /*
- * Copyright (c) 2010-2026. AxonIQ B.V.
+ * Copyright (c) 2010-2026. Axoniq B.V.
  *
- * Licensed under the AXONIQ SOFTWARE SUBSCRIPTION AGREEMENT TERMS,
- * Version September 2025 (the "License");
- * The software is available under Non-Production Free License.
- * Production use requires a paid license. See the License for the
- * specific language governing permissions and limitations under
- * the License.
- *
- * You may not use this file except in compliance with the License.
- * You may obtain a copy of the License at:
- *
- *    https://www.axoniq.io/legal/terms-of-service
- *
- *
+ * Licensed under the Axoniq Terms of Service (the "Terms"). You may not
+ * use this file except in compliance with the Terms, available at
+ * https://www.axoniq.io/legal/terms-of-service
  */
 
-package org.axonframework.messaging.eventhandling.scheduling.jobrunr;
+package org.axonframework.eventhandling.scheduling.jobrunr;
 
 import org.axonframework.common.AxonConfigurationException;
-import org.axonframework.messaging.core.unitofwork.transaction.TransactionManager;
-import org.axonframework.messaging.eventhandling.EventBus;
-import org.axonframework.conversion.json.JacksonSerializer;
+import org.axonframework.conversion.jackson.JacksonConverter;
+import org.axonframework.messaging.core.unitofwork.UnitOfWorkTestUtils;
+import org.axonframework.messaging.eventhandling.SimpleEventBus;
 import org.jobrunr.scheduling.JobScheduler;
+import org.jobrunr.storage.InMemoryStorageProvider;
 import org.junit.jupiter.api.*;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+/**
+ * Test class validating the {@link JobRunrEventScheduler.Builder}.
+ *
+ * @author Gerard Klijs
+ * @author Jakob Hatzl
+ */
 class JobRunrEventSchedulerBuilderTest {
 
-    private JobRunrEventScheduler.Builder builder;
-    private final JobScheduler jobScheduler = mock(JobScheduler.class);
-    private final TransactionManager transactionManager = mock(TransactionManager.class);
-    private final EventBus eventBus = mock(EventBus.class);
+    private final JobScheduler jobScheduler = new JobScheduler(new InMemoryStorageProvider());
 
-    @BeforeEach
-    void newBuilder() {
-        builder = JobRunrEventScheduler.builder();
+    @Test
+    void createsTheSchedulerWhenAllRequiredComponentsAreSet() {
+        // when
+        JobRunrEventScheduler result = completeBuilder().build();
+
+        // then
+        assertThat(result).isNotNull();
     }
 
     @Test
-    void whenAllPropertiesAreSetCreatesManager() {
-        JobRunrEventScheduler scheduler = builder.transactionManager(transactionManager)
-                                                 .jobScheduler(jobScheduler)
-                                                 .serializer(JacksonSerializer.defaultSerializer())
-                                                 .eventBus(eventBus)
-                                                 .build();
+    void validateNeedsTheJobScheduler() {
+        // given
+        JobRunrEventScheduler.Builder builder =
+                JobRunrEventScheduler.builder()
+                                         .converter(new JacksonConverter())
+                                         .eventSink(new SimpleEventBus())
+                                         .unitOfWorkFactory(UnitOfWorkTestUtils.SIMPLE_FACTORY);
 
-        assertNotNull(scheduler);
+        // when / then
+        assertThatThrownBy(builder::build).isInstanceOf(AxonConfigurationException.class);
     }
 
     @Test
-    void validateNeedsAllPropertiesSet() {
-        builder.jobScheduler(jobScheduler)
-               .transactionManager(transactionManager);
-        assertThrows(AxonConfigurationException.class, () -> builder.build());
+    void validateNeedsTheConverter() {
+        // given
+        JobRunrEventScheduler.Builder builder =
+                JobRunrEventScheduler.builder()
+                                         .jobScheduler(jobScheduler)
+                                         .eventSink(new SimpleEventBus())
+                                         .unitOfWorkFactory(UnitOfWorkTestUtils.SIMPLE_FACTORY);
+
+        // when / then
+        assertThatThrownBy(builder::build).isInstanceOf(AxonConfigurationException.class);
     }
 
     @Test
-    void whenSettingSchedulerWithNullThrowError() {
-        assertThrows(AxonConfigurationException.class, () -> builder.jobScheduler(null));
+    void validateNeedsTheEventSink() {
+        // given
+        JobRunrEventScheduler.Builder builder =
+                JobRunrEventScheduler.builder()
+                                         .jobScheduler(jobScheduler)
+                                         .converter(new JacksonConverter())
+                                         .unitOfWorkFactory(UnitOfWorkTestUtils.SIMPLE_FACTORY);
+
+        // when / then
+        assertThatThrownBy(builder::build).isInstanceOf(AxonConfigurationException.class);
     }
 
     @Test
-    void whenSettingNameWithNullThrowError() {
-        assertThrows(AxonConfigurationException.class, () -> builder.jobName(null));
+    void validateNeedsTheUnitOfWorkFactory() {
+        // given
+        JobRunrEventScheduler.Builder builder = JobRunrEventScheduler.builder()
+                                                                             .jobScheduler(jobScheduler)
+                                                                             .converter(new JacksonConverter())
+                                                                             .eventSink(new SimpleEventBus());
+
+        // when / then
+        assertThatThrownBy(builder::build).isInstanceOf(AxonConfigurationException.class);
     }
 
+    @SuppressWarnings("DataFlowIssue")
     @Test
-    void whenSettingTransactionManagerWithNullThrowError() {
-        assertThrows(AxonConfigurationException.class, () -> builder.transactionManager(null));
+    void settingANullComponentThrows() {
+        // given
+        JobRunrEventScheduler.Builder builder = JobRunrEventScheduler.builder();
+
+        // when / then
+        assertThatThrownBy(() -> builder.jobScheduler(null)).isInstanceOf(AxonConfigurationException.class);
+        assertThatThrownBy(() -> builder.converter(null)).isInstanceOf(AxonConfigurationException.class);
+        assertThatThrownBy(() -> builder.eventSink(null)).isInstanceOf(AxonConfigurationException.class);
+        assertThatThrownBy(() -> builder.unitOfWorkFactory(null)).isInstanceOf(AxonConfigurationException.class);
+        assertThatThrownBy(() -> builder.messageTypeResolver(null)).isInstanceOf(AxonConfigurationException.class);
+        assertThatThrownBy(() -> builder.jobName(null)).isInstanceOf(AxonConfigurationException.class);
     }
 
-    @Test
-    void whenSettingSerializerWithNullThrowError() {
-        assertThrows(AxonConfigurationException.class, () -> builder.serializer(null));
-    }
-
-    @Test
-    void whenSettingEventBusWithNullThrowError() {
-        assertThrows(AxonConfigurationException.class, () -> builder.eventBus(null));
+    private JobRunrEventScheduler.Builder completeBuilder() {
+        return JobRunrEventScheduler.builder()
+                                        .jobScheduler(jobScheduler)
+                                        .converter(new JacksonConverter())
+                                        .eventSink(new SimpleEventBus())
+                                        .unitOfWorkFactory(UnitOfWorkTestUtils.SIMPLE_FACTORY);
     }
 }
