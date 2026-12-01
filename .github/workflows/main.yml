@@ -70,6 +70,7 @@ jobs:
           AXONIQ_LICENSE: ${{ secrets.AXONIQ_LICENSE }}
 
       - name: Deploy to Sonatype
+        id: deploy
         if: success() && matrix.deploy-enabled
         run: |
           ./mvnw -B -U -ntp -Dstyle.color=always -Possrh deploy -DskipTests=true
@@ -77,6 +78,20 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MAVEN_USERNAME: ${{ secrets.SONATYPE_TOKEN_ID }}
           MAVEN_PASSWORD: ${{ secrets.SONATYPE_TOKEN_PASS }}
+
+      - name: Notify failed snapshot deployment to Slack
+        if: failure() && steps.deploy.outcome == 'failure'
+        uses: rtCamp/action-slack-notify@v2
+        env:
+          SLACK_CHANNEL: CAGSEC92A
+          SLACK_COLOR: danger
+          SLACK_TITLE: "Snapshot deployment failed on ${{ github.ref_name }}"
+          SLACK_MESSAGE: |
+            The build and tests passed, but publishing the SNAPSHOT artifacts to Sonatype failed. Consumers of the
+            Axoniq Framework snapshots keep resolving the previously published snapshot until this is fixed.
+            Check the failing step in ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}.
+            An HTTP 401 means the SONATYPE_TOKEN_ID / SONATYPE_TOKEN_PASS secrets are expired or revoked.
+          SLACK_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
 
       - name: Notify run to Slack
         uses: rtCamp/action-slack-notify@v2
