@@ -424,4 +424,43 @@ class WaitAssociationIndexTest {
             assertThat(index.match(paymentReceived(Map.of()), CONTEXT)).isEmpty();
         }
     }
+
+    /**
+     * A load of the open waits can finish after the segment started handling events, when the claim's restore timed
+     * out. The loaded list then dates from before the events the segment handled since.
+     */
+    @Nested
+    class LateLoad {
+
+        @Test
+        void keepsAWaitOpenedAfterTheListWasRead() {
+            // given
+            var workflowId = idOwnedBy(FIRST_HALF);
+            members.add(workflowId);
+            index.segmentClaimed(FIRST_HALF);
+            index.evolve(waitStarted(workflowId, "awaitPayment", Set.of("payload:orderId=order-1")));
+
+            // when: the list read before that wait opened arrives
+            index.segmentLoaded(FIRST_HALF, List.of());
+
+            // then
+            assertThat(index.match(paymentReceived(Map.of("orderId", "order-1")), CONTEXT)).containsExactly(workflowId);
+        }
+
+        @Test
+        void bringsBackAWaitThatClosedAfterTheListWasRead() {
+            // given
+            var workflowId = idOwnedBy(FIRST_HALF);
+            members.add(workflowId);
+            index.segmentClaimed(FIRST_HALF);
+            index.evolve(waitStarted(workflowId, "awaitPayment", Set.of("payload:orderId=order-1")));
+            index.evolve(stepEnded(workflowId, "awaitPayment"));
+
+            // when: the list read while that wait was still open arrives
+            index.segmentLoaded(FIRST_HALF, List.of(row(workflowId, Set.of("payload:orderId=order-1"))));
+
+            // then: the closed wait is open again in the index, which only hands the workflow events it ignores
+            assertThat(index.match(paymentReceived(Map.of("orderId", "order-1")), CONTEXT)).containsExactly(workflowId);
+        }
+    }
 }
