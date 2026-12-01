@@ -15,12 +15,17 @@ import org.axonframework.conversion.jackson.JacksonConverter;
 import org.axonframework.eventhandling.scheduling.EventScheduler;
 import org.axonframework.eventhandling.scheduling.dbscheduler.DbSchedulerEventScheduler;
 import org.axonframework.eventhandling.scheduling.java.SimpleEventScheduler;
+import org.axonframework.eventhandling.scheduling.jobrunr.JobRunrEventScheduler;
 import org.axonframework.messaging.core.unitofwork.UnitOfWorkTestUtils;
 import org.axonframework.messaging.eventhandling.EventBus;
 import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventhandling.SimpleEventBus;
 import org.axonframework.messaging.eventhandling.conversion.DelegatingEventConverter;
 import org.hsqldb.jdbc.JDBCDataSource;
+import org.jobrunr.jobs.mappers.JobMapper;
+import org.jobrunr.scheduling.JobScheduler;
+import org.jobrunr.storage.InMemoryStorageProvider;
+import org.jobrunr.utils.mapper.jackson3.Jackson3JsonMapper;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -44,9 +49,11 @@ import javax.sql.DataSource;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.axonframework.common.util.DbSchedulerTestUtil.reCreateTable;
+import static org.mockito.Mockito.*;
 
 /**
- * Test class validating the {@link LegacyDbSchedulerEventSchedulerAutoConfiguration}.
+ * Test class validating the {@link LegacyDbSchedulerEventSchedulerAutoConfiguration} and the
+ * {@link LegacyJobRunrEventSchedulerAutoConfiguration}.
  *
  * @author Jakob Hatzl
  */
@@ -157,6 +164,71 @@ class LegacyEventSchedulerAutoConfigurationTest {
         }
     }
 
+    @Nested
+    class JobRunr {
+
+        @Test
+        void configuresAJobRunrEventScheduler() {
+            testContext.withUserConfiguration(JobSchedulerContext.class)
+                       .run(context -> assertThat(context).hasSingleBean(EventScheduler.class)
+                                                          .hasSingleBean(JobRunrEventScheduler.class));
+        }
+
+        @Test
+        void configuresNoEventSchedulerWithoutAJobScheduler() {
+            testContext.run(context -> assertThat(context).doesNotHaveBean(JobRunrEventScheduler.class));
+        }
+
+        @Test
+        void anEventSchedulerOfTheApplicationWins() {
+            testContext.withUserConfiguration(JobSchedulerContext.class, CustomEventSchedulerContext.class)
+                       .run(context -> assertThat(context).hasSingleBean(EventScheduler.class)
+                                                          .doesNotHaveBean(JobRunrEventScheduler.class));
+        }
+
+        @Test
+        void storesEventsWithTheEventConverter() {
+            testContext.withUserConfiguration(JobSchedulerContext.class, RecordingEventConverterContext.class)
+                       .run(context -> {
+                           // when
+                           context.getBean(EventScheduler.class).schedule(Duration.ofMinutes(5), "payload");
+
+                           // then
+                           assertThat(context.getBean(RecordingEventConverter.class).conversions).isNotEmpty();
+                       });
+        }
+
+        @Test
+        void theAutoConfiguredEventSchedulerShutsDownTheJobSchedulerOnce() {
+            // the JobRunr deadline manager shuts down the same JobScheduler, as in Axon Framework 4
+            testContext.withUserConfiguration(SpiedJobSchedulerContext.class)
+                       .withPropertyValues("spring.autoconfigure.exclude="
+                                                   + LegacyJobRunrDeadlineManagerAutoConfiguration.class.getName())
+                       .run(context -> {
+                           // given
+                           assertThat(context).hasSingleBean(JobRunrEventScheduler.class);
+                           JobScheduler jobScheduler = context.getBean(JobScheduler.class);
+
+                           // when
+                           context.close();
+
+                           // then
+                           verify(jobScheduler, times(1)).shutdown();
+                       });
+        }
+
+        /**
+         * As in Axon Framework 4, the db-scheduler event scheduler wins over the JobRunr one when an application has
+         * both libraries.
+         */
+        @Test
+        void theDbSchedulerEventSchedulerWinsWhenBothLibrariesArePresent() {
+            testContext.withUserConfiguration(JobSchedulerContext.class, DbSchedulerContext.class)
+                       .run(context -> assertThat(context).hasSingleBean(EventScheduler.class)
+                                                          .hasSingleBean(DbSchedulerEventScheduler.class));
+        }
+    }
+
     /**
      * Returns the {@link Task} beans firing scheduled events, leaving out the task of the deadline manager that is
      * registered next to them.
@@ -190,6 +262,32 @@ class LegacyEventSchedulerAutoConfigurationTest {
         @Bean
         public Scheduler scheduler(DataSource dataSource, List<Task<?>> tasks) {
             return new SchedulerBuilder(dataSource, tasks).build();
+        }
+    }
+
+    @Configuration
+    static class JobSchedulerContext {
+
+        @Bean
+        public JobScheduler jobScheduler() {
+            InMemoryStorageProvider storageProvider = new InMemoryStorageProvider();
+            storageProvider.setJobMapper(new JobMapper(new Jackson3JsonMapper()));
+            return new JobScheduler(storageProvider);
+        }
+    }
+
+    /**
+     * Provides a spied {@link JobScheduler} whose shutdown does not shut down JobRunr, and which Spring does not shut
+     * down itself, so that only the event scheduler's shutdown reaches it.
+     */
+    @Configuration
+    static class SpiedJobSchedulerContext {
+
+        @Bean(destroyMethod = "")
+        public JobScheduler jobScheduler() {
+            JobScheduler jobScheduler = spy(new JobScheduler(new InMemoryStorageProvider()));
+            doNothing().when(jobScheduler).shutdown();
+            return jobScheduler;
         }
     }
 

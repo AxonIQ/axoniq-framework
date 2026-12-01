@@ -211,7 +211,10 @@ class LegacyDeadlineManagerAutoConfigurationTest {
          */
         @Test
         void theAutoConfiguredDeadlineManagerShutsDownTheJobSchedulerOnce() {
+            // the JobRunr event scheduler shuts down the same JobScheduler, as in Axon Framework 4
             testContext.withUserConfiguration(SpiedJobSchedulerContext.class)
+                       .withPropertyValues("spring.autoconfigure.exclude="
+                                                   + LegacyJobRunrEventSchedulerAutoConfiguration.class.getName())
                        .run(context -> {
                            // given
                            assertThat(context).hasSingleBean(JobRunrDeadlineManager.class);
