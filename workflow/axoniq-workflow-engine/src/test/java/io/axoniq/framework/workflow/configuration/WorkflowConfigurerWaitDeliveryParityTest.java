@@ -237,6 +237,93 @@ class WorkflowConfigurerWaitDeliveryParityTest {
                                    + " (bad event at " + badEventPosition + ")");
     }
 
+    record PaidRecord(String orderId) {
+
+    }
+
+    static final class PaidWithPrivateFieldsOnly {
+
+        private final String orderId;
+
+        PaidWithPrivateFieldsOnly(String orderId) {
+            this.orderId = orderId;
+        }
+    }
+
+    record PaidWithInstant(String orderId, java.time.Instant paidAt) {
+
+    }
+
+    record PaidWithOptional(String orderId, Optional<String> note) {
+
+    }
+
+    static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments> payloadShapes() {
+        var shapes = new java.util.LinkedHashMap<String, Object>();
+        shapes.put("record with orderId", new PaidRecord("order-1"));
+        shapes.put("class with private fields and no getters", new PaidWithPrivateFieldsOnly("order-1"));
+        shapes.put("record with an Instant", new PaidWithInstant("order-1", java.time.Instant.parse("2026-12-01T10:00:00Z")));
+        shapes.put("record with an Optional", new PaidWithOptional("order-1", Optional.of("note")));
+        shapes.put("number", 42);
+        shapes.put("list", List.of("order-1"));
+        shapes.put("map without orderId", Map.of("other", "x"));
+        shapes.put("string", "not-an-object");
+        return shapes.entrySet().stream().flatMap(shape -> java.util.stream.Stream.of(
+                org.junit.jupiter.params.provider.Arguments.of(shape.getKey(), shape.getValue(), false),
+                org.junit.jupiter.params.provider.Arguments.of(shape.getKey(), shape.getValue(), true)
+        ));
+    }
+
+    /**
+     * Publishes one paid event of the given payload shape to a workflow waiting on {@code payload:orderId=order-1}, as
+     * the in-memory store hands it over (no converter) and as a persistent store hands it over (with the
+     * configuration's {@code EventConverter}), and prints what happens to the segments and the waiter.
+     */
+    @org.junit.jupiter.params.ParameterizedTest(name = "{0}, with converter: {2}")
+    @org.junit.jupiter.params.provider.MethodSource("payloadShapes")
+    void probeWhichPayloadShapesStallTheSegments(String shape, Object payload, boolean withConverter) {
+        // given
+        var node = startNode();
+        var waiter = startWaiting(node, "order-1", "payload");
+        var processor = processorOf(node);
+        var eventConverter = node.getComponent(org.axonframework.messaging.eventhandling.conversion.EventConverter.class);
+        var converterChain = eventConverter.getClass().getSimpleName();
+        if (eventConverter instanceof org.axonframework.messaging.eventhandling.conversion.DelegatingEventConverter delegating) {
+            var messageConverter = delegating.delegate();
+            converterChain += " > " + messageConverter.getClass().getSimpleName();
+            if (messageConverter instanceof org.axonframework.messaging.core.conversion.DelegatingMessageConverter inner) {
+                converterChain += " > " + inner.delegate().getClass().getSimpleName();
+            }
+        }
+        var event = new GenericEventMessage(new MessageType("paid"), payload, Metadata.emptyInstance());
+        if (withConverter) {
+            event = event.withConverter(eventConverter);
+        }
+        String readsAsMap;
+        try {
+            readsAsMap = "ok " + event.payloadAs(Map.class);
+        } catch (RuntimeException e) {
+            readsAsMap = e.getClass().getSimpleName() + ": " + e.getMessage();
+        }
+
+        // when
+        var published = event;
+        node.getComponent(UnitOfWorkFactory.class)
+            .create("publish-paid")
+            .executeWithResult(ctx -> node.getComponent(EventStore.class).publish(ctx, published))
+            .orTimeout(5, TimeUnit.SECONDS)
+            .join();
+        var fewestClaimed = watchFewestClaimedSegments(processor, Duration.ofSeconds(4));
+
+        // then
+        System.out.println("PROBE shape=[" + shape + "] converter="
+                                   + (withConverter ? converterChain : "none")
+                                   + " fewestClaimed=" + fewestClaimed
+                                   + " waiter=" + durableState(node, waiter).workflowStatus()
+                                   + " readsAsMap=" + readsAsMap.substring(0, Math.min(140, readsAsMap.length()))
+                                                                .replace('\n', ' '));
+    }
+
     private static int watchFewestClaimedSegments(PooledStreamingEventProcessor processor, Duration duration) {
         var fewest = new java.util.concurrent.atomic.AtomicInteger(Integer.MAX_VALUE);
         var end = System.nanoTime() + duration.toNanos();
