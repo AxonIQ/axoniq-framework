@@ -85,7 +85,7 @@ import static org.awaitility.Awaitility.await;
  *
  * @author Stefan Dragisic
  */
-class WorkflowManagerBulkCancellationReviewProbeTest {
+class WorkflowHibernationBaseAndHeadReviewProbeTest {
 
     private static final String MODULE = "hibernation";
     private static final int SEGMENT_COUNT = 2;
@@ -204,6 +204,39 @@ class WorkflowManagerBulkCancellationReviewProbeTest {
         private void awaitClaimed(AxonConfiguration configuration, int count) {
             await().atMost(10, TimeUnit.SECONDS)
                    .until(() -> engineProcessor(configuration).processingStatus().size() == count);
+        }
+    }
+
+    @Nested
+    class AwaitedEventWhileTheEventStoreCannotBeRead {
+
+        @Test
+        void completesTheWaitingWorkflow() {
+            // given: a waiting workflow, hibernated where hibernation exists (head), in memory otherwise (base)
+            var hibernation = hibernationAvailable();
+            var configuration = start(hibernation);
+            var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
+            if (hibernation) {
+                awaitHibernatedViaReflection(configuration, workflowId);
+            }
+
+            // when: the awaited event arrives while the event store can append and stream but not source, for a
+            // moment
+            storageEngine.failSourcing(true);
+            publish(configuration, "paid", "order-1", "");
+            LockSupport.parkNanos(Duration.ofSeconds(2).toNanos());
+            storageEngine.failSourcing(false);
+
+            // then
+            try {
+                awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED);
+                System.out.println("PROBE awaitedEventWhileUnreadable hibernation=" + hibernation
+                                           + " status=COMPLETED failedSourcings=" + storageEngine.failedSourcings());
+            } catch (org.awaitility.core.ConditionTimeoutException e) {
+                fail("hibernation=%s status=%s failedSourcings=%s paidStep=%s", hibernation,
+                     durableState(configuration, workflowId).workflowStatus(), storageEngine.failedSourcings(),
+                     durableState(configuration, workflowId).getStep(WAIT_STEP).status());
+            }
         }
     }
 
