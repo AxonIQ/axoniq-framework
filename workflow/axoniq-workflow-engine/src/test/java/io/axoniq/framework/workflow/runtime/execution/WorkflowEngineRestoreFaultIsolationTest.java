@@ -25,6 +25,7 @@ import org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory;
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
 import org.junit.jupiter.api.*;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -176,6 +177,78 @@ class WorkflowEngineRestoreFaultIsolationTest {
         assertThat(workflowEngine.workflowExecutions())
                 .as("the skipped instance is not materialized; it keeps its durable state for a later claim")
                 .hasSize(1);
+    }
+
+    @Test
+    void aFailedLoadOfTheOpenWaitsStillStartsTheRestoredWorkflows() {
+        // given
+        registerDefinition(HEALTHY_WORKFLOW, "1.0.0");
+        restorable(HEALTHY_ID, HEALTHY_WORKFLOW, "1.0.0");
+        when(workflowStore.loadWaitAssociations(any()))
+                .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("open waits unavailable")));
+
+        // when
+        var restore = workflowEngine.restoreWorkflowsFor(ONLY_SEGMENT, null, sourcingContext(),
+                                                         new StubProcessingContext());
+
+        // then: without the open waits the segment hands every event to every workflow it owns, which is correct,
+        // so the restored workflows can still run
+        var failure = org.assertj.core.api.Assertions.catchThrowable(restore::join);
+        assertThat(bodyStarts).containsExactly(HEALTHY_ID);
+        assertThat(failure).isNull();
+    }
+
+    @Test
+    void aSlowLoadOfTheOpenWaitsStillStartsTheRestoredWorkflows() {
+        // given: the open waits take longer to load than the restore timeout
+        registerDefinition(HEALTHY_WORKFLOW, "1.0.0");
+        restorable(HEALTHY_ID, HEALTHY_WORKFLOW, "1.0.0");
+        workflowEngine.restoreTimeout = Duration.ofMillis(200);
+        when(workflowStore.loadWaitAssociations(any())).thenReturn(new CompletableFuture<>());
+
+        // when
+        var failure = org.assertj.core.api.Assertions.catchThrowable(() -> claim().join());
+
+        // then: like a failed load, a slow one leaves the segment unloaded but still starts the restored workflows
+        assertThat(bodyStarts).containsExactly(HEALTHY_ID);
+        assertThat(failure).isNull();
+    }
+
+    @Test
+    void openWaitsThatFinishLoadingAfterTheirClaimGaveUpDoNotMarkALaterClaimLoaded() throws Exception {
+        // given: the first claim's load of the open waits outlives the restore timeout, then the segment is
+        // released and claimed again, and the second claim's load has not finished yet
+        registerDefinition(HEALTHY_WORKFLOW, "1.0.0");
+        restorable(HEALTHY_ID, HEALTHY_WORKFLOW, "1.0.0");
+        workflowEngine.restoreTimeout = Duration.ofMillis(200);
+        var firstLoad = new CompletableFuture<WaitAssociations>();
+        var secondLoad = new CompletableFuture<WaitAssociations>();
+        when(workflowStore.loadWaitAssociations(any())).thenReturn(firstLoad, secondLoad);
+        org.assertj.core.api.Assertions.catchThrowable(() -> claim().join());
+        workflowEngine.releaseWorkflowsFor(ONLY_SEGMENT).join();
+        var secondClaim = claim();
+
+        // when: the first claim's load finishes now, with the open waits as they were when it read them
+        firstLoad.complete(new EventSourcedWaitAssociations());
+
+        // then: until the second claim has its own open waits, the segment must hand each event to every
+        // workflow it owns; an outdated list would hide waits opened since the first claim read it
+        assertThat(waitIndex().isLoaded(ONLY_SEGMENT)).isFalse();
+        secondLoad.complete(new EventSourcedWaitAssociations());
+        org.assertj.core.api.Assertions.catchThrowable(secondClaim::join);
+    }
+
+    private CompletableFuture<Void> claim() {
+        return workflowEngine.restoreWorkflowsFor(ONLY_SEGMENT, null, sourcingContext(), new StubProcessingContext());
+    }
+
+    /**
+     * Reads the engine's index of open waits, which has no accessor of its own.
+     */
+    private WaitAssociationIndex waitIndex() throws ReflectiveOperationException {
+        var field = WorkflowEngine.class.getDeclaredField("waitIndex");
+        field.setAccessible(true);
+        return (WaitAssociationIndex) field.get(workflowEngine);
     }
 
     /**
