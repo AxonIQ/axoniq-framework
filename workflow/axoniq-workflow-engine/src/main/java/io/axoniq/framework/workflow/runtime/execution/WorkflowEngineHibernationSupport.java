@@ -278,21 +278,15 @@ final class WorkflowEngineHibernationSupport {
     private void drop(Map<String, Hibernation> dropped) {
         dropped.forEach((workflowId, hibernation) -> {
             try (var ignored = locks.obtainLock(workflowId)) {
-                // A retry of a failed wake replaces the record after it was read, under the same segment.
+                // A retry of a failed wake replaces the record after it was read, but keeps its parking.
                 var current = hibernations.get(workflowId);
-                if (current != null && sameSegment(current, hibernation) && removeHibernation(workflowId, current)) {
+                if (current != null && current.parking() == hibernation.parking()
+                        && removeHibernation(workflowId, current)) {
                     current.wakeTimer().cancel();
                     cancellationService.unregister(workflowId);
                 }
             }
         });
-    }
-
-    private static boolean sameSegment(Hibernation current, Hibernation read) {
-        var currentSegment = current.segment();
-        var readSegment = read.segment();
-        return currentSegment == null ? readSegment == null
-                : readSegment != null && currentSegment.getSegmentId() == readSegment.getSegmentId();
     }
 
     /**
@@ -413,7 +407,7 @@ final class WorkflowEngineHibernationSupport {
      */
     private void park(String workflowId, @Nullable Segment segment, Instant wakesAt) {
         var timer = scheduler.schedule(wakesAt);
-        addHibernation(workflowId, new Hibernation(segment, timer));
+        addHibernation(workflowId, new Hibernation(segment, timer, new Object()));
         cancellationService.register(workflowId, new HibernatedWorkflowCancellation(workflowId));
         timer.completion().thenCompose(ignored -> wakeAsync(workflowId, restored -> {
         }));
@@ -584,7 +578,7 @@ final class WorkflowEngineHibernationSupport {
             }
             var retry = scheduler.schedule(clock.instant().plus(interval));
             current.wakeTimer().cancel();
-            hibernations.put(workflowId, new Hibernation(current.segment(), retry));
+            hibernations.put(workflowId, new Hibernation(current.segment(), retry, current.parking()));
             retry.completion().thenCompose(retried -> wakeAsync(workflowId, restored -> {
             }));
         }
@@ -632,8 +626,9 @@ final class WorkflowEngineHibernationSupport {
      *
      * @param segment   the segment that owns it, or {@code null} outside a segmented processor
      * @param wakeTimer the timer that wakes it at its nearest deadline
+     * @param parking   identifies the hibernation it belongs to; a retried wake keeps it, a new hibernation gets a new one
      */
-    private record Hibernation(@Nullable Segment segment, WorkflowScheduler.ScheduledTask wakeTimer) {
+    private record Hibernation(@Nullable Segment segment, WorkflowScheduler.ScheduledTask wakeTimer, Object parking) {
     }
 
     /**
