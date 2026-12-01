@@ -405,7 +405,11 @@ public class WorkflowEngine implements
         // Until its waits are loaded, the segment hands each event to every workflow it owns.
         waitIndex.segmentClaimed(segment);
         return loadRunningWorkflows(segment, claimedFrom, sourcingContext, executionContext)
-                .thenCompose(restored -> loadWaitAssociations(segment, sourcingContext))
+                .thenCompose(restored -> loadWaitAssociations(segment, sourcingContext).exceptionally(failure -> {
+                    logger.warn("Could not load the open waits of segment {}; it hands each event to every workflow it "
+                                        + "owns.", segment.getSegmentId(), failure);
+                    return null;
+                }))
                 .orTimeout(restoreTimeout.toMillis(), TimeUnit.MILLISECONDS)
                 .whenComplete((restored, failure) -> logFailedRestore(segment, failure))
                 .thenRun(() -> startRestoredWorkflowsWhenCaughtUp(segment, claimedFrom));
