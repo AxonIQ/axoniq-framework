@@ -109,6 +109,7 @@ class WorkflowHibernationBaseAndHeadReviewProbeTest {
     private final CountDownLatch chargeDone = new CountDownLatch(1);
     private final AtomicInteger flakyChargeAttempts = new AtomicInteger();
     private final AtomicInteger compensations = new AtomicInteger();
+    private final AtomicInteger bodyStarts = new AtomicInteger();
 
     @AfterEach
     void tearDown() {
@@ -267,6 +268,89 @@ class WorkflowHibernationBaseAndHeadReviewProbeTest {
         }
     }
 
+    @Nested
+    class DuplicateStartWithoutHibernation {
+
+        @Test
+        void isIgnoredWhileTheWorkflowIsInMemory() {
+            // given: the workflow id is the order id, and the first start's workflow waits in memory
+            var configuration = start(false, true);
+            publish(configuration, "start", "order-1", "countWait");
+            awaitStepStarted(configuration, "order-1", WAIT_STEP);
+
+            // when: a second start event for the same order
+            publish(configuration, "start", "order-1", "countWait");
+            LockSupport.parkNanos(Duration.ofSeconds(1).toNanos());
+            publish(configuration, "paid", "order-1", "");
+
+            // then
+            awaitWorkflowStatus(configuration, "order-1", WorkflowStatus.COMPLETED);
+            var events = eventsOf("order-1");
+            System.out.println("PROBE duplicateStartInMemory bodyStarts=" + bodyStarts.get() + " events=" + events);
+            assertThat(bodyStarts.get()).isEqualTo(1);
+        }
+
+        @Test
+        void isIgnoredWhileTheWorkflowRunsDurablyButIsNotInMemory() {
+            // given: the waiting workflow is left out of memory by a claim that could not read the event store
+            var configuration = start(false, true);
+            publish(configuration, "start", "order-1", "countWait");
+            awaitStepStarted(configuration, "order-1", WAIT_STEP);
+            storageEngine.failSourcing(true);
+            releaseAllSegments(configuration);
+            await().atMost(10, TimeUnit.SECONDS)
+                   .until(() -> engineProcessor(configuration).processingStatus().size() == SEGMENT_COUNT);
+            LockSupport.parkNanos(Duration.ofSeconds(1).toNanos());
+            storageEngine.failSourcing(false);
+            var inMemoryAfterClaim = inMemory(configuration, "order-1");
+
+            // when: a second start event for the same order, then the awaited event
+            publish(configuration, "start", "order-1", "countWait");
+            LockSupport.parkNanos(Duration.ofSeconds(2).toNanos());
+            publish(configuration, "paid", "order-1", "");
+            LockSupport.parkNanos(Duration.ofSeconds(3).toNanos());
+
+            // then: the running workflow is not started a second time from an empty history
+            var events = eventsOf("order-1");
+            String status;
+            try {
+                status = String.valueOf(durableState(configuration, "order-1").workflowStatus());
+            } catch (RuntimeException e) {
+                status = "unreadable: " + e;
+            }
+            System.out.println("PROBE duplicateStartNotInMemory inMemoryAfterClaim=" + inMemoryAfterClaim
+                                       + " bodyStarts=" + bodyStarts.get() + " status=" + status
+                                       + " inMemoryNow=" + inMemory(configuration, "order-1") + " events=" + events);
+            assertThat(bodyStarts.get()).as("status %s, events %s", status, events).isEqualTo(1);
+        }
+
+        /**
+         * Returns the event names stored for the given workflow, in order.
+         */
+        private List<String> eventsOf(String workflowId) {
+            var stream = storageEngine.stream(org.axonframework.messaging.eventstreaming.StreamingCondition.startingFrom(
+                    storageEngine.firstToken().join()
+            ));
+            var names = new ArrayList<String>();
+            var quietSince = System.nanoTime();
+            while (System.nanoTime() - quietSince < Duration.ofMillis(500).toNanos()) {
+                var next = stream.next();
+                if (next.isPresent()) {
+                    quietSince = System.nanoTime();
+                    var event = next.get().message();
+                    if (MetadataUtils.hasWorkflowId().test(event.metadata())
+                            && workflowId.equals(MetadataUtils.getWorkflowId(event.metadata()))) {
+                        names.add(event.type().name());
+                    }
+                } else {
+                    LockSupport.parkNanos(Duration.ofMillis(10).toNanos());
+                }
+            }
+            stream.close();
+            return names;
+        }
+    }
+
     private static WorkflowManager manager(Configuration configuration) {
         return find(configuration, WorkflowManager.class).orElseThrow();
     }
@@ -299,6 +383,10 @@ class WorkflowHibernationBaseAndHeadReviewProbeTest {
         var orderId = String.valueOf(ctx.workflowPayload().get("orderId"));
         switch (String.valueOf(ctx.workflowPayload().get("kind"))) {
             case "sleep" -> ctx.waitForEvent(sleep(Duration.ofSeconds(2))).await();
+            case "countWait" -> {
+                bodyStarts.incrementAndGet();
+                ctx.awaitEvent(paidOrder(orderId));
+            }
             case "sleepLong" -> ctx.waitForEvent(sleep(Duration.ofSeconds(8))).await();
             case "catchStepFailed" -> {
                 try {
