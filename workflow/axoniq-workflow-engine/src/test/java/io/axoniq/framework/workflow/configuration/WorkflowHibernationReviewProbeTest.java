@@ -1,0 +1,694 @@
+/*
+ * Copyright (c) 2010-2026. Axoniq B.V.
+ *
+ * Licensed under the Axoniq Terms of Service (the "Terms"). You may not
+ * use this file except in compliance with the Terms, available at
+ * https://www.axoniq.io/legal/terms-of-service
+ */
+package io.axoniq.framework.workflow.configuration;
+
+import io.axoniq.framework.workflow.dsl.api.EventCondition;
+import io.axoniq.framework.workflow.dsl.api.EventConditions;
+import io.axoniq.framework.workflow.dsl.api.ExecuteStepDefinition;
+import io.axoniq.framework.workflow.dsl.api.PayloadMapping;
+import io.axoniq.framework.workflow.dsl.api.PrimitiveMetadata;
+import io.axoniq.framework.workflow.dsl.api.StepStatus;
+import io.axoniq.framework.workflow.dsl.api.Timing;
+import io.axoniq.framework.workflow.dsl.api.WaitForStepDefinition;
+import io.axoniq.framework.workflow.dsl.api.WorkflowStatus;
+import io.axoniq.framework.workflow.dsl.api.retry.BackoffStrategy;
+import io.axoniq.framework.workflow.dsl.api.retry.RetryPolicy;
+import io.axoniq.framework.workflow.query.api.WorkflowStateQuery;
+import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowConfiguration;
+import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowExecution;
+import io.axoniq.framework.workflow.runtime.api.manager.WorkflowManager;
+import io.axoniq.framework.workflow.runtime.association.Associations;
+import io.axoniq.framework.workflow.runtime.execution.AbstractWorkflowContext;
+import io.axoniq.framework.workflow.runtime.execution.DefaultEventNameCustomizer;
+import io.axoniq.framework.workflow.runtime.execution.EventSourcedWorkflowState;
+import io.axoniq.framework.workflow.runtime.execution.PayloadPropertyWorkflowIdProvider;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowCancellationService;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowEngine;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowEngineHibernationPasses;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowEngineProbeAccess;
+import io.axoniq.framework.workflow.runtime.execution.payload.GlobalOnlyPayloadReducer;
+import io.axoniq.framework.workflow.runtime.execution.payload.LocalOnlyPayloadReducer;
+import io.axoniq.framework.workflow.runtime.util.MetadataUtils;
+import org.axonframework.common.configuration.AxonConfiguration;
+import org.axonframework.common.configuration.Configuration;
+import org.axonframework.common.infra.ComponentDescriptor;
+import org.axonframework.eventsourcing.eventstore.AppendCondition;
+import org.axonframework.eventsourcing.eventstore.EventStorageEngine;
+import org.axonframework.eventsourcing.eventstore.EventStore;
+import org.axonframework.eventsourcing.eventstore.SourcingCondition;
+import org.axonframework.eventsourcing.eventstore.TaggedEventMessage;
+import org.axonframework.eventsourcing.eventstore.inmemory.InMemoryEventStorageEngine;
+import org.axonframework.messaging.core.MessageStream;
+import org.axonframework.messaging.core.MessageType;
+import org.axonframework.messaging.core.QualifiedName;
+import org.axonframework.messaging.core.unitofwork.ProcessingContext;
+import org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory;
+import org.axonframework.messaging.eventhandling.EventMessage;
+import org.axonframework.messaging.eventhandling.GenericEventMessage;
+import org.axonframework.messaging.eventhandling.processing.EventProcessor;
+import org.axonframework.messaging.eventhandling.processing.streaming.pooled.PooledStreamingEventProcessor;
+import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
+import org.axonframework.messaging.eventhandling.processing.streaming.token.TrackingToken;
+import org.axonframework.messaging.eventhandling.processing.streaming.token.store.TokenStore;
+import org.axonframework.messaging.eventhandling.processing.streaming.token.store.inmemory.InMemoryTokenStore;
+import org.axonframework.messaging.eventstreaming.StreamingCondition;
+import org.axonframework.modelling.repository.Repository;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.*;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
+import java.util.stream.IntStream;
+
+import static io.axoniq.framework.workflow.runtime.association.PayloadPropertyValueRetriever.payloadProperty;
+import static org.assertj.core.api.Assertions.*;
+import static org.awaitility.Awaitility.await;
+
+/**
+ * Tests, on a real configuration with an in-memory event store, that a workflow waiting only for an event or a deadline
+ * leaves memory on a hibernation pass, and that the awaited event, its deadline, a cancellation or a segment claim
+ * restores it from the event store.
+ *
+ * @author Stefan Dragisic
+ */
+class WorkflowHibernationReviewProbeTest {
+
+    private static final String MODULE = "hibernation";
+    private static final int SEGMENT_COUNT = 2;
+    private static final String WAIT_STEP = "awaitPaid";
+    private static final String SLEEP_STEP = "cooldown";
+    private static final String EXECUTE_STEP = "charge";
+    private static final String SHIP_STEP = "awaitShipped";
+
+    private final InMemoryTokenStore tokenStore = new InMemoryTokenStore();
+    private final ControlledStorageEngine storageEngine =
+            new ControlledStorageEngine(new InMemoryEventStorageEngine());
+    private final List<AxonConfiguration> configurations = new ArrayList<>();
+    // The hibernation interval of the next configuration, in milliseconds; 0 keeps the default.
+    private long hibernationInterval;
+    private final GatedScheduler scheduler = new GatedScheduler();
+    private final CountDownLatch chargeDone = new CountDownLatch(1);
+    private final AtomicInteger flakyChargeAttempts = new AtomicInteger();
+
+    @AfterEach
+    void tearDown() {
+        chargeDone.countDown();
+        storageEngine.releaseHeldStart();
+        configurations.forEach(AxonConfiguration::shutdown);
+    }
+
+
+    @Nested
+    class Probes {
+
+        /** P1: a wake whose load outlives the restore timeout, on a store that answers late. */
+        @Test
+        void wakeWhoseLoadCompletesAfterTheRestoreTimeoutStillCompletesTheWorkflow() {
+            // given: a sleep of 2 seconds, a restore timeout of 300 ms, a retry interval of 1.5 s, and a store whose
+            // next sourcing answers after 1.2 s (once), then is fast again
+            hibernationInterval = 1500;
+            var configuration = start(true);
+            var engine = engine(configuration);
+            var workflowId = startWorkflow(configuration, "sleep", "order-1", SLEEP_STEP);
+            awaitHibernated(configuration, workflowId);
+            WorkflowEngineProbeAccess.restoreTimeout(engine, Duration.ofMillis(300));
+            storageEngine.delayNextSourcing(Duration.ofMillis(1200));
+
+            // when: the deadline wake times out, its load completes late, and the retry runs
+            await().atMost(6, TimeUnit.SECONDS).until(() -> storageEngine.delayedSourcings() == 1);
+            LockSupport.parkNanos(Duration.ofSeconds(5).toNanos());
+            WorkflowEngineProbeAccess.restoreTimeout(engine, Duration.ofSeconds(30));
+
+            // then
+            var execution = engine.workflowExecutions().stream()
+                                  .filter(e -> e.workflowId().equals(workflowId)).findFirst();
+            System.out.println("PROBE P1 inMemory=" + execution.isPresent()
+                                       + " running=" + execution.map(WorkflowExecution::isRunning).orElse(null)
+                                       + " hibernated=" + WorkflowEngineHibernationPasses.isHibernated(engine, workflowId)
+                                       + " durableStatus=" + durableState(configuration, workflowId).workflowStatus()
+                                       + " sleepStep=" + durableState(configuration, workflowId).getStep(SLEEP_STEP).status());
+            assertThat(durableState(configuration, workflowId).workflowStatus())
+                    .as("5 s after its 2 s sleep ended, with the store fast again")
+                    .isEqualTo(WorkflowStatus.COMPLETED);
+        }
+
+        /** P1 control: the same slow sourcing, inside the restore timeout. */
+        @Test
+        void wakeWhoseLoadIsSlowButInsideTheRestoreTimeoutCompletesTheWorkflow() {
+            hibernationInterval = 1500;
+            var configuration = start(true);
+            var workflowId = startWorkflow(configuration, "sleep", "order-1", SLEEP_STEP);
+            awaitHibernated(configuration, workflowId);
+            storageEngine.delayNextSourcing(Duration.ofMillis(1200));
+            await().atMost(6, TimeUnit.SECONDS).until(() -> storageEngine.delayedSourcings() == 1);
+            awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED);
+        }
+
+        /** P2: the retry of a failed wake replaces the hibernation record while a release waits for the lock. */
+        @Test
+        void releaseForgetsAHibernatedWorkflowWhoseFailedWakeIsBeingRescheduled() throws Exception {
+            // given: a sleep of 2 seconds, and a store that cannot be read when the deadline expires
+            hibernationInterval = 3000;
+            var configuration = start(true);
+            var engine = engine(configuration);
+            var workflowId = startWorkflow(configuration, "sleep", "order-1", SLEEP_STEP);
+            awaitHibernated(configuration, workflowId);
+            scheduler.holdRetryWake();
+            storageEngine.failSourcing(true);
+
+            // when: the failed wake is scheduling its retry (it holds the workflow lock), a release of every segment
+            // starts and waits for that lock, and then the retry is scheduled
+            assertThat(scheduler.awaitRetryWakeHeld()).as("retryWake reached the scheduler").isTrue();
+            var release = Thread.ofPlatform().start(() -> IntStream.range(0, SEGMENT_COUNT).forEach(
+                    segmentId -> WorkflowEngineProbeAccess.release(engine, new Segment(segmentId, SEGMENT_COUNT - 1))
+            ));
+            LockSupport.parkNanos(Duration.ofMillis(500).toNanos());
+            scheduler.releaseRetryWake();
+            release.join(Duration.ofSeconds(10));
+            storageEngine.failSourcing(false);
+            var hibernatedAfterRelease = WorkflowEngineHibernationPasses.isHibernated(engine, workflowId);
+            // the retry fires one interval later
+            LockSupport.parkNanos(Duration.ofMillis(4500).toNanos());
+            var execution = engine.workflowExecutions().stream()
+                                  .filter(e -> e.workflowId().equals(workflowId)).findFirst();
+            System.out.println("PROBE P2 hibernatedAfterRelease=" + hibernatedAfterRelease
+                                       + " afterRetry: inMemory=" + execution.isPresent()
+                                       + " running=" + execution.map(WorkflowExecution::isRunning).orElse(null)
+                                       + " hibernated=" + WorkflowEngineHibernationPasses.isHibernated(engine, workflowId)
+                                       + " durableStatus=" + durableState(configuration, workflowId).workflowStatus());
+
+            // then
+            assertThat(hibernatedAfterRelease)
+                    .as("a released segment's hibernated workflows are forgotten on this node")
+                    .isFalse();
+        }
+
+        /** P5: how many hibernated workflows one event wakes, by the kind of wait condition. */
+        @org.junit.jupiter.params.ParameterizedTest
+        @org.junit.jupiter.params.provider.ValueSource(strings = {"wait", "waitPredicate"})
+        void oneEventWakesOnlyTheWorkflowItIsFor(String kind) {
+            {
+                var configuration = start(true);
+                var engine = engine(configuration);
+                var orderIds = IntStream.range(0, 10).mapToObj(i -> kind + "-order-" + i).toList();
+                var workflowIds = orderIds.stream()
+                                          .map(orderId -> startWorkflow(configuration, kind, orderId, WAIT_STEP))
+                                          .toList();
+                workflowIds.forEach(workflowId -> awaitHibernated(configuration, workflowId));
+                var sourcedBefore = storageEngine.sourcings();
+                var started = System.nanoTime();
+
+                publish(configuration, "paid", orderIds.getFirst(), "");
+                await().atMost(10, TimeUnit.SECONDS).pollInterval(Duration.ofMillis(20))
+                       .until(() -> engine.workflowExecutions().isEmpty()
+                               && !WorkflowEngineHibernationPasses.isHibernated(engine, workflowIds.getFirst())
+                               || engine.workflowExecutions().size() >= 9);
+                LockSupport.parkNanos(Duration.ofMillis(500).toNanos());
+                var inMemory = engine.workflowExecutions().size();
+                var stillHibernated = workflowIds.stream()
+                                                 .filter(id -> WorkflowEngineHibernationPasses.isHibernated(engine, id))
+                                                 .count();
+                System.out.println("PROBE P5 kind=" + kind + " hibernatedBefore=10 afterOnePaidEvent: inMemory="
+                                           + inMemory + " stillHibernated=" + stillHibernated
+                                           + " sourcings=" + (storageEngine.sourcings() - sourcedBefore));
+                assertThat(stillHibernated).as("kind " + kind + ": the other 9 workflows stay hibernated").isEqualTo(9);
+            }
+        }
+    }
+
+    /**
+     * Runs the steps the start event asks for: a wait for the order's {@code paid} event or its next {@code start}
+     * event, a sleep, an execute step that runs until the test lets it finish or that retries once, or a combinator of
+     * them.
+     */
+    private void body(HibernationContext ctx) {
+        var orderId = String.valueOf(ctx.workflowPayload().get("orderId"));
+        switch (String.valueOf(ctx.workflowPayload().get("kind"))) {
+            case "sleep" -> ctx.waitForEvent(sleep(Duration.ofSeconds(2))).await();
+            case "retry" -> ctx.awaitExecute(flakyCharge());
+            case "waitNextStart" -> ctx.awaitEvent(waitFor(WAIT_STEP,
+                                                           EventConditions.fromQualifiedName(
+                                                                   new QualifiedName("start"),
+                                                                   Associations.associate(payloadProperty("orderId"),
+                                                                                          "=",
+                                                                                          orderId)
+                                                           ),
+                                                           Duration.ofMinutes(5)));
+            case "allMatchWaitAndSleep" -> ctx.allMatch(result -> true,
+                                                        ctx.waitForEvent(paidOrder(orderId)),
+                                                        ctx.waitForEvent(sleep(Duration.ofMinutes(5))))
+                                              .await();
+            case "waitThenWait" -> {
+                var paid = ctx.waitForEvent(paidOrder(orderId));
+                var shipped = ctx.waitForEvent(waitFor(SHIP_STEP,
+                                                       EventConditions.fromQualifiedName(
+                                                               new QualifiedName("shipped"),
+                                                               Associations.associate(payloadProperty("orderId"),
+                                                                                      "=",
+                                                                                      orderId)
+                                                       ),
+                                                       Duration.ofMinutes(5)));
+                ctx.allMatch(result -> true, paid, shipped).await();
+            }
+            case "anyMatchWaitAndExecute" -> ctx.anyMatch(result -> true,
+                                                          ctx.waitForEvent(paidOrder(orderId)),
+                                                          ctx.execute(charge()))
+                                                .await();
+            case "waitPredicate" -> ctx.awaitEvent(waitFor(WAIT_STEP, new EventCondition() {
+                @Override
+                public java.util.function.BiPredicate<EventMessage, ProcessingContext> predicate() {
+                    return (event, context) -> orderId.equals(((Map<?, ?>) event.payload()).get("orderId"));
+                }
+
+                @Override
+                public QualifiedName qualifiedName() {
+                    return new QualifiedName("paid");
+                }
+            }, Duration.ofMinutes(5)));
+            default -> ctx.awaitEvent(paidOrder(orderId));
+        }
+    }
+
+    private static WaitForStepDefinition paidOrder(String orderId) {
+        return waitFor(WAIT_STEP,
+                       EventConditions.fromQualifiedName(
+                               new QualifiedName("paid"),
+                               Associations.associate(payloadProperty("orderId"), "=", orderId)
+                       ),
+                       Duration.ofMinutes(5));
+    }
+
+    private static WaitForStepDefinition sleep(Duration duration) {
+        return waitFor(SLEEP_STEP, EventConditions.never(), duration);
+    }
+
+    private ExecuteStepDefinition charge() {
+        return new ExecuteStepDefinition(
+                new PrimitiveMetadata(EXECUTE_STEP, DefaultEventNameCustomizer.Builder.defaults()),
+                Map.of(),
+                (context, payload) -> {
+                    try {
+                        chargeDone.await(10, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return Map.of();
+                },
+                new PayloadMapping(LocalOnlyPayloadReducer.INSTANCE, GlobalOnlyPayloadReducer.INSTANCE),
+                new Timing(Duration.ofMinutes(1)),
+                RetryPolicy.maxRetries(0)
+        );
+    }
+
+    /**
+     * An execute step whose first attempt fails, and which retries once after 2 seconds.
+     */
+    private ExecuteStepDefinition flakyCharge() {
+        return new ExecuteStepDefinition(
+                new PrimitiveMetadata(EXECUTE_STEP, DefaultEventNameCustomizer.Builder.defaults()),
+                Map.of(),
+                (context, payload) -> {
+                    if (flakyChargeAttempts.incrementAndGet() == 1) {
+                        throw new IllegalStateException("The first charge attempt fails.");
+                    }
+                    return Map.of();
+                },
+                new PayloadMapping(LocalOnlyPayloadReducer.INSTANCE, GlobalOnlyPayloadReducer.INSTANCE),
+                new Timing(Duration.ofMinutes(1)),
+                RetryPolicy.maxRetries(1).withBackoff(BackoffStrategy.fixed(Duration.ofSeconds(2)))
+        );
+    }
+
+    private static WaitForStepDefinition waitFor(String stepName, EventCondition condition, Duration timeout) {
+        return new WaitForStepDefinition(
+                new PrimitiveMetadata(stepName, DefaultEventNameCustomizer.Builder.defaults()),
+                condition,
+                new PayloadMapping(LocalOnlyPayloadReducer.INSTANCE, GlobalOnlyPayloadReducer.INSTANCE),
+                new Timing(timeout)
+        );
+    }
+
+    private AxonConfiguration start(boolean hibernation) {
+        return start(hibernation, false);
+    }
+
+    /**
+     * Starts a configuration. The workflow id is the identifier of the start event, or its order id when
+     * {@code idFromOrder} is set.
+     */
+    private AxonConfiguration start(boolean hibernation, boolean idFromOrder) {
+        var module = WorkflowModule.configure(MODULE, HibernationContext.class)
+                                   .definition(d -> {
+                                       var definition = d.declarative(c -> this::body)
+                                                         .workflowName(MODULE)
+                                                         .on(c -> EventConditions.fromQualifiedName(
+                                                                 new QualifiedName("start")
+                                                         ));
+                                       return idFromOrder
+                                               ? definition.customized((c, wc) -> wc.workflowIdProvider(
+                                                       new PayloadPropertyWorkflowIdProvider("orderId")))
+                                               : definition.notCustomized();
+                                   })
+                                   // Claims a released segment again after half a second, instead of 5 seconds.
+                                   .processorConfiguration(pc -> pc.initialSegmentCount(SEGMENT_COUNT)
+                                                                   .tokenClaimInterval(500))
+                                   .contextFactory(c -> HibernationContext::new);
+        if (hibernation) {
+            // left out otherwise, so the disabled case runs on the default
+            module.withHibernation();
+        }
+        if (hibernationInterval > 0) {
+            module.hibernationInterval(hibernationInterval);
+        }
+        var configurer = WorkflowConfigurer.create();
+        configurer.componentRegistry(cr -> cr
+                .registerComponent(EventStorageEngine.class, cfg -> storageEngine)
+                .registerComponent(TokenStore.class, cfg -> tokenStore)
+                .registerComponent(io.axoniq.framework.workflow.runtime.execution.WorkflowScheduler.class,
+                                   cfg -> scheduler)
+                .registerModule(module));
+        var configuration = configurer.build();
+        configurations.add(configuration);
+        configuration.start();
+        return configuration;
+    }
+
+    /**
+     * Starts a workflow of the given kind and returns its id once the given step is durably started.
+     */
+    private String startWorkflow(AxonConfiguration configuration, String kind, String orderId, String stepName) {
+        // The default workflow id is the identifier of the start event.
+        var workflowId = publish(configuration, "start", orderId, kind);
+        awaitStepStarted(configuration, workflowId, stepName);
+        return workflowId;
+    }
+
+    private void awaitStepStarted(AxonConfiguration configuration, String workflowId, String stepName) {
+        await().atMost(5, TimeUnit.SECONDS)
+               .ignoreExceptions()
+               .until(() -> durableState(configuration, workflowId).getStep(stepName).status() == StepStatus.STARTED);
+    }
+
+    /**
+     * Runs hibernation passes until the workflow left memory. A pass that finds the workflow before it is safe, for
+     * example before it received its own STARTED event, is dropped, so a later pass hibernates it.
+     */
+    private void awaitHibernated(AxonConfiguration configuration, String workflowId) {
+        var engine = engine(configuration);
+        await().atMost(5, TimeUnit.SECONDS).pollInterval(Duration.ofMillis(50)).until(() -> {
+            WorkflowEngineHibernationPasses.runPass(engine);
+            return !inMemory(configuration, workflowId);
+        });
+    }
+
+    /**
+     * Runs hibernation passes for a second, and fails as soon as the workflow left memory.
+     */
+    private static void awaitStaysInMemory(AxonConfiguration configuration, String workflowId) {
+        var engine = engine(configuration);
+        await().during(Duration.ofSeconds(1)).atMost(3, TimeUnit.SECONDS).until(() -> {
+            WorkflowEngineHibernationPasses.runPass(engine);
+            return inMemory(configuration, workflowId);
+        });
+    }
+
+    /**
+     * Releases every segment of the engine's processor, which claims them again after half a second.
+     */
+    private static void releaseAllSegments(AxonConfiguration configuration) {
+        var processor = engineProcessor(configuration);
+        IntStream.range(0, SEGMENT_COUNT)
+                 .mapToObj(segment -> processor.releaseSegment(segment, 500, TimeUnit.MILLISECONDS))
+                 .forEach(release -> release.orTimeout(5, TimeUnit.SECONDS).join());
+    }
+
+    /**
+     * Waits until the claim of the workflow's segment loaded it into memory, then runs hibernation passes until it
+     * hibernated again.
+     */
+    private void awaitRestoredAndHibernated(AxonConfiguration configuration, String workflowId) {
+        await().atMost(5, TimeUnit.SECONDS)
+               .pollInterval(Duration.ofMillis(10))
+               .until(() -> inMemory(configuration, workflowId));
+        awaitHibernated(configuration, workflowId);
+        assertThat(WorkflowEngineHibernationPasses.isHibernated(engine(configuration), workflowId)).isTrue();
+    }
+
+    private void awaitWorkflowStatus(AxonConfiguration configuration, String workflowId, WorkflowStatus status) {
+        await().atMost(10, TimeUnit.SECONDS)
+               .ignoreExceptions()
+               .until(() -> durableState(configuration, workflowId).workflowStatus() == status);
+    }
+
+    private static boolean inMemory(Configuration configuration, String workflowId) {
+        return engine(configuration).workflowExecutions()
+                                    .stream()
+                                    .map(WorkflowExecution::workflowId)
+                                    .anyMatch(workflowId::equals);
+    }
+
+    private static String publish(AxonConfiguration configuration, String eventName, String orderId, String kind) {
+        var event = new GenericEventMessage(new MessageType(eventName), Map.of("orderId", orderId, "kind", kind));
+        configuration.getComponent(UnitOfWorkFactory.class)
+                     .create("publish-" + eventName)
+                     .executeWithResult(ctx -> configuration.getComponent(EventStore.class)
+                                                            .publish(ctx, event)
+                                                            .thenApply(ignored -> event))
+                     .orTimeout(5, TimeUnit.SECONDS)
+                     .join();
+        return event.identifier();
+    }
+
+    private static WorkflowEngine engine(Configuration configuration) {
+        return find(configuration, WorkflowEngine.class).orElseThrow();
+    }
+
+    private static WorkflowCancellationService cancellationService(Configuration configuration) {
+        return find(configuration, WorkflowCancellationService.class).orElseThrow();
+    }
+
+    private static PooledStreamingEventProcessor engineProcessor(Configuration configuration) {
+        return find(configuration, EventProcessor.class).filter(PooledStreamingEventProcessor.class::isInstance)
+                                                        .map(PooledStreamingEventProcessor.class::cast)
+                                                        .orElseThrow();
+    }
+
+    /**
+     * Finds the only component of the given type, registered in the workflow module or one of its nested modules.
+     */
+    private static <T> Optional<T> find(Configuration configuration, Class<T> type) {
+        return configuration.getComponents(type)
+                            .values()
+                            .stream()
+                            .filter(component -> !(component instanceof PooledStreamingEventProcessor processor)
+                                    || MODULE.equals(processor.name()))
+                            .findFirst()
+                            .or(() -> configuration.getModuleConfigurations()
+                                                   .stream()
+                                                   .map(module -> find(module, type))
+                                                   .flatMap(Optional::stream)
+                                                   .findFirst());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static EventSourcedWorkflowState durableState(AxonConfiguration configuration, String workflowId) {
+        var repository = (Repository<String, EventSourcedWorkflowState>) configuration
+                .getComponents(Repository.class)
+                .values()
+                .stream()
+                .filter(candidate -> candidate.entityType().equals(EventSourcedWorkflowState.class))
+                .findFirst()
+                .orElseThrow();
+        return configuration.getComponent(UnitOfWorkFactory.class)
+                            .create("read-" + workflowId)
+                            .executeWithResult(ctx -> repository.loadOrCreate(workflowId, ctx)
+                                                                .thenApply(managed -> managed.entity()))
+                            .orTimeout(5, TimeUnit.SECONDS)
+                            .join();
+    }
+
+    /**
+     * Delegates to an in-memory storage engine. It fails every sourcing while told to, the way an unreachable event
+     * store would, while streaming keeps working, so the processor keeps handling events. It also holds the first
+     * append of a given step's events until released, so the workflow waits for that step's STARTED event.
+     */
+    private static final class ControlledStorageEngine implements EventStorageEngine {
+
+        private final EventStorageEngine delegate;
+        private final AtomicInteger failedSourcings = new AtomicInteger();
+        private final CountDownLatch startHeld = new CountDownLatch(1);
+        private final CompletableFuture<Void> heldStartReleased = new CompletableFuture<>();
+        private volatile boolean failSourcing;
+        private volatile @Nullable String holdStartOf;
+
+        private ControlledStorageEngine(EventStorageEngine delegate) {
+            this.delegate = delegate;
+        }
+
+        private final AtomicInteger sourcings = new AtomicInteger();
+        private final AtomicInteger delayedSourcings = new AtomicInteger();
+        private final java.util.concurrent.atomic.AtomicReference<Duration> delayNext =
+                new java.util.concurrent.atomic.AtomicReference<>();
+
+        private void delayNextSourcing(Duration delay) {
+            delayNext.set(delay);
+        }
+
+        private int delayedSourcings() {
+            return delayedSourcings.get();
+        }
+
+        private int sourcings() {
+            return sourcings.get();
+        }
+
+        private void failSourcing(boolean fail) {
+            this.failSourcing = fail;
+        }
+
+        private int failedSourcings() {
+            return failedSourcings.get();
+        }
+
+        private void holdStartOf(String stepName) {
+            this.holdStartOf = stepName;
+        }
+
+        private boolean awaitHeldStart() throws InterruptedException {
+            return startHeld.await(5, TimeUnit.SECONDS);
+        }
+
+        private void releaseHeldStart() {
+            heldStartReleased.complete(null);
+        }
+
+        @Override
+        public CompletableFuture<AppendTransaction<?>> appendEvents(AppendCondition condition,
+                                                                    ProcessingContext processingContext,
+                                                                    List<TaggedEventMessage<?>> events) {
+            var stepName = holdStartOf;
+            if (stepName != null && events.stream().anyMatch(
+                    tagged -> stepName.equals(MetadataUtils.getStepName(tagged.event().metadata())))) {
+                holdStartOf = null;
+                startHeld.countDown();
+                return heldStartReleased.thenCompose(
+                        released -> delegate.appendEvents(condition, processingContext, events)
+                );
+            }
+            return delegate.appendEvents(condition, processingContext, events);
+        }
+
+        @Override
+        public MessageStream<EventMessage> source(SourcingCondition condition, ProcessingContext processingContext) {
+            sourcings.incrementAndGet();
+            var delay = delayNext.getAndSet(null);
+            if (delay != null) {
+                var delayed = new CompletableFuture<MessageStream<EventMessage>>();
+                CompletableFuture.delayedExecutor(delay.toMillis(), TimeUnit.MILLISECONDS).execute(() -> {
+                    delayed.complete(delegate.source(condition, processingContext));
+                    delayedSourcings.incrementAndGet();
+                });
+                return org.axonframework.messaging.core.DelayedMessageStream.create(delayed);
+            }
+            if (failSourcing) {
+                failedSourcings.incrementAndGet();
+                return MessageStream.failed(new IllegalStateException("The event store is unreachable."));
+            }
+            return delegate.source(condition, processingContext);
+        }
+
+        @Override
+        public MessageStream<EventMessage> stream(StreamingCondition condition) {
+            return delegate.stream(condition);
+        }
+
+        @Override
+        public CompletableFuture<TrackingToken> firstToken() {
+            return delegate.firstToken();
+        }
+
+        @Override
+        public CompletableFuture<TrackingToken> latestToken() {
+            return delegate.latestToken();
+        }
+
+        @Override
+        public CompletableFuture<TrackingToken> tokenAt(Instant at) {
+            return delegate.tokenAt(at);
+        }
+
+        @Override
+        public void describeTo(ComponentDescriptor descriptor) {
+            descriptor.describeWrapperOf(delegate);
+        }
+    }
+
+    /**
+     * The default scheduler, which can hold the schedule call of WorkflowEngineHibernationSupport.retryWake.
+     */
+    private static final class GatedScheduler implements io.axoniq.framework.workflow.runtime.execution.WorkflowScheduler {
+
+        private final io.axoniq.framework.workflow.runtime.execution.DefaultWorkflowScheduler delegate =
+                new io.axoniq.framework.workflow.runtime.execution.DefaultWorkflowScheduler(
+                        java.time.Clock.systemUTC(), new java.util.concurrent.ScheduledThreadPoolExecutor(1));
+        private final CountDownLatch held = new CountDownLatch(1);
+        private final CountDownLatch released = new CountDownLatch(1);
+        private volatile boolean hold;
+
+        private void holdRetryWake() {
+            hold = true;
+        }
+
+        private boolean awaitRetryWakeHeld() throws InterruptedException {
+            return held.await(10, TimeUnit.SECONDS);
+        }
+
+        private void releaseRetryWake() {
+            released.countDown();
+        }
+
+        @Override
+        public ScheduledTask schedule(Instant deadline) {
+            if (hold && StackWalker.getInstance().walk(
+                    frames -> frames.anyMatch(frame -> frame.getMethodName().equals("retryWake")))) {
+                hold = false;
+                held.countDown();
+                try {
+                    released.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            return delegate.schedule(deadline);
+        }
+    }
+
+    /**
+     * Workflow context of the test workflows.
+     */
+    static class HibernationContext extends AbstractWorkflowContext {
+
+        HibernationContext(Map<String, @Nullable Object> payload,
+                           String workflowId,
+                           ProcessingContext processingContext,
+                           WorkflowConfiguration<?> workflowConfiguration) {
+            super(workflowId, payload, processingContext, workflowConfiguration);
+        }
+    }
+}
