@@ -19,6 +19,7 @@ import org.axonframework.eventsourcing.eventstore.TerminalEventMessage;
 import org.axonframework.eventsourcing.snapshot.api.Snapshot;
 import org.axonframework.messaging.core.Context;
 import org.axonframework.messaging.core.MessageStream;
+import org.axonframework.messaging.core.QualifiedName;
 import org.axonframework.messaging.core.SimpleEntry;
 import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.GlobalSequenceTrackingToken;
@@ -55,22 +56,28 @@ class SnapshottedSourcingEventMessageStream implements MessageStream<EventMessag
     private static final Logger logger = LoggerFactory.getLogger(MethodHandles.lookup().lookupClass());
 
     private final ResultStream<SnapshottedSourceEventsResponse> stream;
+    private final QualifiedName snapshotName;
     private final TaggedEventConverter converter;
     private final Deque<Entry<EventMessage>> ready = new ArrayDeque<>();
 
     private io.axoniq.axonserver.grpc.event.dcb.@Nullable Snapshot pendingSnapshot;
 
     /**
-     * Constructs a {@code SnapshottedSourcingEventMessageStream} with the given {@code stream} and {@code converter}.
+     * Constructs a {@code SnapshottedSourcingEventMessageStream} with the given {@code stream}, {@code snapshotName}
+     * and {@code converter}.
      *
-     * @param stream    The {@code ResultStream} of {@code SnapshottedSourceEventsResponses} to convert into
-     *                  {@link EventMessage EventMessages} for this {@link MessageStream} implementation.
-     * @param converter The {@code TaggedEventConverter} used to convert events into {@link EventMessage EventMessages}
-     *                  for this {@link MessageStream} implementation.
+     * @param stream       The {@code ResultStream} of {@code SnapshottedSourceEventsResponses} to convert into
+     *                     {@link EventMessage EventMessages} for this {@link MessageStream} implementation.
+     * @param snapshotName The {@code QualifiedName} the snapshot was requested under, given to the
+     *                     {@link SnapshotEventMessage} of a snapshot Axon Server returns.
+     * @param converter    The {@code TaggedEventConverter} used to convert events into
+     *                     {@link EventMessage EventMessages} for this {@link MessageStream} implementation.
      */
     public SnapshottedSourcingEventMessageStream(ResultStream<SnapshottedSourceEventsResponse> stream,
+                                                 QualifiedName snapshotName,
                                                  TaggedEventConverter converter) {
         this.stream = Objects.requireNonNull(stream, "The source result stream cannot be null.");
+        this.snapshotName = Objects.requireNonNull(snapshotName, "The snapshot name cannot be null.");
         this.converter = Objects.requireNonNull(converter, "The converter cannot be null.");
     }
 
@@ -130,7 +137,7 @@ class SnapshottedSourcingEventMessageStream implements MessageStream<EventMessag
                 Instant.ofEpochMilli(snapshot.getTimestamp()),
                 snapshot.getMetadataMap()
         );
-        return new SimpleEntry<>(new SnapshotEventMessage(domainSnapshot), Context.empty());
+        return new SimpleEntry<>(new SnapshotEventMessage(snapshotName, domainSnapshot), Context.empty());
     }
 
     private Entry<EventMessage> convertToEventEntry(SequencedEvent event) {

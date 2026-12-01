@@ -28,6 +28,7 @@ import org.axonframework.eventsourcing.eventstore.StreamSpliterator;
 import org.axonframework.eventsourcing.eventstore.TaggedEventMessage;
 import org.axonframework.eventsourcing.eventstore.TerminalEventMessage;
 import org.axonframework.eventsourcing.snapshot.api.Snapshot;
+import org.axonframework.eventsourcing.snapshot.api.SnapshotMatch;
 import org.axonframework.eventsourcing.snapshot.store.SnapshotStore;
 import org.axonframework.messaging.core.Context;
 import org.axonframework.messaging.core.DelayedMessageStream;
@@ -102,7 +103,7 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
      * @param events   the events returned as part of this batch, cannot be {@code null}, but may be empty
      * @param highestGlobalIndex the highest global index observed in this batch
      */
-    private record Batch(@Nullable Snapshot snapshot, List<FinalizedEvent> events, long highestGlobalIndex) {}
+    private record Batch(@Nullable SnapshotMatch snapshot, List<FinalizedEvent> events, long highestGlobalIndex) {}
 
     /**
      * The parameters needed to bind one criterion's {@link #FILTER_SUB_QUERY} instance, in the
@@ -887,7 +888,9 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
 
         MessageStream<EventMessage> withSnapshot = initial.snapshot == null
             ? tail
-            : MessageStream.<EventMessage>just(new SnapshotEventMessage(initial.snapshot)).concatWith(tail);
+            : MessageStream.<EventMessage>just(
+                new SnapshotEventMessage(initial.snapshot.qualifiedName(), initial.snapshot.snapshot())
+            ).concatWith(tail);
 
         return withConsistencyMarkerTerminal(withSnapshot, lastGlobalIndex);
     }
@@ -1110,7 +1113,11 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
                     // the last one fetched, not the table-wide watermark
                     long highestGlobalIndex = list.size() == limit ? list.getLast().position : lastSeen;
 
-                    return new Batch(snapshot, list, highestGlobalIndex);
+                    SnapshotMatch match = sourcingStrategy instanceof SourcingStrategy.Snapshot s && snapshot != null
+                        ? new SnapshotMatch(s.qualifiedName(), snapshot)
+                        : null;
+
+                    return new Batch(match, list, highestGlobalIndex);
                 }
             }
         });
