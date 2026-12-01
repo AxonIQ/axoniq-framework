@@ -252,6 +252,48 @@ class WorkflowHibernationReviewProbeTest {
             assertThat(kept).as("the later parking's record survives a stale release").isTrue();
         }
 
+        /**
+         * Adapted from the second sketch attack: the retry of a wake that belonged to an earlier parking runs while
+         * the workflow is hibernated again under a later parking with its own deadline timer. The retry must leave
+         * that timer alone. On the real path the earlier wake loaded the workflow, its commit then outlived the
+         * restore timeout, and a pass hibernated the workflow again before the failure was handled.
+         */
+        @Test
+        void aRetryOfAnEarlierWakeKeepsTheTimerOfALaterParking() throws Exception {
+            // given
+            hibernationInterval = 60_000;
+            var configuration = start(true);
+            var engine = engine(configuration);
+            var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
+            awaitHibernated(configuration, workflowId);
+            var supportField = WorkflowEngine.class.getDeclaredField("hibernation");
+            supportField.setAccessible(true);
+            var support = supportField.get(engine);
+            @SuppressWarnings("unchecked")
+            var hibernations = (Map<String, Object>) field(support, "hibernations");
+            var later = hibernations.get(workflowId);
+            var timerAccessor = later.getClass().getDeclaredMethod("wakeTimer");
+            timerAccessor.setAccessible(true);
+            var timerBefore = timerAccessor.invoke(later);
+
+            // when: the retry of an earlier parking's failed wake runs
+            java.lang.reflect.Method retry;
+            try {
+                retry = support.getClass().getDeclaredMethod("retryWake", String.class, Object.class);
+                retry.setAccessible(true);
+                retry.invoke(support, workflowId, new Object());
+            } catch (NoSuchMethodException e) {
+                retry = support.getClass().getDeclaredMethod("retryWake", String.class);
+                retry.setAccessible(true);
+                retry.invoke(support, workflowId);
+            }
+
+            // then
+            var timerKept = timerAccessor.invoke(hibernations.get(workflowId)) == timerBefore;
+            System.out.println("PROBE retryOfEarlierWake timerKept=" + timerKept);
+            assertThat(timerKept).as("the later parking keeps its own deadline timer").isTrue();
+        }
+
         private static Object field(Object target, String name) throws ReflectiveOperationException {
             var field = target.getClass().getDeclaredField(name);
             field.setAccessible(true);
