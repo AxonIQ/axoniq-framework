@@ -199,6 +199,65 @@ class WorkflowHibernationReviewProbeTest {
                     .isFalse();
         }
 
+        /**
+         * Adapted from the sketch attack: a release reads the record, waits for the workflow lock, and meanwhile the
+         * workflow is hibernated again under the same segment id by a later parking (built by reflection, a state no
+         * public API was seen to reach). The release must not drop that later record.
+         */
+        @Test
+        void staleReleaseKeepsTheRecordOfALaterParking() throws Exception {
+            // given
+            hibernationInterval = 60_000;
+            var configuration = start(true);
+            var engine = engine(configuration);
+            var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
+            awaitHibernated(configuration, workflowId);
+            var supportField = WorkflowEngine.class.getDeclaredField("hibernation");
+            supportField.setAccessible(true);
+            var support = supportField.get(engine);
+            var locks = (org.axonframework.common.lock.LockFactory) field(support, "locks");
+            @SuppressWarnings("unchecked")
+            var hibernations = (Map<String, Object>) field(support, "hibernations");
+            var older = hibernations.get(workflowId);
+            var segmentAccessor = older.getClass().getDeclaredMethod("segment");
+            segmentAccessor.setAccessible(true);
+            var segment = (Segment) segmentAccessor.invoke(older);
+            var scheduler = (io.axoniq.framework.workflow.runtime.execution.WorkflowScheduler) field(support, "scheduler");
+            var held = locks.obtainLock(workflowId);
+            var releaseMethod = support.getClass().getDeclaredMethod("release", Segment.class);
+            releaseMethod.setAccessible(true);
+            var release = CompletableFuture.runAsync(() -> {
+                try {
+                    releaseMethod.invoke(support, segment);
+                } catch (ReflectiveOperationException e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            LockSupport.parkNanos(Duration.ofMillis(500).toNanos());
+
+            // when: while the release waits, a later parking replaces the record under the same segment id
+            var constructor = older.getClass().getDeclaredConstructors()[0];
+            constructor.setAccessible(true);
+            var timer = scheduler.schedule(Instant.now().plus(Duration.ofHours(1)));
+            var newer = constructor.getParameterCount() == 2
+                    ? constructor.newInstance(segment, timer)
+                    : constructor.newInstance(segment, timer, new Object());
+            hibernations.put(workflowId, newer);
+            held.release();
+            release.orTimeout(5, TimeUnit.SECONDS).join();
+
+            // then
+            var kept = WorkflowEngineHibernationPasses.isHibernated(engine, workflowId);
+            System.out.println("PROBE staleRelease laterRecordKept=" + kept);
+            assertThat(kept).as("the later parking's record survives a stale release").isTrue();
+        }
+
+        private static Object field(Object target, String name) throws ReflectiveOperationException {
+            var field = target.getClass().getDeclaredField(name);
+            field.setAccessible(true);
+            return field.get(target);
+        }
+
         /** P5: how many hibernated workflows one event wakes, by the kind of wait condition. */
         @org.junit.jupiter.params.ParameterizedTest
         @org.junit.jupiter.params.provider.ValueSource(strings = {"wait", "waitPredicate"})
