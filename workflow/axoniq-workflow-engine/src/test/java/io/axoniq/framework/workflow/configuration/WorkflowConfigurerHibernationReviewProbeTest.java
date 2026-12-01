@@ -172,7 +172,9 @@ class WorkflowConfigurerHibernationReviewProbeTest {
             var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
             awaitHibernated(configuration, workflowId);
 
-            // when: the event store answers the wake by the awaited event after 800 ms
+            // when: the event store answers the wake by the awaited event after 800 ms, and later reads at normal
+            // speed, so the claim that follows the failed event is not slowed down as well
+            storageEngine.delayOnce = true;
             storageEngine.sourcingDelayMillis = 800;
             publish(configuration, "paid", "order-1", "");
             await().atMost(5, TimeUnit.SECONDS).until(() -> storageEngine.delayedSourcings.get() > 0);
@@ -645,6 +647,8 @@ class WorkflowConfigurerHibernationReviewProbeTest {
         private final CompletableFuture<Void> heldStartReleased = new CompletableFuture<>();
         private volatile boolean failSourcing;
         private volatile long sourcingDelayMillis;
+        // Delays only the next sourcing, so a claim after a failed event wake reads at normal speed.
+        private volatile boolean delayOnce;
         private final AtomicInteger delayedSourcings = new AtomicInteger();
         private volatile @Nullable String holdStartOf;
 
@@ -691,6 +695,9 @@ class WorkflowConfigurerHibernationReviewProbeTest {
         @Override
         public MessageStream<EventMessage> source(SourcingCondition condition, ProcessingContext processingContext) {
             var delay = sourcingDelayMillis;
+            if (delay > 0 && delayOnce) {
+                sourcingDelayMillis = 0;
+            }
             if (delay > 0) {
                 delayedSourcings.incrementAndGet();
                 return new DelayedStream<>(delegate.source(condition, processingContext), delay);
