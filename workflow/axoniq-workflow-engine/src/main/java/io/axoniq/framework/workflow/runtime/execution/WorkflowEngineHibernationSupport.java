@@ -35,6 +35,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -273,12 +274,12 @@ final class WorkflowEngineHibernationSupport {
      * claim of their segment restores them.
      * <p>
      * Takes the lock of each workflow, so a wake that is loading finishes first. Its execution is then in memory, and
-     * the engine stops it with the other executions.
+     * the engine stops it with the other executions. A retry of a failed wake may have replaced the record since the
+     * caller read it; the current record is dropped when it belongs to the same parking.
      */
     private void drop(Map<String, Hibernation> dropped) {
         dropped.forEach((workflowId, hibernation) -> {
             try (var ignored = locks.obtainLock(workflowId)) {
-                // A retry of a failed wake replaces the record after it was read, but keeps its parking.
                 var current = hibernations.get(workflowId);
                 if (current != null && current.parking() == hibernation.parking()
                         && removeHibernation(workflowId, current)) {
@@ -533,13 +534,15 @@ final class WorkflowEngineHibernationSupport {
     /**
      * Wakes a hibernated workflow on the calling wake thread. The restored execution runs on a unit of work of its own,
      * the way a claimed segment's executions do. It waits for the load, so a failed wake schedules its retry on this
-     * thread rather than on the thread that times the load out.
+     * thread rather than on the thread that times the load out. The retry names the parking this wake acted on, so it
+     * never replaces the deadline timer of a later parking.
      */
     private void wakeDetached(String workflowId, Consumer<WorkflowExecution> beforeStart) {
         var hibernation = hibernations.get(workflowId);
         if (hibernation == null) {
             return;
         }
+        var attempted = new AtomicReference<Object>(hibernation.parking());
         try {
             unitOfWorkFactory.create("wake-" + workflowId)
                              .executeWithResult(executionContext -> {
@@ -550,6 +553,7 @@ final class WorkflowEngineHibernationSupport {
                                  try (var ignored = locks.obtainLock(workflowId)) {
                                      var current = hibernations.get(workflowId);
                                      if (current != null) {
+                                         attempted.set(current.parking());
                                          wake(workflowId, current, executionContext, beforeStart);
                                      }
                                  }
@@ -559,21 +563,22 @@ final class WorkflowEngineHibernationSupport {
                              .join();
         } catch (RuntimeException e) {
             logger.warn("Could not wake hibernated workflow [{}]. Trying again in {}.", workflowId, interval, e);
-            retryWake(workflowId);
+            retryWake(workflowId, attempted.get());
         }
     }
 
     /**
      * Replaces the timer of a hibernated workflow whose wake failed with one that wakes it again after
-     * one hibernation interval, unless it was woken or dropped meanwhile.
+     * one hibernation interval, unless it was woken or dropped meanwhile, or hibernated again under a later parking,
+     * which keeps its own deadline timer.
      */
-    private void retryWake(String workflowId) {
+    private void retryWake(String workflowId, Object parking) {
         if (!running) {
             return;
         }
         try (var ignored = locks.obtainLock(workflowId)) {
             var current = hibernations.get(workflowId);
-            if (current == null) {
+            if (current == null || current.parking() != parking) {
                 return;
             }
             var retry = scheduler.schedule(clock.instant().plus(interval));
