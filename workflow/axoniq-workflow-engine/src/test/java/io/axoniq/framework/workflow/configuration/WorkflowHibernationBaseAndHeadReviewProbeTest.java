@@ -210,6 +210,33 @@ class WorkflowHibernationBaseAndHeadReviewProbeTest {
     @Nested
     class AwaitedEventWhileTheEventStoreCannotBeRead {
 
+        @RepeatedTest(3)
+        void completesTheWaitingWorkflowWhenOnlyTheWakeReadFails() {
+            // given: a waiting workflow, hibernated where hibernation exists (head), in memory otherwise (base)
+            var hibernation = hibernationAvailable();
+            var configuration = start(hibernation);
+            var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
+            if (hibernation) {
+                awaitHibernatedViaReflection(configuration, workflowId);
+            }
+
+            // when: only the next read fails, so the claim after a failed event reads normally
+            storageEngine.failNextSourcing.set(true);
+            publish(configuration, "paid", "order-1", "");
+
+            // then
+            try {
+                awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED);
+                System.out.println("PROBE awaitedEventOneFailedRead hibernation=" + hibernation
+                                           + " status=COMPLETED failedSourcings=" + storageEngine.failedSourcings()
+                                           + " claimReleases=" + claimReleases.get());
+            } catch (org.awaitility.core.ConditionTimeoutException e) {
+                fail("hibernation=%s status=%s failedSourcings=%s claimReleases=%s inMemory=%s", hibernation,
+                     durableState(configuration, workflowId).workflowStatus(), storageEngine.failedSourcings(),
+                     claimReleases.get(), inMemory(configuration, workflowId));
+            }
+        }
+
         @Test
         void completesTheWaitingWorkflow() {
             // given: a waiting workflow, hibernated where hibernation exists (head), in memory otherwise (base)
@@ -545,6 +572,7 @@ class WorkflowHibernationBaseAndHeadReviewProbeTest {
         private final CountDownLatch startHeld = new CountDownLatch(1);
         private final CompletableFuture<Void> heldStartReleased = new CompletableFuture<>();
         private volatile boolean failSourcing;
+        private final AtomicBoolean failNextSourcing = new AtomicBoolean();
         private volatile long sourcingDelayMillis;
         private final AtomicInteger delayedSourcings = new AtomicInteger();
         private volatile @Nullable String holdStartOf;
@@ -595,6 +623,10 @@ class WorkflowHibernationBaseAndHeadReviewProbeTest {
             if (delay > 0) {
                 delayedSourcings.incrementAndGet();
                 return new DelayedStream<>(delegate.source(condition, processingContext), delay);
+            }
+            if (failNextSourcing.compareAndSet(true, false)) {
+                failedSourcings.incrementAndGet();
+                return MessageStream.failed(new IllegalStateException("The event store is unreachable, once."));
             }
             if (failSourcing) {
                 failedSourcings.incrementAndGet();
