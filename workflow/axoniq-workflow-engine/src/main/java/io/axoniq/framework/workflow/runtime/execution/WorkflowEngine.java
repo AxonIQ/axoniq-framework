@@ -217,12 +217,20 @@ public class WorkflowEngine implements
                                            @Nullable Segment segment,
                                            boolean workflowPublishedEvent,
                                            Set<String> created) {
-        Set<String> workflowIds = new LinkedHashSet<>(waitIndex.match(event, context));
+        Set<String> workflowIds = new LinkedHashSet<>();
+        boolean narrowed = true;
+        try {
+            workflowIds.addAll(waitIndex.match(event, context));
+        } catch (RuntimeException e) {
+            logger.warn("Could not match event [{}] against the open waits; handing it to every workflow this "
+                                + "segment owns.", event.type(), e);
+            narrowed = false;
+        }
         workflowIds.addAll(created);
         if (workflowPublishedEvent) {
             workflowIds.add(MetadataUtils.getWorkflowId(event.metadata()));
         }
-        if (!waitIndex.isLoaded(segment) || !isSegmentCaughtUp(segment)) {
+        if (!narrowed || !waitIndex.isLoaded(segment) || !isSegmentCaughtUp(segment)) {
             // Until the segment has loaded its open waits, and while it works through its startup backlog, the index
             // may miss a wait, so every workflow the segment owns gets the event.
             workflowExecutionRepository.findAll(ownedBy(segment))
