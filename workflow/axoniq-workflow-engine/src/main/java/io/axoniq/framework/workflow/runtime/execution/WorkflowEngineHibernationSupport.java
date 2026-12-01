@@ -278,12 +278,21 @@ final class WorkflowEngineHibernationSupport {
     private void drop(Map<String, Hibernation> dropped) {
         dropped.forEach((workflowId, hibernation) -> {
             try (var ignored = locks.obtainLock(workflowId)) {
-                if (removeHibernation(workflowId, hibernation)) {
-                    hibernation.wakeTimer().cancel();
+                // A retry of a failed wake replaces the record after it was read, under the same segment.
+                var current = hibernations.get(workflowId);
+                if (current != null && sameSegment(current, hibernation) && removeHibernation(workflowId, current)) {
+                    current.wakeTimer().cancel();
                     cancellationService.unregister(workflowId);
                 }
             }
         });
+    }
+
+    private static boolean sameSegment(Hibernation current, Hibernation read) {
+        var currentSegment = current.segment();
+        var readSegment = read.segment();
+        return currentSegment == null ? readSegment == null
+                : readSegment != null && currentSegment.getSegmentId() == readSegment.getSegmentId();
     }
 
     /**
