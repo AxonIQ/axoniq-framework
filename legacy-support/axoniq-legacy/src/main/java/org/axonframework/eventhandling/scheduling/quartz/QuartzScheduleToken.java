@@ -1,40 +1,38 @@
 /*
- * Copyright (c) 2010-2026. AxonIQ B.V.
+ * Copyright (c) 2010-2026. Axoniq B.V.
  *
- * Licensed under the AXONIQ SOFTWARE SUBSCRIPTION AGREEMENT TERMS,
- * Version September 2025 (the "License");
- * The software is available under Non-Production Free License.
- * Production use requires a paid license. See the License for the
- * specific language governing permissions and limitations under
- * the License.
- *
- * You may not use this file except in compliance with the License.
- * You may obtain a copy of the License at:
- *
- *    https://www.axoniq.io/legal/terms-of-service
- *
- *
+ * Licensed under the Axoniq Terms of Service (the "Terms"). You may not
+ * use this file except in compliance with the Terms, available at
+ * https://www.axoniq.io/legal/terms-of-service
  */
 
-package org.axonframework.messaging.eventhandling.scheduling.quartz;
+package org.axonframework.eventhandling.scheduling.quartz;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import org.axonframework.messaging.eventhandling.scheduling.ScheduleToken;
+import org.axonframework.eventhandling.scheduling.ScheduleToken;
+import org.jspecify.annotations.Nullable;
 
+import java.beans.ConstructorProperties;
+import java.io.Serial;
 import java.util.Objects;
 
 import static java.lang.String.format;
 
-import java.beans.ConstructorProperties;
-
 /**
- * ScheduleToken implementation representing a scheduled Quartz Job.
+ * {@link ScheduleToken} for events scheduled by the {@link QuartzEventScheduler}, identifying the Quartz job that fires
+ * the event.
+ * <p>
+ * Sagas keep this token in their state, so its class name, {@code serialVersionUID} and Jackson properties are those
+ * of Axon Framework 4, which lets Axon Framework 5 nodes cancel events that Axon Framework 4 scheduled.
  *
  * @author Allard Buijze
  * @since 0.7
  */
 public class QuartzScheduleToken implements ScheduleToken {
+
+    @Serial
+    private static final long serialVersionUID = 7798276124742118925L;
 
     private final String jobIdentifier;
     private final String groupIdentifier;
@@ -42,8 +40,8 @@ public class QuartzScheduleToken implements ScheduleToken {
     /**
      * Initialize a token for the given {@code jobIdentifier} and {@code groupIdentifier}.
      *
-     * @param jobIdentifier   The identifier used when registering the job with quartz.
-     * @param groupIdentifier The identifier of the group the job is part of.
+     * @param jobIdentifier   the identifier of the Quartz job
+     * @param groupIdentifier the identifier of the group the Quartz job is in
      */
     @JsonCreator
     @ConstructorProperties({"jobIdentifier", "groupIdentifier"})
@@ -54,18 +52,18 @@ public class QuartzScheduleToken implements ScheduleToken {
     }
 
     /**
-     * Returns the Quartz job identifier.
+     * Returns the identifier of the Quartz job.
      *
-     * @return the Quartz job identifier
+     * @return the identifier of the Quartz job
      */
     public String getJobIdentifier() {
         return jobIdentifier;
     }
 
     /**
-     * Returns the Quartz group identifier.
+     * Returns the identifier of the group the Quartz job is in.
      *
-     * @return the Quartz group identifier
+     * @return the identifier of the group the Quartz job is in
      */
     public String getGroupIdentifier() {
         return groupIdentifier;
@@ -82,7 +80,7 @@ public class QuartzScheduleToken implements ScheduleToken {
     }
 
     @Override
-    public boolean equals(Object obj) {
+    public boolean equals(@Nullable Object obj) {
         if (this == obj) {
             return true;
         }

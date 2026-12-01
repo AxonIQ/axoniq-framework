@@ -1,53 +1,66 @@
 /*
- * Copyright (c) 2010-2026. AxonIQ B.V.
+ * Copyright (c) 2010-2026. Axoniq B.V.
  *
- * Licensed under the AXONIQ SOFTWARE SUBSCRIPTION AGREEMENT TERMS,
- * Version September 2025 (the "License");
- * The software is available under Non-Production Free License.
- * Production use requires a paid license. See the License for the
- * specific language governing permissions and limitations under
- * the License.
- *
- * You may not use this file except in compliance with the License.
- * You may obtain a copy of the License at:
- *
- *    https://www.axoniq.io/legal/terms-of-service
- *
- *
+ * Licensed under the Axoniq Terms of Service (the "Terms"). You may not
+ * use this file except in compliance with the Terms, available at
+ * https://www.axoniq.io/legal/terms-of-service
  */
 
-package org.axonframework.messaging.eventhandling.scheduling.quartz;
+package org.axonframework.eventhandling.scheduling.quartz;
 
+import org.axonframework.messaging.core.Metadata;
 import org.axonframework.messaging.eventhandling.EventMessage;
+import org.jspecify.annotations.Nullable;
 import org.quartz.JobDataMap;
 
+import java.util.Objects;
+
 /**
- * Strategy towards reading/writing an Axon EventMessage from/to a Quartz {@link JobDataMap}.
+ * Binds a scheduled event to the {@link JobDataMap} of the Quartz job that fires it, and back.
  * <p>
- * Implementors may choose how to store the event message as serializable data in {@link JobDataMap}.
- * This is useful when one does not want to be limited to event payloads requiring to be {@link java.io.Serializable}
- * (used by Quartz job data map conversion).
- * </p>
- *
- * @see QuartzEventScheduler
- * @see FireEventJob
+ * Every node sharing a Quartz store fires a job with the binder it is configured with, so nodes of Axon Framework 4
+ * and Axon Framework 5 fire each other's jobs only when their binders read and write the same layout. The default,
+ * {@link QuartzEventScheduler.DirectEventJobDataBinder}, writes the layout of Axon Framework 4's default binder. An
+ * application with a binder of its own for Axon Framework 4 implements this interface with the same layout, and sets
+ * it with {@link QuartzEventScheduler.Builder#jobDataBinder(EventJobDataBinder)}.
+ * <p>
+ * The stored layout holds no message type, so this binder reads back only the payload and metadata of the event. The
+ * {@link FireEventJob} publishes them as a new event, whose type it resolves from the payload.
  */
 public interface EventJobDataBinder {
 
     /**
-     * Write an {@code eventMessage} (or its payload) to a {@link JobDataMap}.
+     * Writes the given scheduled {@code event} into a new {@link JobDataMap}.
      *
-     * @param eventMessage to write to the {@link JobDataMap}
-     * @return {@link JobDataMap} written to (must not be null)
+     * @param event the scheduled event, which wraps the scheduled payload if no {@link EventMessage} was scheduled
+     * @return the {@link JobDataMap} holding the given event
      */
-    JobDataMap toJobData(Object eventMessage);
+    JobDataMap toJobData(EventMessage event);
 
     /**
-     * Read an {@link EventMessage} (or its payload) from the {@link JobDataMap}.
+     * Reads the payload and metadata of a scheduled event back from the given {@code jobData}.
      *
-     * @param jobData to read from
-     * @return event message (or its payload)
+     * @param jobData the {@link JobDataMap} of the job firing the event
+     * @return the payload and metadata of the scheduled event
      */
-    Object fromJobData(JobDataMap jobData);
+    ScheduledEvent fromJobData(JobDataMap jobData);
 
+    /**
+     * The payload and metadata of a scheduled event, as stored in a Quartz job.
+     *
+     * @param payload  the payload of the scheduled event, {@code null} if none was stored
+     * @param metadata the metadata of the scheduled event
+     */
+    record ScheduledEvent(@Nullable Object payload, Metadata metadata) {
+
+        /**
+         * Creates the payload and metadata of a scheduled event.
+         *
+         * @param payload  the payload of the scheduled event, {@code null} if none was stored
+         * @param metadata the metadata of the scheduled event
+         */
+        public ScheduledEvent {
+            Objects.requireNonNull(metadata, "The metadata may not be null.");
+        }
+    }
 }

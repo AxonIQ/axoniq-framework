@@ -1,47 +1,38 @@
 /*
- * Copyright (c) 2010-2026. AxonIQ B.V.
+ * Copyright (c) 2010-2026. Axoniq B.V.
  *
- * Licensed under the AXONIQ SOFTWARE SUBSCRIPTION AGREEMENT TERMS,
- * Version September 2025 (the "License");
- * The software is available under Non-Production Free License.
- * Production use requires a paid license. See the License for the
- * specific language governing permissions and limitations under
- * the License.
- *
- * You may not use this file except in compliance with the License.
- * You may obtain a copy of the License at:
- *
- *    https://www.axoniq.io/legal/terms-of-service
- *
- *
+ * Licensed under the Axoniq Terms of Service (the "Terms"). You may not
+ * use this file except in compliance with the Terms, available at
+ * https://www.axoniq.io/legal/terms-of-service
  */
 
-package org.axonframework.messaging.eventhandling.scheduling.quartz;
+package org.axonframework.eventhandling.scheduling.quartz;
 
-import org.axonframework.messaging.core.unitofwork.transaction.TransactionManager;
-import org.axonframework.messaging.eventhandling.EventBus;
+import org.axonframework.eventhandling.scheduling.ScheduledEventPublisher;
 import org.axonframework.messaging.eventhandling.EventMessage;
-import org.axonframework.messaging.eventhandling.GenericEventMessage;
-import org.axonframework.messaging.core.MessageTypeResolver;
-import org.axonframework.messaging.core.QualifiedName;
-import org.axonframework.messaging.unitofwork.LegacyDefaultUnitOfWork;
-import org.axonframework.messaging.unitofwork.LegacyUnitOfWork;
 import org.quartz.Job;
 import org.quartz.JobDataMap;
 import org.quartz.JobDetail;
 import org.quartz.JobExecutionContext;
 import org.quartz.JobExecutionException;
 import org.quartz.SchedulerContext;
+import org.quartz.SchedulerException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Quartz Job that publishes an event on an Event Bus. The event is retrieved from the JobExecutionContexts
- * {@link org.quartz.JobDataMap}. Both the {@link EventBus} and {@link EventJobDataBinder} are fetched from the
- * scheduler context.
+ * Quartz {@link Job} that publishes a scheduled event when it fires. Quartz stores the jobs of the
+ * {@link QuartzEventScheduler} under this class's name, which is therefore the one of Axon Framework 4.
+ * <p>
+ * The job reads the payload and metadata of the event from its {@link JobDataMap} through the scheduler's
+ * {@link EventJobDataBinder}, and publishes them as a new event through the scheduler's publisher. Both are taken from
+ * the {@link SchedulerContext}, where the {@link QuartzEventScheduler} puts them when it is created.
+ * <p>
+ * A failure is logged and fails the job without refiring it, as in Axon Framework 4. Quartz then deletes the job, so
+ * the event is lost.
  *
  * @author Allard Buijze
- * @see EventJobDataBinder
+ * @author Jakob Hatzl
  * @since 0.7
  */
 public class FireEventJob implements Job {
@@ -49,73 +40,46 @@ public class FireEventJob implements Job {
     private static final Logger logger = LoggerFactory.getLogger(FireEventJob.class);
 
     /**
-     * The key used to locate the {@link EventJobDataBinder} in the scheduler context.
+     * The key used to locate the {@link EventJobDataBinder} in the {@link SchedulerContext}.
      */
-    public static final String EVENT_JOB_DATA_BINDER_KEY = EventJobDataBinder.class.getName();
+    public static final String JOB_DATA_BINDER = EventJobDataBinder.class.getName();
 
     /**
-     * The key used to locate the Event Bus in the scheduler context.
+     * The key used to locate the publisher of fired events in the {@link SchedulerContext}.
      */
-    public static final String EVENT_BUS_KEY = EventBus.class.getName();
-
-    /**
-     * The key used to locate the optional TransactionManager in the scheduler context.
-     */
-    public static final String TRANSACTION_MANAGER_KEY = TransactionManager.class.getName();
-
-    /**
-     * The key used to locate the MessageNameResolver in the scheduler context.
-     */
-    public static final String MESSAGE_TYPE_RESOLVER_KEY = MessageTypeResolver.class.getName();
+    public static final String EVENT_PUBLISHER = ScheduledEventPublisher.class.getName();
 
     @Override
     public void execute(JobExecutionContext context) throws JobExecutionException {
         logger.debug("Starting job to publish a scheduled event");
-
         JobDetail jobDetail = context.getJobDetail();
-        JobDataMap jobData = jobDetail.getJobDataMap();
+
+        SchedulerContext schedulerContext;
+        try {
+            schedulerContext = context.getScheduler().getContext();
+        } catch (SchedulerException e) {
+            logger.error("Exception occurred while publishing scheduled event [{}]", jobDetail.getDescription(), e);
+            throw new JobExecutionException(e);
+        }
+        EventJobDataBinder jobDataBinder = (EventJobDataBinder) schedulerContext.get(JOB_DATA_BINDER);
+        ScheduledEventPublisher publisher = (ScheduledEventPublisher) schedulerContext.get(EVENT_PUBLISHER);
+        if (jobDataBinder == null || publisher == null) {
+            throw new JobExecutionException(
+                    "Event job [" + jobDetail.getKey() + "] fired before a QuartzEventScheduler was created for its "
+                            + "scheduler, so the event cannot be published. Create the QuartzEventScheduler before "
+                            + "starting the scheduler."
+            );
+        }
 
         try {
-            SchedulerContext schedulerContext = context.getScheduler().getContext();
-
-            EventJobDataBinder jobDataBinder = (EventJobDataBinder) schedulerContext.get(EVENT_JOB_DATA_BINDER_KEY);
-            Object event = jobDataBinder.fromJobData(jobData);
-            MessageTypeResolver messageTypeResolver = (MessageTypeResolver) schedulerContext.get(
-                    MESSAGE_TYPE_RESOLVER_KEY);
-            EventMessage eventMessage = createMessage(event, messageTypeResolver);
-
-            EventBus eventBus = (EventBus) schedulerContext.get(EVENT_BUS_KEY);
-            TransactionManager txManager = (TransactionManager) schedulerContext.get(TRANSACTION_MANAGER_KEY);
-
-            LegacyUnitOfWork<EventMessage> unitOfWork = LegacyDefaultUnitOfWork.startAndGet(null);
-            if (txManager != null) {
-                unitOfWork.attachTransaction(txManager);
-            }
-            unitOfWork.execute((ctx) -> eventBus.publish(null, eventMessage));
-
+            EventJobDataBinder.ScheduledEvent event = jobDataBinder.fromJobData(jobDetail.getJobDataMap());
+            EventMessage published = publisher.publish(event.payload(), event.metadata());
             if (logger.isInfoEnabled()) {
-                logger.info("Job successfully executed. Scheduled Event [{}] has been published.",
-                            eventMessage.type().name());
+                logger.info("Job successfully executed. Scheduled Event [{}] has been published.", published.type());
             }
         } catch (Exception e) {
             logger.error("Exception occurred while publishing scheduled event [{}]", jobDetail.getDescription(), e);
             throw new JobExecutionException(e);
         }
-    }
-
-    /**
-     * Creates a new message for the scheduled event. This ensures that a new identifier and timestamp will always be
-     * generated, so that the timestamp will reflect the actual moment the trigger occurred.
-     *
-     * @param event The actual event (either a payload or an entire message) to create the message from
-     * @param messageTypeResolver used to resolve the {@link QualifiedName} when publishing {@link EventMessage EventMessages}.
-     * @return the message to publish
-     */
-    private EventMessage createMessage(Object event, MessageTypeResolver messageTypeResolver) {
-        return event instanceof EventMessage
-                ? new GenericEventMessage(((EventMessage) event).type(),
-                                            ((EventMessage) event).payload(),
-                                            ((EventMessage) event).metadata())
-                : new GenericEventMessage(messageTypeResolver.resolveOrThrow(event), event);
     }
 }

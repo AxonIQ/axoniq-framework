@@ -1,145 +1,85 @@
 /*
- * Copyright (c) 2010-2026. AxonIQ B.V.
+ * Copyright (c) 2010-2026. Axoniq B.V.
  *
- * Licensed under the AXONIQ SOFTWARE SUBSCRIPTION AGREEMENT TERMS,
- * Version September 2025 (the "License");
- * The software is available under Non-Production Free License.
- * Production use requires a paid license. See the License for the
- * specific language governing permissions and limitations under
- * the License.
- *
- * You may not use this file except in compliance with the License.
- * You may obtain a copy of the License at:
- *
- *    https://www.axoniq.io/legal/terms-of-service
- *
- *
+ * Licensed under the Axoniq Terms of Service (the "Terms"). You may not
+ * use this file except in compliance with the Terms, available at
+ * https://www.axoniq.io/legal/terms-of-service
  */
 
-package org.axonframework.messaging.eventhandling.scheduling.quartz;
+package org.axonframework.eventhandling.scheduling.quartz;
 
+import org.axonframework.common.util.AxonFramework4.Payloads.CompatPayload;
+import org.axonframework.conversion.jackson.JacksonConverter;
+import org.axonframework.eventhandling.scheduling.SchedulingException;
+import org.axonframework.eventhandling.scheduling.quartz.EventJobDataBinder.ScheduledEvent;
+import org.axonframework.eventhandling.scheduling.quartz.QuartzEventScheduler.DirectEventJobDataBinder;
+import org.axonframework.messaging.core.Metadata;
 import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventhandling.EventTestUtils;
-import org.axonframework.messaging.core.Metadata;
-import org.axonframework.conversion.SerializedType;
-import org.axonframework.conversion.Serializer;
-import org.axonframework.conversion.SimpleSerializedObject;
-import org.axonframework.conversion.json.JacksonSerializer;
 import org.junit.jupiter.api.*;
-import org.junit.jupiter.params.*;
-import org.junit.jupiter.params.provider.*;
-import org.mockito.*;
 import org.quartz.JobDataMap;
 
-import java.util.Objects;
-import java.util.function.Function;
-import java.util.function.Predicate;
-import java.util.stream.Stream;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Map;
 
-import static org.axonframework.messaging.eventhandling.scheduling.quartz.QuartzEventScheduler.DirectEventJobDataBinder.*;
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.axonframework.eventhandling.scheduling.quartz.QuartzEventScheduler.DirectEventJobDataBinder.*;
 
+/**
+ * Test class validating the {@link DirectEventJobDataBinder}. The job data is validated against Axon Framework 4.13.2
+ * by {@link QuartzEventSchedulerAf4CompatibilityTest}.
+ *
+ * @author Steven van Beelen
+ * @author Jakob Hatzl
+ */
 class DirectEventJobDataBinderTest {
 
-    private static final String TEST_EVENT_PAYLOAD = "event-payload";
+    private static final CompatPayload PAYLOAD = new CompatPayload("text", 3, Instant.parse("2026-10-06T10:15:30Z"));
 
-    private final EventMessage testEventMessage;
-    private final Metadata testMetadata;
+    private final DirectEventJobDataBinder testSubject = new DirectEventJobDataBinder(new JacksonConverter());
 
-    DirectEventJobDataBinderTest() {
-        this.testMetadata = Metadata.with("some-key", "some-value");
-        this.testEventMessage = EventTestUtils.asEventMessage(TEST_EVENT_PAYLOAD)
-                                              .withMetadata(testMetadata);
+    @Test
+    void writesTheEventInTheLayoutOfAxonFramework4() {
+        // given
+        EventMessage event = EventTestUtils.asEventMessage("payload")
+                                           .withMetadata(Metadata.from(Map.of("key", "value")));
+
+        // when
+        JobDataMap result = testSubject.toJobData(event);
+
+        // then
+        assertThat(result.get(MESSAGE_ID)).isEqualTo(event.identifier());
+        assertThat(result.get(MESSAGE_TIMESTAMP)).isEqualTo(event.timestamp().toString());
+        assertThat(result.get(MESSAGE_TYPE)).isEqualTo(String.class.getName());
+        assertThat(result.get(MESSAGE_REVISION)).isNull();
+        assertThat(result.get(SERIALIZED_MESSAGE_PAYLOAD)).isInstanceOf(byte[].class);
+        assertThat(result.get(MESSAGE_METADATA)).isInstanceOf(byte[].class);
     }
 
-    static Stream<Arguments> serializerImplementationAndAssertionSpecifics() {
-        return Stream.of(
-                Arguments.arguments(
-                        spy(JacksonSerializer.builder().build()),
-                        (Function<Class<?>, String>) Class::getName,
-                        (Predicate<Object>) Objects::isNull
-                )
-        );
+    @Test
+    void readsThePayloadAndMetadataBack() {
+        // given
+        EventMessage event = EventTestUtils.asEventMessage(PAYLOAD)
+                                           .withMetadata(Metadata.from(Map.of("key", "value")));
+
+        // when
+        ScheduledEvent result = testSubject.fromJobData(testSubject.toJobData(event));
+
+        // then
+        assertThat(result.payload()).isEqualTo(PAYLOAD);
+        assertThat(result.metadata()).containsExactlyEntriesOf(Map.of("key", "value"));
     }
 
-    @Disabled("TODO #3104")
-    @MethodSource("serializerImplementationAndAssertionSpecifics")
-    @ParameterizedTest
-    void eventMessageToJobData(
-            Serializer serializer,
-            Function<Class<?>, String> expectedSerializedClassType,
-            Predicate<Object> revisionMatcher
-    ) {
-        QuartzEventScheduler.DirectEventJobDataBinder testSubject = new QuartzEventScheduler.DirectEventJobDataBinder(serializer);
+    @Test
+    void failsForAPayloadClassThatCannotBeLoaded() {
+        // given
+        JobDataMap jobData = new JobDataMap();
+        jobData.put(SERIALIZED_MESSAGE_PAYLOAD, "{}".getBytes(StandardCharsets.UTF_8));
+        jobData.put(MESSAGE_TYPE, "com.example.RemovedEvent");
 
-        JobDataMap result = testSubject.toJobData(testEventMessage);
-
-        assertEquals(testEventMessage.identifier(), result.get(MESSAGE_ID));
-        assertEquals(testEventMessage.timestamp().toString(), result.get(MESSAGE_TIMESTAMP));
-        String expectedPayloadType = expectedSerializedClassType.apply(testEventMessage.payloadType());
-        assertEquals(expectedPayloadType, result.get(MESSAGE_TYPE));
-        Object resultRevision = result.get(MESSAGE_REVISION);
-        assertTrue(revisionMatcher.test(resultRevision));
-
-        assertNotNull(result.get(SERIALIZED_MESSAGE_PAYLOAD));
-        assertNotNull(result.get(MESSAGE_METADATA));
-
-        verify(serializer).serialize(TEST_EVENT_PAYLOAD, byte[].class);
-        verify(serializer).serialize(testMetadata, byte[].class);
+        // when / then
+        assertThatThrownBy(() -> testSubject.fromJobData(jobData)).isInstanceOf(SchedulingException.class);
     }
-
-    @Disabled("TODO #3104")
-    @MethodSource("serializerImplementationAndAssertionSpecifics")
-    @ParameterizedTest
-    void eventMessageFromJobData(
-            Serializer serializer,
-            Function<Class<?>, String> expectedSerializedClassType,
-            Predicate<Object> revisionMatcher
-    ) {
-        QuartzEventScheduler.DirectEventJobDataBinder testSubject = new QuartzEventScheduler.DirectEventJobDataBinder(serializer);
-        JobDataMap testJobDataMap = testSubject.toJobData(testEventMessage);
-
-        Object result = testSubject.fromJobData(testJobDataMap);
-
-        assertTrue(result instanceof EventMessage);
-
-        EventMessage resultEventMessage = (EventMessage) result;
-
-        assertEquals(testEventMessage.identifier(), resultEventMessage.identifier());
-        assertEquals(testEventMessage.timestamp(), resultEventMessage.timestamp());
-        assertEquals(testEventMessage.payload(), resultEventMessage.payload());
-        assertEquals(testEventMessage.payloadType(), resultEventMessage.payloadType());
-        assertEquals(testEventMessage.metadata(), resultEventMessage.metadata());
-
-        verify(serializer, times(2)).deserialize(
-                argThat(new MatchEventMessageSerializedObject(expectedSerializedClassType, revisionMatcher))
-        );
-    }
-
-    private static class MatchEventMessageSerializedObject implements ArgumentMatcher<SimpleSerializedObject<?>> {
-        private final Function<Class<?>, String> expectedSerializedClassType;
-        private final Predicate<Object> revisionMatcher;
-
-        MatchEventMessageSerializedObject(Function<Class<?>, String> expectedSerializedClassType,
-                                          Predicate<Object> revisionMatcher) {
-            this.expectedSerializedClassType = expectedSerializedClassType;
-            this.revisionMatcher = revisionMatcher;
-        }
-
-        @Override
-        public boolean matches(SimpleSerializedObject<?> serializedObject) {
-            String expectedSerializedPayloadType = expectedSerializedClassType.apply(TEST_EVENT_PAYLOAD.getClass());
-
-            SerializedType type = serializedObject.getType();
-            String serializedTypeName = type.getName();
-            boolean isSerializedMetadata = serializedTypeName.equals(Metadata.class.getName());
-
-            return serializedObject.getData() != null &&
-                    serializedObject.getContentType().equals(byte[].class) &&
-                    (serializedTypeName.equals(expectedSerializedPayloadType) || isSerializedMetadata) &&
-                    (isSerializedMetadata || revisionMatcher.test(type.getRevision()));
-        }
-    }
-
 }
