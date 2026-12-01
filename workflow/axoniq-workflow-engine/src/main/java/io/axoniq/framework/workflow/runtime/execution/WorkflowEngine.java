@@ -38,6 +38,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
@@ -633,6 +634,18 @@ public class WorkflowEngine implements
     private CompletableFuture<Void> restoreWorkflow(String workflowId,
                                                     ProcessingContext claimContext,
                                                     ProcessingContext executionContext) {
+        return restoreWorkflow(workflowId, claimContext, executionContext, new AtomicBoolean());
+    }
+
+    /**
+     * Restores one instance like {@link #restoreWorkflow(String, ProcessingContext, ProcessingContext)}, unless the
+     * caller gave up on it: a read that finishes after its caller timed out must not leave an execution behind that
+     * nobody starts.
+     */
+    private CompletableFuture<Void> restoreWorkflow(String workflowId,
+                                                    ProcessingContext claimContext,
+                                                    ProcessingContext executionContext,
+                                                    AtomicBoolean abandoned) {
         return unitOfWorkFactory
                 .create("restore-" + workflowId)
                 .executeWithResult(sourcingContext -> {
@@ -641,10 +654,15 @@ public class WorkflowEngine implements
                     ProcessingContextUtils.copyResources(claimContext, sourcingContext);
                     return workflowStore
                             .loadWorkflow(workflowId, sourcingContext)
-                            .thenAccept(state -> restoreWorkflow(workflowId,
-                                                                 state,
-                                                                 executionContext,
-                                                                 sourcedAt(sourcingContext)));
+                            .thenAccept(state -> {
+                                if (abandoned.get()) {
+                                    return;
+                                }
+                                restoreWorkflow(workflowId, state, executionContext, sourcedAt(sourcingContext));
+                                if (abandoned.get()) {
+                                    forgetAbandonedRestore(workflowId, executionContext);
+                                }
+                            });
                 })
                 .thenApply(ignored -> null);
     }
@@ -685,6 +703,15 @@ public class WorkflowEngine implements
     }
 
     /**
+     * Removes the execution an abandoned restore of the given workflow saved on the given context, if any. Checked on
+     * both sides of the timeout, so the execution is removed whichever of the save and the timeout comes first.
+     */
+    private void forgetAbandonedRestore(String workflowId, ProcessingContext executionContext) {
+        workflowExecutionRepository.removeAll(execution -> execution.workflowId().equals(workflowId)
+                && execution.processingContext() == executionContext);
+    }
+
+    /**
      * Loads a hibernated workflow back from the event store and starts it, as the hibernation support's
      * {@link WorkflowEngineHibernationSupport.WorkflowLoader}. The given action runs on the loaded execution before its
      * body starts.
@@ -693,9 +720,16 @@ public class WorkflowEngine implements
                               ProcessingContext executionContext,
                               @Nullable Segment segment,
                               Consumer<WorkflowExecution> beforeStart) {
-        restoreWorkflow(workflowId, executionContext, executionContext)
-                .orTimeout(restoreTimeout.toMillis(), TimeUnit.MILLISECONDS)
-                .join();
+        var abandoned = new AtomicBoolean();
+        try {
+            restoreWorkflow(workflowId, executionContext, executionContext, abandoned)
+                    .orTimeout(restoreTimeout.toMillis(), TimeUnit.MILLISECONDS)
+                    .join();
+        } catch (RuntimeException e) {
+            abandoned.set(true);
+            forgetAbandonedRestore(workflowId, executionContext);
+            throw e;
+        }
         var execution = workflowExecutionRepository.findById(workflowId).orElseThrow();
         if (execution.state().workflowStatus().isTerminal()) {
             // Another node ended it while it hibernated here: forget it, as a claim does.
