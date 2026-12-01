@@ -168,9 +168,10 @@ public class WorkflowEngine implements
      * Enables hibernation: a workflow that only waits for an external event or a deadline is removed from memory, and
      * restored from the event store when that event arrives or that deadline expires.
      * <p>
-     * Set outside the constructor, like {@link #setCheckpointingSupport(WorkflowEngineCheckpointingSupport)}, by the
-     * workflow module when its hibernation setting is enabled. The {@link WorkflowEngineHibernationSupport} owns the
-     * bookkeeping; this engine only hands it events, cancellations and executions at a few hooks.
+     * Invoked by the workflow module when its hibernation setting is enabled. The engine creates the
+     * {@link WorkflowEngineHibernationSupport} itself, because the support needs the engine's repository and
+     * cancellation service. The support owns the bookkeeping; this engine only hands it events, cancellations and
+     * executions at a few hooks.
      *
      * @param scheduler    schedules the passes and the deadlines of hibernated workflows
      * @param clock        the clock the scheduler measures deadlines with
