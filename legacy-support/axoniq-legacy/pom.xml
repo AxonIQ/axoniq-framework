@@ -229,6 +229,12 @@
             <scope>test</scope>
         </dependency>
         <dependency>
+            <groupId>io.axoniq.framework</groupId>
+            <artifactId>axoniq-testcontainer</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>org.testcontainers</groupId>
             <artifactId>testcontainers-junit-jupiter</artifactId>
             <version>${testcontainers.version}</version>
@@ -296,6 +302,26 @@
                                     <artifactId>axon-modelling</artifactId>
                                     <version>${axon4.serializer.version}</version>
                                     <destFileName>axon-modelling-af4.jar</destFileName>
+                                </artifactItem>
+                                <!-- Axon Framework 4's Axon Server clients, for the Axon Server event scheduler
+                                     tests in both directions. -->
+                                <artifactItem>
+                                    <groupId>org.axonframework</groupId>
+                                    <artifactId>axon-eventsourcing</artifactId>
+                                    <version>${axon4.serializer.version}</version>
+                                    <destFileName>axon-eventsourcing-af4.jar</destFileName>
+                                </artifactItem>
+                                <artifactItem>
+                                    <groupId>org.axonframework</groupId>
+                                    <artifactId>axon-configuration</artifactId>
+                                    <version>${axon4.serializer.version}</version>
+                                    <destFileName>axon-configuration-af4.jar</destFileName>
+                                </artifactItem>
+                                <artifactItem>
+                                    <groupId>org.axonframework</groupId>
+                                    <artifactId>axon-server-connector</artifactId>
+                                    <version>${axon4.serializer.version}</version>
+                                    <destFileName>axon-server-connector-af4.jar</destFileName>
                                 </artifactItem>
                             </artifactItems>
                         </configuration>
