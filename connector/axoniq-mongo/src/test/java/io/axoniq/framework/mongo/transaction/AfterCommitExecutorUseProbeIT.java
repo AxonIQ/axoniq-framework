@@ -25,7 +25,9 @@ import org.testcontainers.mongodb.MongoDBContainer;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -76,6 +78,58 @@ class AfterCommitExecutorUseProbeIT {
                                        + ", documents = " + count
                                        + ", session still has active transaction = " + activeTransaction);
             assertThat(count).isEqualTo(1);
+            assertThat(activeTransaction).isFalse();
+        }
+    }
+
+    @Test
+    void firstUseInAnOnErrorHandlerAfterTheRollbackIsRejectedAndLeavesNoOpenTransaction() throws Exception {
+        // given
+        try (MongoClient mongoClient = MongoClients.create(MONGO.getReplicaSetUrl("probe"))) {
+            MongoCollection<Document> collection = mongoClient.getDatabase("probe").getCollection("onerror");
+            collection.drop();
+            mongoClient.getDatabase("probe").createCollection("onerror");
+            List<ClientSession> sessions = new CopyOnWriteArrayList<>();
+            var provider = new MongoTransactionalExecutorProvider(mongoClient);
+            var unitOfWorkFactory = new TransactionalUnitOfWorkFactory(
+                    new ClientSessionTransactionManager(() -> {
+                        ClientSession session = mongoClient.startSession();
+                        sessions.add(session);
+                        return session;
+                    }),
+                    new SimpleUnitOfWorkFactory(EmptyApplicationContext.INSTANCE)
+            );
+
+            // when
+            CompletableFuture<Throwable> onErrorWrite = new CompletableFuture<>();
+            AtomicBoolean afterCommitRan = new AtomicBoolean();
+            CompletableFuture<Object> result = unitOfWorkFactory.create().executeWithResult(context -> {
+                // registered after the manager's rollback hook (pre-invocation), so it runs after it
+                context.onError((c, phase, e) -> provider.getTransactionalExecutor(c)
+                                                          .accept(s -> collection.insertOne(s, new Document("_id", "x")))
+                                                          .whenComplete((r, ex) -> onErrorWrite.complete(ex)));
+                context.runOnAfterCommit(c -> afterCommitRan.set(true));
+                return CompletableFuture.failedFuture(new IllegalStateException("failing on purpose"));
+            });
+            Throwable unitOfWorkFailure = null;
+            try {
+                result.get(30, TimeUnit.SECONDS);
+            } catch (ExecutionException e) {
+                unitOfWorkFailure = e.getCause();
+            }
+            Throwable executorFailure = onErrorWrite.get(30, TimeUnit.SECONDS);
+
+            // then
+            long count = collection.countDocuments();
+            boolean activeTransaction = !sessions.isEmpty() && sessions.get(0).hasActiveTransaction();
+            System.out.println("PROBE onError: unit of work failure = " + unitOfWorkFailure
+                                       + ", after-commit ran = " + afterCommitRan.get()
+                                       + ", executor future failure = " + executorFailure
+                                       + ", sessions started = " + sessions.size()
+                                       + ", documents = " + count
+                                       + ", session still has active transaction = " + activeTransaction);
+            assertThat(afterCommitRan).isFalse();
+            assertThat(executorFailure).isNotNull();
             assertThat(activeTransaction).isFalse();
         }
     }
