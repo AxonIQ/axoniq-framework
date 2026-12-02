@@ -78,6 +78,7 @@ public final class SimpleWorkflowExecution
     private final ReachedSteps reachedSteps;
     private final WorkflowTerminalTransition terminalTransition = this::transitionToTerminalState;
     private final WorkflowCancellation.Request workflowCancellationRequest;
+    private final WorkflowExecutionHibernationSupport hibernationSupport;
     private final WorkflowExecutionCheckpointingSupport checkpointingSupport =
             new WorkflowExecutionCheckpointingSupport(
                     new ExecutionTaskQueue() {
@@ -108,7 +109,6 @@ public final class SimpleWorkflowExecution
     private boolean running = false;
     private boolean stoppedForRecovery = false;
     private volatile Thread workflowThread;
-    private final WorkflowExecutionHibernationSupport hibernationSupport;
     // State variables
     private volatile EventSourcedWorkflowState workflowState;
 
@@ -180,7 +180,7 @@ public final class SimpleWorkflowExecution
         this.workflowCancellationRequest = new DefaultWorkflowCancellation(this, contextDelegate, runningSteps);
         this.hibernationSupport = new WorkflowExecutionHibernationSupport(
                 this,
-                () -> !contextDelegate.isStepInProgress()
+                () -> !contextDelegate.hasStepInProgress()
                         && taskQueue.isEmpty()
                         && !workflowCancellationRequest.hasPendingWorkflowCancellation(),
                 eventWaitConditions,

@@ -155,7 +155,7 @@ class WorkflowExecutionOperationsDelegationTest {
             // given
             var stepInProgressWhileWaiting = new AtomicBoolean();
             doAnswer(invocation -> {
-                stepInProgressWhileWaiting.set(delegation.isStepInProgress());
+                stepInProgressWhileWaiting.set(delegation.hasStepInProgress());
                 return null;
             }).when(workflowExecution).awaitStateChange(any());
 
@@ -165,7 +165,7 @@ class WorkflowExecutionOperationsDelegationTest {
             // then
             verify(workflowExecution).awaitStateChange(any());
             assertThat(stepInProgressWhileWaiting).isTrue();
-            assertThat(delegation.isStepInProgress()).isFalse();
+            assertThat(delegation.hasStepInProgress()).isFalse();
         }
 
         @Test
@@ -175,7 +175,7 @@ class WorkflowExecutionOperationsDelegationTest {
             assertThatThrownBy(() -> delegation.version(downgrade)).isInstanceOf(IllegalArgumentException.class);
 
             // then
-            assertThat(delegation.isStepInProgress()).isFalse();
+            assertThat(delegation.hasStepInProgress()).isFalse();
         }
     }
 

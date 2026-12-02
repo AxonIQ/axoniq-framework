@@ -38,7 +38,6 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -47,8 +46,8 @@ import java.util.function.Supplier;
  * Hibernates the idle workflows of a {@link WorkflowEngine}: a workflow that only waits for an external event or a
  * deadline leaves memory, and is restored from the event store when that event arrives or that deadline expires.
  * <p>
- * Residency follows the execution repository, the way an Axon Framework saga repository owns which sagas are in
- * memory: a workflow is in memory while the {@link WorkflowExecutionRepository} holds its execution. A lock per
+ * Residency follows the execution repository: a workflow is in memory while the {@link WorkflowExecutionRepository}
+ * holds its execution. A lock per
  * workflow id, from a {@link PessimisticLockFactory}, keeps hibernation, event delivery, cancellation and wakes of one
  * workflow apart, so an event or a cancellation either reaches the execution in memory or finds the workflow
  * hibernated, never neither. The execution itself only reports whether it is at a safe point, through its
@@ -76,6 +75,9 @@ import java.util.function.Supplier;
 final class WorkflowEngineHibernationSupport {
 
     private static final Logger logger = LoggerFactory.getLogger(WorkflowEngineHibernationSupport.class);
+    // The lock that keeps a hibernation and the completion of a claim apart from a release of the same segment. Taken
+    // after the lock of a workflow, never before it.
+    private static final String SEGMENT_LOCK = "segment-lock";
 
     private final WorkflowScheduler scheduler;
     private final Clock clock;
@@ -88,7 +90,7 @@ final class WorkflowEngineHibernationSupport {
     private final Duration interval;
     private final Executor wakeExecutor;
     private final Supplier<@Nullable WorkflowEngineIndexSupport> indexSupport;
-    private final LockFactory locks = PessimisticLockFactory.usingDefaults();
+    private final LockFactory lockFactory = PessimisticLockFactory.usingDefaults();
     private final Map<String, Hibernation> hibernations = new ConcurrentHashMap<>();
     // The hibernated workflows of each segment by segment id, so a segment's are found directly.
     private final Map<Integer, Set<String>> hibernatedBySegment = new ConcurrentHashMap<>();
@@ -98,8 +100,6 @@ final class WorkflowEngineHibernationSupport {
     // The claim in progress of each segment and the claimed segments, by segment id.
     private final Map<Integer, SegmentClaim> claims = new ConcurrentHashMap<>();
     private final Map<Integer, Segment> claimedSegments = new ConcurrentHashMap<>();
-    // Keeps a hibernation and the completion of a claim apart from a release of the same segment.
-    private final ReentrantLock segmentLock = new ReentrantLock();
     // Cleared on stop, so no workflow hibernates after the hibernated ones are dropped.
     private volatile boolean running;
     private volatile WorkflowScheduler.@Nullable ScheduledTask nextPass;
@@ -109,7 +109,8 @@ final class WorkflowEngineHibernationSupport {
      *
      * @param scheduler           schedules the passes and the deadlines of hibernated workflows
      * @param clock               the clock the scheduler measures deadlines with
-     * @param repository          the executions in memory
+     * @param repository          the repository of the engine's executions, which holds a workflow's execution
+     *                            while it is in memory
      * @param cancellationService the cancellation registrations of the live workflows
      * @param checkpointWorkIndex the workflows with unsafe checkpoint work
      * @param unitOfWorkFactory   creates the unit of work of a wake outside event handling
@@ -210,7 +211,7 @@ final class WorkflowEngineHibernationSupport {
      */
     boolean deliver(String workflowId, EventMessage event, ProcessingContext context) {
         boolean firstQueued;
-        try (var ignored = locks.obtainLock(workflowId)) {
+        try (var ignored = lockFactory.obtainLock(workflowId)) {
             var execution = repository.findById(workflowId);
             if (execution.isPresent()) {
                 execution.get().onEvent(event, context);
@@ -315,7 +316,7 @@ final class WorkflowEngineHibernationSupport {
      */
     private void drop(Map<String, Hibernation> dropped) {
         dropped.forEach((workflowId, hibernation) -> {
-            try (var ignored = locks.obtainLock(workflowId)) {
+            try (var ignored = lockFactory.obtainLock(workflowId)) {
                 if (removeHibernation(workflowId, hibernation)) {
                     queuedEvents.remove(workflowId);
                     hibernation.wakeTimer().cancel();
@@ -361,7 +362,7 @@ final class WorkflowEngineHibernationSupport {
     /**
      * Returns the hibernations of the workflows that hibernated in, or were adopted by, the given segment.
      */
-    private Map<String, Hibernation> hibernationsOf(Segment segment) {
+    private Map<String, Hibernation> hibernatedWorkflowsFor(Segment segment) {
         var ofSegment = new HashMap<String, Hibernation>();
         for (var workflowId : hibernatedBySegment.getOrDefault(segment.getSegmentId(), Set.of())) {
             var hibernation = hibernations.get(workflowId);
@@ -387,13 +388,10 @@ final class WorkflowEngineHibernationSupport {
      * {@link #claimed(Segment, SegmentClaim)}
      */
     SegmentClaim claiming(Segment segment) {
-        segmentLock.lock();
-        try {
+        try (var ignored = lockFactory.obtainLock(SEGMENT_LOCK)) {
             // A split or a merge replaced the claimed segments this one overlaps, so none of them owns a workflow now.
             claimedSegments.values().removeIf(claimed -> claimed.matches(segment.getSegmentId())
                     || segment.matches(claimed.getSegmentId()));
-        } finally {
-            segmentLock.unlock();
         }
         var leftovers = new HashMap<String, Hibernation>();
         hibernations.forEach((workflowId, hibernation) -> {
@@ -409,19 +407,17 @@ final class WorkflowEngineHibernationSupport {
 
     /**
      * Completes the given claim, so the segment's workflows may hibernate from now on. Does nothing when the segment
-     * was released meanwhile, because a claim that timed out keeps loading after its release.
+     * was released meanwhile, also when a later claim of the same segment id started since: that later claim
+     * completes the segment itself.
      *
      * @param segment the claimed segment
      * @param claim   the claim {@link #claiming(Segment)} returned
      */
     void claimed(Segment segment, SegmentClaim claim) {
-        segmentLock.lock();
-        try {
+        try (var ignored = lockFactory.obtainLock(SEGMENT_LOCK)) {
             if (claims.remove(segment.getSegmentId(), claim)) {
                 claimedSegments.put(segment.getSegmentId(), segment);
             }
-        } finally {
-            segmentLock.unlock();
         }
     }
 
@@ -441,14 +437,15 @@ final class WorkflowEngineHibernationSupport {
                   Segment segment,
                   HibernatedWorkflows.HibernatedWorkflow workflow,
                   SegmentClaim claim) {
-        try (var ignored = locks.obtainLock(workflowId)) {
+        try (var ignored = lockFactory.obtainLock(workflowId)) {
             if (!running
                     || claims.get(segment.getSegmentId()) != claim
                     || hibernations.containsKey(workflowId)
                     || repository.findById(workflowId).isPresent()) {
                 return false;
             }
-            park(workflowId, segment, workflow.openWaits(), workflow.wakesAt(), new CompletableFuture<>());
+            recordHibernation(workflowId, segment, workflow.openWaits(), workflow.wakesAt(),
+                              new CompletableFuture<>());
             return true;
         }
     }
@@ -464,7 +461,7 @@ final class WorkflowEngineHibernationSupport {
         if (segment == null) {
             return;
         }
-        hibernationsOf(segment).values().forEach(hibernation -> hibernation.armed().complete(null));
+        hibernatedWorkflowsFor(segment).values().forEach(hibernation -> hibernation.armed().complete(null));
     }
 
     /**
@@ -474,25 +471,22 @@ final class WorkflowEngineHibernationSupport {
      * @param segment the released segment
      */
     void release(Segment segment) {
-        segmentLock.lock();
-        try {
+        try (var ignored = lockFactory.obtainLock(SEGMENT_LOCK)) {
             claims.remove(segment.getSegmentId());
             claimedSegments.remove(segment.getSegmentId());
-        } finally {
-            segmentLock.unlock();
         }
         // Outside the segment lock: dropping takes the lock of each workflow, which a hibernation holds before it.
-        drop(hibernationsOf(segment));
+        drop(hibernatedWorkflowsFor(segment));
     }
 
     /**
      * Keeps the given workflow out of memory until an awaited event, its deadline or a cancellation wakes it.
      */
-    private void park(String workflowId,
-                      @Nullable Segment segment,
-                      Set<String> openWaits,
-                      Instant wakesAt,
-                      CompletableFuture<Void> armed) {
+    private void recordHibernation(String workflowId,
+                                   @Nullable Segment segment,
+                                   Set<String> openWaits,
+                                   Instant wakesAt,
+                                   CompletableFuture<Void> armed) {
         var timer = scheduler.schedule(wakesAt);
         addHibernation(workflowId, new Hibernation(segment, Set.copyOf(openWaits), wakesAt, timer, armed));
         cancellationService.register(workflowId, new HibernatedWorkflowCancellation(workflowId));
@@ -524,9 +518,9 @@ final class WorkflowEngineHibernationSupport {
      * @return {@code false}, keeping the workflow in memory, when it is not at a safe point, or when one of its waits
      * has no readable timeout, because nothing could wake that wait again
      */
-    private boolean hibernate(WorkflowExecution execution, Supplier<Optional<Set<String>>> safePoint) {
+    private boolean hibernate(WorkflowExecution execution, Supplier<Set<String>> safePoint) {
         var workflowId = execution.workflowId();
-        try (var ignored = locks.obtainLock(workflowId)) {
+        try (var ignored = lockFactory.obtainLock(workflowId)) {
             if (!running || !isInMemory(execution)) {
                 return false;
             }
@@ -534,30 +528,28 @@ final class WorkflowEngineHibernationSupport {
             if (openWaits.isEmpty()) {
                 return false;
             }
-            var deadline = nearestDeadline(execution, openWaits.get());
+            var deadline = nearestDeadline(execution, openWaits);
             if (deadline.isEmpty()) {
                 logger.debug("Not hibernating workflow [{}]: not each of its waits {} has a readable timeout.",
-                             workflowId, openWaits.get());
+                             workflowId, openWaits);
                 return false;
             }
             var segmented = Segment.fromContext(execution.processingContext()).isPresent();
-            segmentLock.lock();
-            try {
+            try (var ignoredSegment = lockFactory.obtainLock(SEGMENT_LOCK)) {
                 // The segment in its context may be one that a split or a merge replaced since, so the workflow is
-                // parked under the claimed segment that owns it now.
+                // hibernated under the claimed segment that owns it now.
                 var segment = segmented ? claimedSegmentOwning(workflowId) : null;
                 if (segmented && segment == null) {
                     // Its segment is being released, and the release stops the execution instead, or it is still
                     // being claimed, and a later pass hibernates it.
                     return false;
                 }
-                park(workflowId, segment, openWaits.get(), deadline.get(), CompletableFuture.completedFuture(null));
+                recordHibernation(workflowId, segment, openWaits, deadline.get(),
+                                  CompletableFuture.completedFuture(null));
                 var index = indexSupport.get();
                 if (index != null) {
                     index.wakesAt(segment, workflowId, deadline.get());
                 }
-            } finally {
-                segmentLock.unlock();
             }
             repository.remove(workflowId);
             checkpointWorkIndex.markSafe(workflowId);
@@ -672,7 +664,7 @@ final class WorkflowEngineHibernationSupport {
                                      executionContext.putResource(Segment.RESOURCE_KEY, segment);
                                  }
                                  var loaded = loader.load(workflowId, executionContext, segment);
-                                 try (var ignored = locks.obtainLock(workflowId)) {
+                                 try (var ignored = lockFactory.obtainLock(workflowId)) {
                                      // Only the hibernation this wake loaded: one dropped meanwhile left this node,
                                      // and one that replaced it may be newer than what was loaded.
                                      if (hibernations.get(workflowId) == hibernation) {
@@ -697,7 +689,7 @@ final class WorkflowEngineHibernationSupport {
         if (!running) {
             return;
         }
-        try (var ignored = locks.obtainLock(workflowId)) {
+        try (var ignored = lockFactory.obtainLock(workflowId)) {
             var current = hibernations.get(workflowId);
             if (current == null) {
                 return;
@@ -800,8 +792,8 @@ final class WorkflowEngineHibernationSupport {
     }
 
     /**
-     * A claim of a segment that is still loading. It is compared by identity, so a claim that timed out never passes
-     * for the next claim of the same segment.
+     * A claim of a segment that is still loading. It is compared by identity, so an earlier claim of a segment,
+     * released meanwhile, never completes a later claim of the same segment id.
      */
     static final class SegmentClaim {
 
@@ -871,7 +863,7 @@ final class WorkflowEngineHibernationSupport {
         private <T> CompletableFuture<T> whileInMemory(Function<WorkflowCancellation, CompletableFuture<T>> request,
                                                        Supplier<CompletableFuture<T>> afterHibernation) {
             var workflowId = execution.workflowId();
-            try (var ignored = locks.obtainLock(workflowId)) {
+            try (var ignored = lockFactory.obtainLock(workflowId)) {
                 var inMemory = repository.findById(workflowId).orElse(null);
                 if (inMemory == execution || (inMemory == null && !hibernations.containsKey(workflowId))) {
                     return request.apply(delegate);

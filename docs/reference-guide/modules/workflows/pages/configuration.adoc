@@ -266,6 +266,9 @@ A workflow hibernates only while it waits for events or deadlines, never while a
 It wakes up when an event it waits for arrives, when the nearest timeout of its waits expires, or when a cancellation is requested for it.
 Hibernating writes no events.
 
+Give the waits of hibernating workflows associations, see xref:waiting-for-events.adoc#_association_dsl[Association DSL].
+A wait with a custom predicate and no associations wakes every hibernated workflow that waits for the same event name, because each one is loaded to check the predicate.
+
 Every 30 seconds, the engine asks the workflows in memory to hibernate.
 Set `hibernationInterval` on the module, in milliseconds, to change that.
 A wake that failed, for example because the event store was unreachable, is tried again after the same interval.
