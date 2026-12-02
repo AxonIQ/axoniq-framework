@@ -379,8 +379,11 @@ public interface WorkflowModule<C extends WorkflowContext> extends Module {
          * different settings go into separate workflow modules.
          *
          * @return this phase, for further optional configuration
+         * @throws UnsupportedOperationException if this phase does not support hibernation
          */
-        OptionalPhase<C> withHibernation();
+        default OptionalPhase<C> withHibernation() {
+            throw new UnsupportedOperationException();
+        }
 
         /**
          * Sets the time between 2 hibernation passes of this module, in milliseconds. A pass asks every workflow in
