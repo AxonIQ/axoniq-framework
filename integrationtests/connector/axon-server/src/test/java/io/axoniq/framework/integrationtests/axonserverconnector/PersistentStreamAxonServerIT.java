@@ -13,6 +13,10 @@ import io.axoniq.framework.axonserver.connector.event.PersistentStreamEventSourc
 import io.axoniq.framework.axonserver.connector.event.PersistentStreamScheduledExecutorBuilder;
 import io.axoniq.framework.axonserver.connector.event.PersistentStreamSequencingPolicy;
 import io.axoniq.framework.integrationtests.testsuite.infrastructure.AxonServerTestInfrastructure;
+import io.axoniq.framework.messaging.deadletter.DeadLetter;
+import io.axoniq.framework.messaging.deadletter.InMemorySequencedDeadLetterQueue;
+import io.axoniq.framework.messaging.deadletter.SequencedDeadLetterProcessor;
+import io.axoniq.framework.messaging.eventhandling.deadletter.DeadLetterQueueConfiguration;
 import org.axonframework.common.configuration.AxonConfiguration;
 import org.axonframework.common.configuration.Configuration;
 import org.axonframework.eventsourcing.configuration.EventSourcingConfigurer;
@@ -20,6 +24,7 @@ import org.axonframework.integrationtests.testsuite.infrastructure.TestInfrastru
 import org.axonframework.messaging.core.MessageStream;
 import org.axonframework.messaging.core.QualifiedName;
 import org.axonframework.messaging.core.SubscribableEventSource;
+import org.axonframework.messaging.core.sequencing.SequencingPolicy;
 import org.axonframework.messaging.core.sequencing.SequentialPolicy;
 import org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory;
 import org.axonframework.messaging.eventhandling.EventHandlingComponent;
@@ -32,17 +37,28 @@ import org.axonframework.messaging.eventhandling.processing.subscribing.Subscrib
 import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.*;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 /**
- * Integration test verifying that a persistent stream event source receives events published to Axon Server
- * via a persistent stream, matching the declarative configuration documented in the connector reference guide.
+ * Integration test verifying the persistent stream integration with Axon Server, grouped in the following nested
+ * classes:
+ * <ul>
+ *     <li>{@link EventDelivery} - events published to Axon Server reach the subscriber</li>
+ *     <li>{@link AckTokenPersistence} - a restarted subscriber only receives events published after the restart</li>
+ *     <li>{@link DeadLetterQueue} - failed events are enqueued, other events keep flowing, and enqueued events can be
+ *     processed again once the handler recovers</li>
+ * </ul>
  * <p>
  * Each test uses a unique stream name (UUID suffix) to prevent cross-test contamination when the shared Axon Server
  * container is reused across test runs in the same JVM.
@@ -53,7 +69,7 @@ import static org.awaitility.Awaitility.await;
  * }</pre>
  *
  * @author Jakob Hatzl
- * @since 5.2.0
+ * @author Steven van Beelen
  */
 class PersistentStreamAxonServerIT {
 
@@ -107,7 +123,6 @@ class PersistentStreamAxonServerIT {
             await().atMost(15, TimeUnit.SECONDS)
                    .untilAsserted(() -> assertThat(received).hasSize(3));
         }
-
     }
 
     @Nested
@@ -137,6 +152,167 @@ class PersistentStreamAxonServerIT {
             // then - only the two post-restart events arrive; initial events are not re-delivered
             await().atMost(15, TimeUnit.SECONDS)
                    .untilAsserted(() -> assertThat(received).hasSize(2));
+        }
+    }
+
+    @Nested
+    class DeadLetterQueue {
+
+        private static final String DLQ_PROCESSOR_NAME = "persistent-stream-dlq-test-module";
+        private static final String DLQ_COMPONENT_NAME = "persistent-stream-dlq-component";
+
+        private CopyOnWriteArrayList<String> handled;
+        private AtomicBoolean healthy;
+        private InMemorySequencedDeadLetterQueue<EventMessage> deadLetterQueue;
+
+        @BeforeEach
+        void setUpDeadLetterQueue() {
+            // replace the configuration of the outer setup, as these tests need a dead-letter queue
+            configuration.shutdown();
+            configuration = null;
+            streamName = "dlq-stream-" + UUID.randomUUID();
+            handled = new CopyOnWriteArrayList<>();
+            healthy = new AtomicBoolean(false);
+            deadLetterQueue = InMemorySequencedDeadLetterQueue.defaultQueue();
+        }
+
+        @Test
+        void enqueuesFailedEventsAndKeepsHandlingOtherEvents() {
+            // given
+            configuration = buildDeadLetterQueueConfiguration(event -> event.id());
+
+            // when
+            publishEvents(new StreamTestEvent("ok-1"),
+                          new StreamTestEvent("bad-1"),
+                          new StreamTestEvent("ok-2"),
+                          new StreamTestEvent("bad-2"));
+
+            // then
+            await().atMost(15, TimeUnit.SECONDS)
+                   .untilAsserted(() -> assertThat(handled).containsExactlyInAnyOrder("ok-1", "ok-2"));
+            await().atMost(15, TimeUnit.SECONDS)
+                   .untilAsserted(() -> assertThat(enqueuedEventIds()).containsExactlyInAnyOrder("bad-1", "bad-2"));
+            assertThat(deadLetters()).allSatisfy(letter -> assertThat(letter.cause())
+                    .hasValueSatisfying(cause -> assertThat(cause.message())
+                            .contains("Failing on " + eventIdOf(letter))));
+        }
+
+        @Test
+        void enqueuesLaterEventsOfTheSameSequenceBehindTheFailedEvent() {
+            // given
+            configuration = buildDeadLetterQueueConfiguration(event -> "single-sequence");
+
+            // when
+            publishEvents(new StreamTestEvent("bad-1"), new StreamTestEvent("ok-1"));
+
+            // then
+            await().atMost(15, TimeUnit.SECONDS)
+                   .untilAsserted(() -> assertThat(enqueuedEventIds()).containsExactlyInAnyOrder("bad-1", "ok-1"));
+            assertThat(handled).isEmpty();
+            // the failed event is first in the sequence, with the later event enqueued behind it
+            assertThat(eventIdsOf(deadLetterSequence("single-sequence"))).containsExactly("bad-1", "ok-1");
+        }
+
+        @Test
+        void processesEnqueuedEventsOnceTheHandlerRecovers() {
+            // given
+            configuration = buildDeadLetterQueueConfiguration(StreamTestEvent::id);
+            publishEvents(new StreamTestEvent("ok-1"), new StreamTestEvent("bad-1"), new StreamTestEvent("bad-2"));
+            await().atMost(15, TimeUnit.SECONDS)
+                   .untilAsserted(() -> assertThat(enqueuedEventIds()).containsExactlyInAnyOrder("bad-1", "bad-2"));
+            SequencedDeadLetterProcessor<EventMessage> processor = deadLetterProcessor();
+
+            // when
+            healthy.set(true);
+            boolean firstRetry = processor.processAny().orTimeout(10, TimeUnit.SECONDS).join();
+            boolean secondRetry = processor.processAny().orTimeout(10, TimeUnit.SECONDS).join();
+
+            // then
+            assertThat(firstRetry).isTrue();
+            assertThat(secondRetry).isTrue();
+            assertThat(handled).containsExactlyInAnyOrder("ok-1", "bad-1", "bad-2");
+            assertThat(deadLetters()).isEmpty();
+        }
+
+        private List<DeadLetter<? extends EventMessage>> deadLetters() {
+            List<DeadLetter<? extends EventMessage>> letters = new ArrayList<>();
+            deadLetterQueue.deadLetters(null)
+                           .orTimeout(10, TimeUnit.SECONDS)
+                           .join()
+                           .forEach(sequence -> sequence.forEach(letters::add));
+            return letters;
+        }
+
+        private Iterable<DeadLetter<? extends EventMessage>> deadLetterSequence(Object sequenceIdentifier) {
+            return deadLetterQueue.deadLetterSequence(sequenceIdentifier, null)
+                                  .orTimeout(10, TimeUnit.SECONDS)
+                                  .join();
+        }
+
+        private List<String> enqueuedEventIds() {
+            return eventIdsOf(deadLetters());
+        }
+
+        private List<String> eventIdsOf(Iterable<DeadLetter<? extends EventMessage>> letters) {
+            List<String> ids = new ArrayList<>();
+            letters.forEach(letter -> ids.add(eventIdOf(letter)));
+            return ids;
+        }
+
+        private String eventIdOf(DeadLetter<? extends EventMessage> letter) {
+            return letter.message().payloadAs(StreamTestEvent.class).id();
+        }
+
+        @SuppressWarnings("unchecked")
+        private SequencedDeadLetterProcessor<EventMessage> deadLetterProcessor() {
+            return configuration.getModuleConfiguration("EventProcessor[" + DLQ_PROCESSOR_NAME + "]")
+                                .orElseThrow()
+                                .getComponent(SequencedDeadLetterProcessor.class,
+                                              "EventHandlingComponent[" + DLQ_PROCESSOR_NAME + "]["
+                                                      + DLQ_COMPONENT_NAME + "]");
+        }
+
+        /**
+         * Builds a configuration with a subscribing processor on a persistent stream and a dead-letter queue. The
+         * stream's sequencing policy is sequential, which is at least as strict as the policy of the component.
+         *
+         * @param sequenceOf resolves the sequence identifier of an event, as used by the dead-letter queue
+         */
+        private AxonConfiguration buildDeadLetterQueueConfiguration(Function<StreamTestEvent, Object> sequenceOf) {
+            SubscribingEventProcessorModule module =
+                    EventProcessorModule.subscribing(DLQ_PROCESSOR_NAME)
+                                        .eventHandlingComponents(components -> components.declarative(
+                                                DLQ_COMPONENT_NAME, cfg -> buildDeadLetterQueueComponent(sequenceOf)
+                                        ))
+                                        .customized((c, subscribing) -> subscribing
+                                                .eventSource(buildPersistentStreamSource(streamName, c))
+                                                .extend(DeadLetterQueueConfiguration.class,
+                                                        () -> new DeadLetterQueueConfiguration()
+                                                                .enabled()
+                                                                .factory((name, ignored) -> deadLetterQueue)));
+            return EventSourcingConfigurer.create()
+                                          .componentRegistry(INFRASTRUCTURE::configureInfrastructure)
+                                          .messaging(msg -> msg.eventProcessing(
+                                                  ep -> ep.subscribing(subscribing -> subscribing.processor(module))
+                                          ))
+                                          .start();
+        }
+
+        private SimpleEventHandlingComponent buildDeadLetterQueueComponent(
+                Function<StreamTestEvent, Object> sequenceOf
+        ) {
+            SequencingPolicy<EventMessage> policy =
+                    (event, context) -> Optional.of(sequenceOf.apply(event.payloadAs(StreamTestEvent.class)));
+            SimpleEventHandlingComponent component = SimpleEventHandlingComponent.create(DLQ_COMPONENT_NAME, policy);
+            component.subscribe(new QualifiedName("test", "StreamTestEvent"), (event, context) -> {
+                StreamTestEvent payload = event.payloadAs(StreamTestEvent.class);
+                if (payload.id().startsWith("bad") && !healthy.get()) {
+                    return MessageStream.failed(new IllegalStateException("Failing on " + payload.id()));
+                }
+                handled.add(payload.id());
+                return MessageStream.empty();
+            });
+            return component;
         }
     }
 
@@ -184,11 +360,11 @@ class PersistentStreamAxonServerIT {
     }
 
     /**
-     * Constructs a persistent stream event source for the given {@code streamName} using the same pattern as
-     * the declarative configuration documented in the connector reference guide.
+     * Constructs a persistent stream event source for the given {@code streamName} using the same pattern as the
+     * declarative configuration documented in the connector reference guide.
      *
      * @param streamName the unique persistent stream identifier in Axon Server
-     * @param c the running application configuration
+     * @param c          the running application configuration
      * @return a ready-to-subscribe {@link SubscribableEventSource}
      */
     private SubscribableEventSource buildPersistentStreamSource(String streamName, Configuration c) {
@@ -219,9 +395,9 @@ class PersistentStreamAxonServerIT {
     }
 
     /**
-     * Publishes the given {@code events} to Axon Server via {@link EventAppender} inside a {@link
-     * org.axonframework.messaging.core.unitofwork.UnitOfWork}. The call blocks until Axon Server acknowledges the
-     * append (or times out after 10 seconds).
+     * Publishes the given {@code events} to Axon Server via {@link EventAppender} inside a
+     * {@link org.axonframework.messaging.core.unitofwork.UnitOfWork}. The call blocks until Axon Server acknowledges
+     * the append (or times out after 10 seconds).
      *
      * @param events the event payloads to publish
      */
