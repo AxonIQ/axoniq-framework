@@ -1,290 +1,414 @@
 /*
- * Copyright (c) 2010-2026. AxonIQ B.V.
+ * Copyright (c) 2010-2026. Axoniq B.V.
  *
- * Licensed under the AXONIQ SOFTWARE SUBSCRIPTION AGREEMENT TERMS,
- * Version September 2025 (the "License");
- * The software is available under Non-Production Free License.
- * Production use requires a paid license. See the License for the
- * specific language governing permissions and limitations under
- * the License.
- *
- * You may not use this file except in compliance with the License.
- * You may obtain a copy of the License at:
- *
- *    https://www.axoniq.io/legal/terms-of-service
- *
- *
+ * Licensed under the Axoniq Terms of Service (the "Terms"). You may not
+ * use this file except in compliance with the Terms, available at
+ * https://www.axoniq.io/legal/terms-of-service
  */
 
 package org.axonframework.axonserver.connector.event.axon;
 
-import io.axoniq.axonserver.grpc.ErrorMessage;
-import io.axoniq.axonserver.grpc.InstructionAck;
-import io.axoniq.axonserver.grpc.control.ClientIdentification;
-import io.axoniq.axonserver.grpc.control.PlatformInboundInstruction;
-import io.axoniq.axonserver.grpc.control.PlatformInfo;
-import io.axoniq.axonserver.grpc.control.PlatformOutboundInstruction;
-import io.axoniq.axonserver.grpc.control.PlatformServiceGrpc;
+import io.axoniq.axonserver.grpc.MetaDataValue;
 import io.axoniq.axonserver.grpc.event.CancelScheduledEventRequest;
 import io.axoniq.axonserver.grpc.event.Event;
-import io.axoniq.axonserver.grpc.event.EventSchedulerGrpc;
 import io.axoniq.axonserver.grpc.event.RescheduleEventRequest;
 import io.axoniq.axonserver.grpc.event.ScheduleEventRequest;
 import io.axoniq.axonserver.grpc.event.ScheduleToken;
-import io.grpc.Server;
-import io.grpc.ServerBuilder;
-import io.grpc.stub.StreamObserver;
-import org.axonframework.axonserver.connector.AxonServerConfiguration;
-import org.axonframework.axonserver.connector.AxonServerConnectionManager;
-import org.axonframework.axonserver.connector.AxonServerException;
+import io.axoniq.framework.axonserver.connector.api.AxonServerConnectionManager;
+import org.axonframework.common.AxonConfigurationException;
+import org.axonframework.common.AxonException;
+import org.axonframework.conversion.Converter;
+import org.axonframework.conversion.jackson.JacksonConverter;
+import org.axonframework.eventhandling.scheduling.java.SimpleScheduleToken;
+import org.axonframework.messaging.core.MessageType;
 import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventhandling.GenericEventMessage;
-import org.axonframework.messaging.eventhandling.scheduling.java.SimpleScheduleToken;
-import org.axonframework.messaging.eventhandling.scheduling.quartz.QuartzScheduleToken;
-import org.axonframework.messaging.core.MessageType;
-import org.axonframework.messaging.core.Metadata;
-import org.axonframework.conversion.json.JacksonSerializer;
 import org.junit.jupiter.api.*;
 
+import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import static org.assertj.core.api.Assertions.*;
 
 /**
- * Test class validating the {@link AxonServerEventScheduler}.
+ * Test class validating the {@link AxonServerEventScheduler} against an in-process Axon Server stand-in that records
+ * the scheduling calls it receives.
  *
  * @author Marc Gathier
+ * @author Jakob Hatzl
  */
-public class AxonServerEventSchedulerTest {
+class AxonServerEventSchedulerTest {
 
-    private static Server server;
-    private AxonServerConnectionManager connectionManager;
+    private static final Instant TRIGGER = Instant.parse("2030-01-01T10:15:30Z");
 
+    private static AxonServerStandIn axonServer;
+    private static AxonServerStandIn.RecordingEventScheduler recorder;
+    private static AxonServerConnectionManager connectionManager;
+
+    private final Converter converter = new JacksonConverter();
     private AxonServerEventScheduler testSubject;
 
-    private static final Map<String, Event> scheduled = new ConcurrentHashMap<>();
-    private static final AtomicBoolean sendResponse = new AtomicBoolean(true);
-
     @BeforeAll
-    static void startServer() throws Exception {
-        server = ServerBuilder.forPort(18024)
-                              .addService(new PlatformServiceGrpc.PlatformServiceImplBase() {
-                                  @Override
-                                  public void getPlatformServer(ClientIdentification request,
-                                                                StreamObserver<PlatformInfo> responseObserver) {
-                                      responseObserver.onNext(
-                                              PlatformInfo.newBuilder().setSameConnection(true).build()
-                                      );
-                                      responseObserver.onCompleted();
-                                  }
-
-                                  @Override
-                                  public StreamObserver<PlatformInboundInstruction> openStream(
-                                          StreamObserver<PlatformOutboundInstruction> responseObserver
-                                  ) {
-                                      return new StreamObserver<>() {
-                                          @Override
-                                          public void onNext(PlatformInboundInstruction platformInboundInstruction) {
-                                              // Not needed
-                                          }
-
-                                          @Override
-                                          public void onError(Throwable throwable) {
-                                              // Not needed
-                                          }
-
-                                          @Override
-                                          public void onCompleted() {
-                                              // Not needed
-                                          }
-                                      };
-                                  }
-                              }).addService(new EventSchedulerGrpc.EventSchedulerImplBase() {
-                    @Override
-                    public void scheduleEvent(ScheduleEventRequest request,
-                                              StreamObserver<ScheduleToken> responseObserver) {
-                        if (sendResponse.get()) {
-                            String id = UUID.randomUUID().toString();
-                            scheduled.put(id, request.getEvent());
-                            responseObserver.onNext(ScheduleToken.newBuilder().setToken(id).build());
-                            responseObserver.onCompleted();
-                        }
-                    }
-
-                    @Override
-                    public void rescheduleEvent(RescheduleEventRequest request,
-                                                StreamObserver<ScheduleToken> responseObserver) {
-                        String token = request.getToken();
-                        if (request.getToken().isEmpty()) {
-                            token = UUID.randomUUID().toString();
-                        }
-                        scheduled.put(token, request.getEvent());
-                        responseObserver.onNext(ScheduleToken.newBuilder()
-                                                             .setToken(token)
-                                                             .build());
-                        responseObserver.onCompleted();
-                    }
-
-                    @Override
-                    public void cancelScheduledEvent(CancelScheduledEventRequest request,
-                                                     StreamObserver<InstructionAck> responseObserver) {
-                        if (!scheduled.containsKey(request.getToken())) {
-                            ErrorMessage errorMessage = ErrorMessage.newBuilder()
-                                                                    .setMessage("Schedule not found")
-                                                                    .addDetails("Detail1")
-                                                                    .addDetails("Detail2")
-                                                                    .setErrorCode("AXONIQ-2610")
-                                                                    .build();
-                            responseObserver.onNext(InstructionAck.newBuilder()
-                                                                  .setSuccess(false)
-                                                                  .setError(errorMessage)
-                                                                  .build());
-                        } else {
-                            scheduled.remove(request.getToken());
-                            responseObserver.onNext(InstructionAck.newBuilder().setSuccess(true).build());
-                        }
-                        responseObserver.onCompleted();
-                    }
-                }).build();
-        server.start();
+    static void startServer() throws IOException {
+        axonServer = AxonServerStandIn.start();
+        recorder = axonServer.recorder();
+        connectionManager = axonServer.connectionManager();
     }
 
     @AfterAll
-    static void shutdown() throws Exception {
-        server.shutdownNow().awaitTermination();
+    static void stopServer() throws InterruptedException {
+        axonServer.close();
     }
 
     @BeforeEach
     void setUp() {
-        sendResponse.set(true);
-        AxonServerConfiguration axonserverConfiguration = AxonServerConfiguration.builder()
-                                                                                 .servers("localhost:18024")
-                                                                                 .build();
-        connectionManager = AxonServerConnectionManager.builder()
-                                                       .axonServerConfiguration(axonserverConfiguration)
-                                                       .build();
-        testSubject = AxonServerEventScheduler.builder()
-                                              .eventSerializer(JacksonSerializer.defaultSerializer())
-                                              .connectionManager(connectionManager)
-                                              .build();
+        recorder.reset();
+        testSubject = schedulerBuilder().build();
         testSubject.start();
     }
 
-    @Test
-    void schedule() {
-        org.axonframework.messaging.eventhandling.scheduling.ScheduleToken token =
-                testSubject.schedule(Instant.now().plus(Duration.ofMinutes(5)), "TestEvent");
-        assertInstanceOf(SimpleScheduleToken.class, token);
-        SimpleScheduleToken simpleScheduleToken = (SimpleScheduleToken) token;
-        assertNotNull(scheduled.get(simpleScheduleToken.getTokenId()));
+    private AxonServerEventScheduler.Builder schedulerBuilder() {
+        return AxonServerEventScheduler.builder()
+                                       .connectionManager(connectionManager)
+                                       .converter(converter);
     }
 
-    @Test
-    void scheduleCustomContext() {
-        sendResponse.set(true);
-        AxonServerConfiguration axonserverConfiguration = AxonServerConfiguration.builder()
-                                                                                 .servers("localhost:18024")
-                                                                                 .build();
-        connectionManager = AxonServerConnectionManager.builder()
-                                                       .axonServerConfiguration(axonserverConfiguration)
-                                                       .build();
+    @Nested
+    class Schedule {
 
-        AxonServerConnectionManager spyConnectionManager = spy(connectionManager);
+        @Test
+        void schedulesPlainPayloadUnderItsClassNameWithoutRevisionAndTimestamp() {
+            // given
+            ScheduledPayload payload = new ScheduledPayload("text");
 
-        testSubject = AxonServerEventScheduler.builder()
-                                              .eventSerializer(JacksonSerializer.defaultSerializer())
-                                              .connectionManager(spyConnectionManager)
-                                              .defaultContext("textContext")
-                                              .build();
-        testSubject.start();
+            // when
+            org.axonframework.eventhandling.scheduling.ScheduleToken token = testSubject.schedule(TRIGGER, payload);
 
-        org.axonframework.messaging.eventhandling.scheduling.ScheduleToken token =
-                testSubject.schedule(Instant.now().plus(Duration.ofMinutes(5)), "TestEvent");
-        assertInstanceOf(SimpleScheduleToken.class, token);
-        SimpleScheduleToken simpleScheduleToken = (SimpleScheduleToken) token;
-        assertNotNull(scheduled.get(simpleScheduleToken.getTokenId()));
-        verify(spyConnectionManager).getConnection("textContext");
-    }
+            // then
+            assertThat(token).isInstanceOf(SimpleScheduleToken.class);
+            ScheduleEventRequest request = recorder.scheduled.getFirst();
+            assertThat(((SimpleScheduleToken) token).getTokenId()).isEqualTo(recorder.tokens.getFirst());
+            assertThat(request.getInstant()).isEqualTo(TRIGGER.toEpochMilli());
+            Event event = request.getEvent();
+            // The binary class name, which Axon Framework 4 loads, not the MessageType name of this nested class.
+            assertThat(event.getPayload().getType()).isEqualTo(ScheduledPayload.class.getName());
+            assertThat(event.getPayload().getRevision()).isEmpty();
+            assertThat(event.getPayload().getData().toByteArray())
+                    .isEqualTo(converter.convert(payload, byte[].class));
+            assertThat(event.getMessageIdentifier()).isNotBlank();
+            assertThat(event.getTimestamp()).isZero();
+            assertThat(event.getMetaDataMap()).isEmpty();
+        }
 
-    @Test
-    void scheduleTimeout() {
-        sendResponse.set(false);
-        testSubject = AxonServerEventScheduler.builder()
-                                              .eventSerializer(JacksonSerializer.defaultSerializer())
-                                              .connectionManager(connectionManager)
-                                              .requestTimeout(500, TimeUnit.MILLISECONDS)
-                                              .build();
-        testSubject.start();
+        @Test
+        void schedulesEventMessageLikeItsPayloadWithItsIdentifierAndMetadataAsText() {
+            // given
+            ScheduledPayload payload = new ScheduledPayload("text");
+            EventMessage message = new GenericEventMessage(new MessageType("custom.Event", "2.0.0"),
+                                                           payload,
+                                                           org.axonframework.messaging.core.Metadata.with("key",
+                                                                                                          "value"));
 
-        try {
-            testSubject.schedule(Instant.now().plus(Duration.ofMinutes(5)), "TestEvent");
-            fail("Expected Exception");
-        } catch (Exception e) {
-            assertInstanceOf(AxonServerException.class, e);
-            assertTrue(e.getMessage().contains("Timeout"));
+            // when
+            testSubject.schedule(TRIGGER, message);
+
+            // then the type of the message is not stored, as in Axon Framework 4
+            Event event = recorder.scheduled.getFirst().getEvent();
+            assertThat(event.getPayload().getType()).isEqualTo(ScheduledPayload.class.getName());
+            assertThat(event.getPayload().getRevision()).isEmpty();
+            assertThat(event.getPayload().getData().toByteArray())
+                    .isEqualTo(converter.convert(payload, byte[].class));
+            assertThat(event.getMessageIdentifier()).isEqualTo(message.identifier());
+            assertThat(event.getTimestamp()).isZero();
+            assertThat(event.getMetaDataMap())
+                    .containsExactly(Map.entry("key", MetaDataValue.newBuilder().setTextValue("value").build()));
+        }
+
+        @Test
+        void schedulesStringPayloadOfEventMessageInAxonFramework4Layout() {
+            // given
+            EventMessage message = new GenericEventMessage(new MessageType("custom.Event"), "text");
+
+            // when
+            testSubject.schedule(TRIGGER, message);
+
+            // then
+            Event event = recorder.scheduled.getFirst().getEvent();
+            assertThat(event.getPayload().getType()).isEqualTo(String.class.getName());
+            assertThat(event.getPayload().getData().toStringUtf8()).isEqualTo("\"text\"");
+        }
+
+        @Test
+        void schedulesPlainStringPayloadInAxonFramework4Layout() {
+            // when
+            testSubject.schedule(TRIGGER, "text");
+
+            // then Axon Framework 4's JacksonSerializer wrote a String payload as a JSON string
+            Event event = recorder.scheduled.getFirst().getEvent();
+            assertThat(event.getPayload().getType()).isEqualTo(String.class.getName());
+            assertThat(event.getPayload().getData().toStringUtf8()).isEqualTo("\"text\"");
+        }
+
+        @Test
+        void schedulesWithDurationRelativeToNow() {
+            // given
+            Instant before = Instant.now();
+
+            // when
+            testSubject.schedule(Duration.ofMinutes(5), new ScheduledPayload("text"));
+
+            // then
+            assertThat(recorder.scheduled.getFirst().getInstant())
+                    .isBetween(before.plus(Duration.ofMinutes(5)).toEpochMilli(),
+                               Instant.now().plus(Duration.ofMinutes(5)).toEpochMilli());
+        }
+
+        @Test
+        void schedulesInConfiguredDefaultContext() {
+            // given
+            testSubject = schedulerBuilder().defaultContext("customContext").build();
+            testSubject.start();
+
+            // when
+            testSubject.schedule(TRIGGER, new ScheduledPayload("text"));
+
+            // then
+            assertThat(recorder.contexts).containsExactly("customContext");
+        }
+
+        @Test
+        void schedulesInConnectionManagersDefaultContextWithoutDefaultContext() {
+            // when
+            testSubject.schedule(TRIGGER, new ScheduledPayload("text"));
+
+            // then
+            assertThat(recorder.contexts).containsExactly(connectionManager.getDefaultContext());
+        }
+
+        @Test
+        void failsWhenAxonServerDoesNotRespondWithinRequestTimeout() {
+            // given
+            recorder.respond.set(false);
+            testSubject = schedulerBuilder().requestTimeout(200, TimeUnit.MILLISECONDS).build();
+            testSubject.start();
+
+            // when / then
+            assertThatThrownBy(() -> testSubject.schedule(TRIGGER, new ScheduledPayload("text")))
+                    .isInstanceOf(AxonException.class);
+        }
+
+        @Test
+        void rejectsSchedulingBeforeStart() {
+            // given
+            AxonServerEventScheduler notStarted = schedulerBuilder().build();
+
+            // when / then
+            assertThatThrownBy(() -> notStarted.schedule(TRIGGER, new ScheduledPayload("text")))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThat(recorder.scheduled).isEmpty();
+        }
+
+        @Test
+        void rejectsSchedulingAfterDispatchingIsShutDown() {
+            // given
+            testSubject.shutdownDispatching();
+
+            // when / then
+            assertThatThrownBy(() -> testSubject.schedule(Duration.ofMinutes(5), new ScheduledPayload("text")))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThat(recorder.scheduled).isEmpty();
+        }
+
+        @Test
+        void keepsDispatchingAfterShutdown() {
+            // given the configuration's shutdown, which runs while the event processors stop
+            testSubject.shutdown();
+
+            // when
+            testSubject.schedule(TRIGGER, new ScheduledPayload("text"));
+
+            // then
+            assertThat(recorder.scheduled).hasSize(1);
         }
     }
 
-    @Test
-    void scheduleWithDuration() {
-        org.axonframework.messaging.eventhandling.scheduling.ScheduleToken token =
-                testSubject.schedule(Duration.ofMinutes(5), "TestEvent");
-        assertInstanceOf(SimpleScheduleToken.class, token);
-        SimpleScheduleToken simpleScheduleToken = (SimpleScheduleToken) token;
-        assertNotNull(scheduled.get(simpleScheduleToken.getTokenId()));
+    @Nested
+    class CancelSchedule {
+
+        @Test
+        void cancelsScheduleOfTokenInAxonServer() {
+            // given
+            recorder.knownTokens.add("12345");
+
+            // when
+            testSubject.cancelSchedule(new SimpleScheduleToken("12345"));
+
+            // then
+            assertThat(recorder.cancelled).extracting(CancelScheduledEventRequest::getToken)
+                                          .containsExactly("12345");
+        }
+
+        @Test
+        void throwsConvertedErrorWhenAxonServerRejectsCancellation() {
+            // when / then
+            assertThatThrownBy(() -> testSubject.cancelSchedule(new SimpleScheduleToken("unknown")))
+                    .isInstanceOf(AxonException.class)
+                    .hasMessageContaining("Schedule not found");
+        }
+
+        @Test
+        void rejectsTokenOfAnotherScheduler() {
+            // given
+            org.axonframework.eventhandling.scheduling.ScheduleToken foreignToken =
+                    new org.axonframework.eventhandling.scheduling.ScheduleToken() {
+                    };
+
+            // when / then
+            assertThatThrownBy(() -> testSubject.cancelSchedule(foreignToken))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThat(recorder.cancelled).isEmpty();
+        }
+
+        @Test
+        void rejectsCancellationAfterDispatchingIsShutDown() {
+            // given
+            testSubject.shutdownDispatching();
+
+            // when / then
+            assertThatThrownBy(() -> testSubject.cancelSchedule(new SimpleScheduleToken("12345")))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThat(recorder.cancelled).isEmpty();
+        }
     }
 
-    @Test
-    void scheduleDuringShutdown() {
-        testSubject.shutdownDispatching();
-        assertThrows(IllegalArgumentException.class, () -> testSubject.schedule(Duration.ofMinutes(5), "TestEvent"));
+    @Nested
+    class Reschedule {
+
+        @Test
+        void reschedulesWithDurationInOneCall() {
+            // given
+            EventMessage message = new GenericEventMessage(new MessageType("custom.Event"),
+                                                           new ScheduledPayload("updated"),
+                                                           org.axonframework.messaging.core.Metadata.with(
+                                                                   "updated", "true"));
+
+            // when
+            org.axonframework.eventhandling.scheduling.ScheduleToken token =
+                    testSubject.reschedule(new SimpleScheduleToken("12345"), Duration.ofDays(1), message);
+
+            // then
+            assertThat(recorder.cancelled).isEmpty();
+            assertThat(recorder.scheduled).isEmpty();
+            RescheduleEventRequest request = recorder.rescheduled.getFirst();
+            assertThat(request.getToken()).isEqualTo("12345");
+            assertThat(request.getEvent().getMessageIdentifier()).isEqualTo(message.identifier());
+            assertThat(request.getEvent().getMetaDataMap()).containsKey("updated");
+            assertThat(token).isEqualTo(new SimpleScheduleToken("12345"));
+        }
+
+        @Test
+        void reschedulesWithoutTokenAsSchedule() {
+            // when
+            org.axonframework.eventhandling.scheduling.ScheduleToken token =
+                    testSubject.reschedule(null, Duration.ofDays(1), new ScheduledPayload("text"));
+
+            // then
+            assertThat(recorder.rescheduled.getFirst().getToken()).isEmpty();
+            assertThat(token).isEqualTo(new SimpleScheduleToken(recorder.tokens.getFirst()));
+        }
+
+        @Test
+        void reschedulesWithInstantAsCancelAndSchedule() {
+            // given
+            recorder.knownTokens.add("12345");
+
+            // when
+            org.axonframework.eventhandling.scheduling.ScheduleToken token =
+                    testSubject.reschedule(new SimpleScheduleToken("12345"), TRIGGER, new ScheduledPayload("text"));
+
+            // then
+            assertThat(recorder.rescheduled).isEmpty();
+            assertThat(recorder.cancelled).extracting(CancelScheduledEventRequest::getToken)
+                                          .containsExactly("12345");
+            assertThat(recorder.scheduled.getFirst().getInstant()).isEqualTo(TRIGGER.toEpochMilli());
+            assertThat(token).isEqualTo(new SimpleScheduleToken(recorder.tokens.getFirst()));
+        }
+
+        @Test
+        void rejectsTokenOfAnotherScheduler() {
+            // given
+            org.axonframework.eventhandling.scheduling.ScheduleToken foreignToken =
+                    new org.axonframework.eventhandling.scheduling.ScheduleToken() {
+                    };
+
+            // when / then
+            assertThatThrownBy(() -> testSubject.reschedule(foreignToken,
+                                                            Duration.ofDays(1),
+                                                            new ScheduledPayload("text")))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThat(recorder.rescheduled).isEmpty();
+        }
+
+        @Test
+        void rejectsReschedulingAfterDispatchingIsShutDown() {
+            // given
+            testSubject.shutdownDispatching();
+
+            // when / then
+            assertThatThrownBy(() -> testSubject.reschedule(new SimpleScheduleToken("12345"),
+                                                            Duration.ofDays(1),
+                                                            new ScheduledPayload("text")))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThat(recorder.rescheduled).isEmpty();
+        }
     }
 
-    @Test
-    void cancelSchedule() {
-        scheduled.put("12345", Event.newBuilder().build());
-        testSubject.cancelSchedule(new SimpleScheduleToken("12345"));
+    @Nested
+    class Build {
+
+        @Test
+        void requiresConverter() {
+            // given
+            AxonServerEventScheduler.Builder builder =
+                    AxonServerEventScheduler.builder().connectionManager(connectionManager);
+
+            // when / then
+            assertThatThrownBy(builder::build).isInstanceOf(AxonConfigurationException.class);
+        }
+
+        @Test
+        void requiresConnectionManager() {
+            // given
+            AxonServerEventScheduler.Builder builder = AxonServerEventScheduler.builder().converter(converter);
+
+            // when / then
+            assertThatThrownBy(builder::build).isInstanceOf(AxonConfigurationException.class);
+        }
+
+        @Test
+        void rejectsNonPositiveRequestTimeout() {
+            // given
+            AxonServerEventScheduler.Builder builder = AxonServerEventScheduler.builder();
+
+            // when / then
+            assertThatThrownBy(() -> builder.requestTimeout(0, TimeUnit.SECONDS))
+                    .isInstanceOf(AxonConfigurationException.class);
+        }
+
+        @Test
+        void rejectsEmptyDefaultContext() {
+            // given
+            AxonServerEventScheduler.Builder builder = AxonServerEventScheduler.builder();
+
+            // when / then
+            assertThatThrownBy(() -> builder.defaultContext("")).isInstanceOf(AxonConfigurationException.class);
+        }
     }
 
-    @Test
-    void cancelWithQuartzScheduleToken() {
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> testSubject.cancelSchedule(new QuartzScheduleToken("job", "12345"))
-        );
-    }
+    record ScheduledPayload(String text) {
 
-    @Test
-    void reschedule() {
-        String token = "12345";
-        EventMessage testEvent = new GenericEventMessage(
-                new MessageType("event"), "Updated", Metadata.with("updated", "true")
-        );
-
-        scheduled.put(token, Event.newBuilder().build());
-        testSubject.reschedule(new SimpleScheduleToken(token), Duration.ofDays(1), testEvent);
-
-        assertNotNull(scheduled.get(token));
-        assertEquals(1, scheduled.get(token).getMetaDataCount());
-    }
-
-    @Test
-    void rescheduleWithoutToken() {
-        EventMessage testEvent = new GenericEventMessage(
-                new MessageType("event"), "Updated", Metadata.with("updated", "true")
-        );
-        org.axonframework.messaging.eventhandling.scheduling.ScheduleToken token =
-                testSubject.reschedule(null, Duration.ofDays(1), testEvent);
-
-        assertInstanceOf(SimpleScheduleToken.class, token);
-        SimpleScheduleToken simpleScheduleToken = (SimpleScheduleToken) token;
-        assertNotNull(scheduled.get(simpleScheduleToken.getTokenId()));
     }
 }

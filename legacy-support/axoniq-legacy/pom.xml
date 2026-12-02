@@ -125,6 +125,15 @@
             <optional>true</optional>
         </dependency>
 
+        <!-- Event scheduler backend scheduling in Axon Server. Optional: only an application on Axon Server, which
+             already has the connector, uses it. -->
+        <dependency>
+            <groupId>io.axoniq.framework</groupId>
+            <artifactId>axon-server-connector</artifactId>
+            <version>${project.version}</version>
+            <optional>true</optional>
+        </dependency>
+
         <!-- Spring integration for the ported Sagas. Optional: a migrating Spring application already provides
              these on its classpath, while a non-Spring application keeps them off the graph entirely. -->
         <!-- The Spring Saga wiring builds on axon-spring's EventProcessorDefinition processor-configuration SPI, so
