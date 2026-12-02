@@ -1,0 +1,51 @@
+# ADR 007: Spring Boot registers the Axon Server event scheduler without a check for the kind of context
+
+- **Date:** 2026-11-20
+- **Issue:** #701, "Move `EventScheduler` to `axon-legacy`".
+- **Builds on:** [ADR 005](adr-005-axon-server-event-scheduler.md): with Axon Server, the Axon Server event scheduler
+  wins over JobRunr and db-scheduler, as in Axon Framework 4.
+- **Builds on:** [ADR 012](adr-012-axon-server-event-scheduler-on-dcb-contexts.md): the scheduler serves DCB
+  contexts on Axon Server 2026.1.3 and later.
+
+## Context
+
+In Axon Framework 4, Spring Boot registered the Axon Server event scheduler when Axon Server was the event store. An
+event scheduler that the application defined itself took precedence.
+
+Axon Server's event scheduler serves aggregate-based contexts, and DCB contexts from Axon Server 2026.1.3 on (ADR
+012). Older versions reject each call for a DCB context at once.
+
+An Axon Framework 5 application on Axon Server uses a DCB event store by default. An application migrated from Axon
+Framework 4 uses the aggregate-based event store while its context stays aggregate-based. The Axon configuration holds
+this choice, not a Spring bean. So a Spring Boot condition cannot easily see which event store the application uses.
+
+## Decision
+
+Spring Boot registers the Axon Server event scheduler on the Axon Framework 4 conditions. It does not check whether the
+context is aggregate-based.
+
+A migrated application gets the scheduler it had, without configuration, whatever kind its context is now. A check
+for the kind of context would have to look into the Axon configuration. An application that sets up its event store in
+another way would then lose its scheduler without notice. On an older Axon Server, a failing call is better than a
+missing scheduler, because Axon Server's error names the cause.
+
+## Approach
+
+The auto-configuration backs off when the application defines its own event scheduler, or switches Axon Server or
+its event store off. It runs before the JobRunr and db-scheduler event scheduler auto-configurations, so it wins as in
+Axon Framework 4.
+
+## Options considered
+
+| Option | Why not |
+|---|---|
+| **Axon Framework 4 conditions** | Selected. |
+| Also require the aggregate-based event store | The condition must look into the Axon configuration, and an application configured in another way loses its scheduler without notice. |
+
+## Consequences
+
+- A migrated application keeps its event scheduler with no configuration.
+- An application on a DCB context gets a working event scheduler on Axon Server 2026.1.3 and later. On an older Axon
+  Server, its calls fail with Axon Server's error. To use another scheduler, the application defines its own.
+- As in Axon Framework 4, an application on Axon Server that wants JobRunr or db-scheduler defines that scheduler
+  itself.
