@@ -578,6 +578,26 @@ class WorkflowConfigurerHibernationTest {
         }
 
         @Test
+        void isWokenAgainWithinSecondsWhenItsWakeFailsOnce() {
+            // given: a hibernated workflow that waits for its order to be paid, the default hibernation interval of 30
+            // seconds, and an event store that cannot be read
+            var configuration = start(true);
+            var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
+            awaitHibernated(configuration, workflowId);
+            storageEngine.failSourcing(true);
+
+            // when: the payment arrives, its wake fails once, and the event store recovers right after
+            publish(configuration, "paid", "order-1", "");
+            await().atMost(5, TimeUnit.SECONDS).until(() -> storageEngine.failedSourcings() > 0);
+            storageEngine.failSourcing(false);
+
+            // then: the wake is tried again long before the next hibernation interval
+            await().atMost(5, TimeUnit.SECONDS)
+                   .ignoreExceptions()
+                   .until(() -> durableState(configuration, workflowId).workflowStatus() == WorkflowStatus.COMPLETED);
+        }
+
+        @Test
         void isCancelledByACancellationThatArrivesWhileItsWakeLoads() throws InterruptedException {
             // given: a hibernated workflow that waits for its order to be paid and shipped, woken by its payment, with
             // the load of that wake held

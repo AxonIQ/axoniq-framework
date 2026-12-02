@@ -392,7 +392,7 @@ public interface WorkflowModule<C extends WorkflowContext> extends Module {
         /**
          * Sets the time between 2 hibernation passes of this module, in milliseconds. A pass asks every workflow in
          * memory to hibernate when it is safe to. A wake that failed, for example because the event store was
-         * unreachable, is tried again after the same time.
+         * unreachable, is tried again after 1 second, and then after twice as long each time, up to this time.
          * <p>
          * Defaults to 30 seconds. It has no effect unless {@link #withHibernation()} is set.
          *
