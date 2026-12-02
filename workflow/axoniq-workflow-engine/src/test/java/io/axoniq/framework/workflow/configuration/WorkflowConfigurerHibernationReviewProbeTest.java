@@ -119,6 +119,144 @@ class WorkflowConfigurerHibernationReviewProbeTest {
     }
 
     @Nested
+    class StuckWorkflowRecovery {
+
+        @Test
+        void staysStuckWithoutARelease() {
+            // given
+            var configuration = start(true);
+            var workflowId = stuckWorkflow(configuration);
+
+            // when: 20 seconds pass, with hibernation passes running
+            var engine = engine(configuration);
+            var until = System.nanoTime() + Duration.ofSeconds(20).toNanos();
+            while (System.nanoTime() < until) {
+                WorkflowEngineHibernationPasses.runPass(engine);
+                LockSupport.parkNanos(Duration.ofMillis(500).toNanos());
+            }
+
+            // then
+            reportStuck("noRelease20s", configuration, workflowId);
+        }
+
+        @Test
+        void loosesAnEventThatArrivesWhileStuckAndRecoversOnARelease() {
+            // given
+            var configuration = start(true);
+            var workflowId = stuckWorkflow(configuration);
+
+            // when: the awaited event arrives while the workflow is stuck, then the segments are released
+            publish(configuration, "paid", "order-1", "");
+            LockSupport.parkNanos(Duration.ofSeconds(2).toNanos());
+            var released = System.nanoTime();
+            releaseAllSegments(configuration);
+
+            // then: the sleep times out after the claim; the event that arrived while stuck is gone, a new one
+            // completes the workflow
+            var recoveredIn = awaitSleepTimedOut(configuration, workflowId, released);
+            LockSupport.parkNanos(Duration.ofSeconds(3).toNanos());
+            var afterRecovery = durableState(configuration, workflowId);
+            System.out.println("PROBE-STUCK eventWhileStuckThenRelease recoveredInMs=" + recoveredIn
+                                       + " status=" + afterRecovery.workflowStatus()
+                                       + " waitStep=" + stepStatus(afterRecovery, WAIT_STEP));
+            publish(configuration, "paid", "order-1", "");
+            awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED);
+            System.out.println("PROBE-STUCK eventWhileStuckThenRelease secondPaid status=COMPLETED");
+        }
+
+        @Test
+        void recoversOnAReleaseAndClaim() {
+            var configuration = start(true);
+            var workflowId = stuckWorkflow(configuration);
+            var released = System.nanoTime();
+            releaseAllSegments(configuration);
+            recovered("releaseAndClaim", configuration, workflowId, released);
+        }
+
+        @Test
+        void recoversOnASplit() {
+            var configuration = start(true);
+            var workflowId = stuckWorkflow(configuration);
+            var processor = engineProcessor(configuration);
+            var split = System.nanoTime();
+            for (int segment = 0; segment < SEGMENT_COUNT; segment++) {
+                processor.splitSegment(segment).orTimeout(10, TimeUnit.SECONDS).join();
+            }
+            recovered("split", configuration, workflowId, split);
+        }
+
+        @Test
+        void recoversOnARestart() {
+            var stopped = start(true);
+            var workflowId = stuckWorkflow(stopped);
+            var restartedAt = System.nanoTime();
+            stopped.shutdown();
+            var restarted = start(true);
+            recovered("restart", restarted, workflowId, restartedAt);
+        }
+
+        private void recovered(String row, AxonConfiguration configuration, String workflowId, long since) {
+            var recoveredIn = awaitSleepTimedOut(configuration, workflowId, since);
+            try {
+                await().atMost(20, TimeUnit.SECONDS).ignoreExceptions().until(
+                        () -> durableState(configuration, workflowId).getStep(WAIT_STEP).status() == StepStatus.STARTED);
+            } catch (org.awaitility.core.ConditionTimeoutException e) {
+                var engine = engine(configuration);
+                fail("%s: sleep timed out after %s ms, but the wait did not start within 20 s: status %s, in memory %s,"
+                             + " held but not running %s, hibernated %s",
+                     row, recoveredIn, durableState(configuration, workflowId).workflowStatus(),
+                     inMemory(configuration, workflowId), HibernationProbeBridge.isHeldButNotRunning(engine, workflowId),
+                     WorkflowEngineHibernationPasses.isHibernated(engine, workflowId));
+            }
+            await().atMost(10, TimeUnit.SECONDS).ignoreExceptions().until(() -> {
+                publish(configuration, "paid", "order-1", "");
+                return true;
+            });
+            awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED);
+            System.out.println("PROBE-STUCK " + row + " recoveredInMs=" + recoveredIn
+                                       + " then paid: status=COMPLETED");
+        }
+
+        private long awaitSleepTimedOut(AxonConfiguration configuration, String workflowId, long since) {
+            await().atMost(30, TimeUnit.SECONDS).pollInterval(Duration.ofMillis(100)).ignoreExceptions()
+                   .until(() -> durableState(configuration, workflowId).getStep(SLEEP_STEP).status()
+                           == StepStatus.TIMED_OUT);
+            return Duration.ofNanos(System.nanoTime() - since).toMillis();
+        }
+
+        /**
+         * Starts a workflow that sleeps 2 seconds and then waits for its payment, lets it hibernate, and makes the
+         * deadline wake's read answer after the restore timeout, so the workflow is stuck: held in memory, not running.
+         */
+        private String stuckWorkflow(AxonConfiguration configuration) {
+            hibernationInterval = 60_000;
+            var engine = engine(configuration);
+            HibernationProbeBridge.setRestoreTimeout(engine, Duration.ofMillis(300));
+            var workflowId = startWorkflow(configuration, "sleepThenWait", "order-1", SLEEP_STEP);
+            awaitHibernated(configuration, workflowId);
+            storageEngine.delayOnce = true;
+            storageEngine.sourcingDelayMillis = 800;
+            await().atMost(10, TimeUnit.SECONDS)
+                   .until(() -> HibernationProbeBridge.isHeldButNotRunning(engine, workflowId));
+            return workflowId;
+        }
+
+        private void reportStuck(String row, AxonConfiguration configuration, String workflowId) {
+            var engine = engine(configuration);
+            var state = durableState(configuration, workflowId);
+            System.out.println("PROBE-STUCK " + row + " heldButNotRunning="
+                                       + HibernationProbeBridge.isHeldButNotRunning(engine, workflowId)
+                                       + " status=" + state.workflowStatus()
+                                       + " sleepStep=" + stepStatus(state, SLEEP_STEP));
+        }
+
+        private String stepStatus(EventSourcedWorkflowState state, String step) {
+            var found = state.getStep(step);
+            return found == null ? "absent" : String.valueOf(found.status());
+        }
+    }
+
+    @Nested
     class LateWakeLoad {
 
         @RepeatedTest(3)
@@ -342,6 +480,10 @@ class WorkflowConfigurerHibernationReviewProbeTest {
         switch (String.valueOf(ctx.workflowPayload().get("kind"))) {
             case "sleep" -> ctx.waitForEvent(sleep(Duration.ofSeconds(2))).await();
             case "sleepLong" -> ctx.waitForEvent(sleep(Duration.ofSeconds(8))).await();
+            case "sleepThenWait" -> {
+                ctx.waitForEvent(sleep(Duration.ofSeconds(2))).await();
+                ctx.awaitEvent(paidOrder(orderId));
+            }
             case "catchStepFailed" -> {
                 try {
                     ctx.awaitEvent(paidOrder(orderId));
