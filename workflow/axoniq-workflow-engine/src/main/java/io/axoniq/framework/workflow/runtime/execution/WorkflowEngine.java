@@ -175,7 +175,7 @@ public class WorkflowEngine implements
      *
      * @param scheduler    schedules the passes and the deadlines of hibernated workflows
      * @param clock        the clock the scheduler measures deadlines with
-     * @param interval     the time between 2 passes, and before a failed wake is tried again
+     * @param interval     the time between 2 passes, and the longest wait before a failed wake is tried again
      * @param wakeExecutor runs the wakes of hibernated workflows, like the workflows of this engine
      */
     @Internal
