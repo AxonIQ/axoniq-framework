@@ -51,6 +51,7 @@ import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventhandling.GenericEventMessage;
 import org.axonframework.messaging.eventhandling.processing.EventProcessor;
 import org.axonframework.messaging.eventhandling.processing.streaming.pooled.PooledStreamingEventProcessor;
+import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.EventTrackerStatus;
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.TrackingToken;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.TokenStore;
@@ -108,6 +109,7 @@ class WorkflowConfigurerHibernationTest {
     void tearDown() {
         chargeDone.countDown();
         storageEngine.releaseHeldStart();
+        storageEngine.releaseHeldSourcing();
         configurations.forEach(AxonConfiguration::shutdown);
     }
 
@@ -547,6 +549,79 @@ class WorkflowConfigurerHibernationTest {
         }
     }
 
+    @Nested
+    class EventForAHibernatedWorkflow {
+
+        @Test
+        void neitherFailsNorPassesTheStoredTokenWhileTheWakeFails() {
+            // given: a hibernated workflow that waits for its order to be paid and shipped, an event store that cannot
+            // be read, and a hibernation interval of half a second, after which a failed wake is tried again
+            hibernationInterval = 500;
+            var configuration = start(true);
+            var workflowId = startWorkflow(configuration, "waitThenWait", "order-1", WAIT_STEP);
+            awaitStepStarted(configuration, workflowId, SHIP_STEP);
+            awaitHibernated(configuration, workflowId);
+            storageEngine.failSourcing(true);
+
+            // when: both events arrive while every wake fails
+            publish(configuration, "paid", "order-1", "");
+            publish(configuration, "shipped", "order-1", "");
+            await().atMost(5, TimeUnit.SECONDS).until(() -> storageEngine.failedSourcings() > 1);
+
+            // then: the processor keeps its segments, the segment holds its checkpoint, and the workflow gets both
+            // events once the event store recovers
+            awaitProcessorKeepsItsSegments(configuration);
+            assertThat(holdsAnyCheckpoint(configuration)).isTrue();
+            storageEngine.failSourcing(false);
+            awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED);
+            await().atMost(5, TimeUnit.SECONDS).until(() -> !holdsAnyCheckpoint(configuration));
+        }
+
+        @Test
+        void isCancelledByACancellationThatArrivesWhileItsWakeLoads() throws InterruptedException {
+            // given: a hibernated workflow that waits for its order to be paid and shipped, woken by its payment, with
+            // the load of that wake held
+            var configuration = start(true);
+            var workflowId = startWorkflow(configuration, "waitThenWait", "order-1", WAIT_STEP);
+            awaitStepStarted(configuration, workflowId, SHIP_STEP);
+            awaitHibernated(configuration, workflowId);
+            storageEngine.holdSourcingOf(workflowId);
+            publish(configuration, "paid", "order-1", "");
+            assertThat(storageEngine.awaitHeldSourcing()).isTrue();
+
+            // when
+            cancellationService(configuration).requestWorkflowCancellation(workflowId, null)
+                                              .orTimeout(10, TimeUnit.SECONDS)
+                                              .join();
+            storageEngine.releaseHeldSourcing();
+
+            // then: the held wake finds the workflow woken already, and adds no execution of its own
+            awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.CANCELLED);
+            await().during(Duration.ofMillis(500))
+                   .atMost(3, TimeUnit.SECONDS)
+                   .until(() -> !inMemory(configuration, workflowId));
+        }
+
+        @Test
+        void isReplayedToTheWorkflowWhenItsSegmentIsReleasedWhileTheWakeLoads() throws InterruptedException {
+            // given: a hibernated workflow, woken by its payment, with the load of that wake held
+            var configuration = start(true);
+            var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
+            awaitHibernated(configuration, workflowId);
+            storageEngine.holdSourcingOf(workflowId);
+            publish(configuration, "paid", "order-1", "");
+            assertThat(storageEngine.awaitHeldSourcing()).isTrue();
+
+            // when: every segment is released while the wake loads, which forgets the hibernated workflow here
+            releaseAllSegments(configuration);
+            storageEngine.releaseHeldSourcing();
+
+            // then: the claim that follows hands the payment to the restored workflow again, because the stored token
+            // stayed before it
+            awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED);
+        }
+    }
+
     /**
      * Runs the steps the start event asks for: a wait for the order's {@code paid} event or its next {@code start}
      * event, a sleep, an execute step that runs until the test lets it finish or that retries once, or a combinator of
@@ -752,6 +827,25 @@ class WorkflowConfigurerHibernationTest {
         assertThat(WorkflowEngineHibernationPasses.isHibernated(engine(configuration), workflowId)).isTrue();
     }
 
+    /**
+     * Fails as soon as the engine's processor drops one of its segments or reports an error, within a second.
+     */
+    private static void awaitProcessorKeepsItsSegments(AxonConfiguration configuration) {
+        var processor = engineProcessor(configuration);
+        await().during(Duration.ofSeconds(1)).atMost(3, TimeUnit.SECONDS).until(() -> {
+            var status = processor.processingStatus();
+            return status.size() == SEGMENT_COUNT
+                    && status.values().stream().noneMatch(EventTrackerStatus::isErrorState);
+        });
+    }
+
+    private static boolean holdsAnyCheckpoint(AxonConfiguration configuration) {
+        var engine = engine(configuration);
+        return IntStream.range(0, SEGMENT_COUNT)
+                        .mapToObj(segmentId -> new Segment(segmentId, SEGMENT_COUNT - 1))
+                        .anyMatch(engine::holdsCheckpoint);
+    }
+
     private void awaitWorkflowStatus(AxonConfiguration configuration, String workflowId, WorkflowStatus status) {
         await().atMost(10, TimeUnit.SECONDS)
                .ignoreExceptions()
@@ -828,7 +922,8 @@ class WorkflowConfigurerHibernationTest {
     /**
      * Delegates to an in-memory storage engine. It fails every sourcing while told to, the way an unreachable event
      * store would, while streaming keeps working, so the processor keeps handling events. It also holds the first
-     * append of a given step's events until released, so the workflow waits for that step's STARTED event.
+     * append of a given step's events until released, so the workflow waits for that step's STARTED event, and the
+     * first sourcing of a given workflow until released, so its wake keeps loading.
      */
     private static final class ControlledStorageEngine implements EventStorageEngine {
 
@@ -836,8 +931,11 @@ class WorkflowConfigurerHibernationTest {
         private final AtomicInteger failedSourcings = new AtomicInteger();
         private final CountDownLatch startHeld = new CountDownLatch(1);
         private final CompletableFuture<Void> heldStartReleased = new CompletableFuture<>();
+        private final CountDownLatch sourcingHeld = new CountDownLatch(1);
+        private final CompletableFuture<Void> heldSourcingReleased = new CompletableFuture<>();
         private volatile boolean failSourcing;
         private volatile @Nullable String holdStartOf;
+        private volatile @Nullable String holdSourcingOf;
 
         private ControlledStorageEngine(EventStorageEngine delegate) {
             this.delegate = delegate;
@@ -863,6 +961,18 @@ class WorkflowConfigurerHibernationTest {
             heldStartReleased.complete(null);
         }
 
+        private void holdSourcingOf(String workflowId) {
+            this.holdSourcingOf = workflowId;
+        }
+
+        private boolean awaitHeldSourcing() throws InterruptedException {
+            return sourcingHeld.await(5, TimeUnit.SECONDS);
+        }
+
+        private void releaseHeldSourcing() {
+            heldSourcingReleased.complete(null);
+        }
+
         @Override
         public CompletableFuture<AppendTransaction<?>> appendEvents(AppendCondition condition,
                                                                     ProcessingContext processingContext,
@@ -885,7 +995,22 @@ class WorkflowConfigurerHibernationTest {
                 failedSourcings.incrementAndGet();
                 return MessageStream.failed(new IllegalStateException("The event store is unreachable."));
             }
+            var workflowId = holdSourcingOf;
+            if (workflowId != null && sources(condition, workflowId)) {
+                holdSourcingOf = null;
+                sourcingHeld.countDown();
+                // Blocks the thread that loads the workflow, the way a slow event store would.
+                heldSourcingReleased.orTimeout(10, TimeUnit.SECONDS).join();
+            }
             return delegate.source(condition, processingContext);
+        }
+
+        private static boolean sources(SourcingCondition condition, String workflowId) {
+            return condition.criteria()
+                            .flatten()
+                            .stream()
+                            .flatMap(criterion -> criterion.tags().stream())
+                            .anyMatch(tag -> workflowId.equals(tag.value()));
         }
 
         @Override

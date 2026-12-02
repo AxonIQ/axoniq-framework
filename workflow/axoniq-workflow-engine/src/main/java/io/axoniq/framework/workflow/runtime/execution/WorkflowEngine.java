@@ -176,7 +176,7 @@ public class WorkflowEngine implements
      * @param scheduler    schedules the passes and the deadlines of hibernated workflows
      * @param clock        the clock the scheduler measures deadlines with
      * @param interval     the time between 2 passes, and before a failed wake is tried again
-     * @param wakeExecutor runs the wakes for a deadline or a cancellation, like the workflows of this engine
+     * @param wakeExecutor runs the wakes of hibernated workflows, like the workflows of this engine
      */
     @Internal
     public void enableHibernation(WorkflowScheduler scheduler,
@@ -351,7 +351,8 @@ public class WorkflowEngine implements
 
     @Override
     public boolean holdsCheckpoint(Segment segment) {
-        return unsafeExecutionsOf(segment).anyMatch(execution -> !execution.isRunning());
+        return unsafeExecutionsOf(segment).anyMatch(execution -> !execution.isRunning())
+                || (hibernation != null && hibernation.holdsCheckpoint(segment));
     }
 
     /**
@@ -633,6 +634,17 @@ public class WorkflowEngine implements
     private CompletableFuture<Void> restoreWorkflow(String workflowId,
                                                     ProcessingContext claimContext,
                                                     ProcessingContext executionContext) {
+        return sourceWorkflow(workflowId, claimContext)
+                .thenAccept(sourced -> restoreWorkflow(workflowId,
+                                                       sourced.state(),
+                                                       executionContext,
+                                                       sourced.restoredAt()));
+    }
+
+    /**
+     * Sources one instance in a unit of work of its own, and returns its state with the position that read ended at.
+     */
+    private CompletableFuture<SourcedWorkflow> sourceWorkflow(String workflowId, ProcessingContext claimContext) {
         return unitOfWorkFactory
                 .create("restore-" + workflowId)
                 .executeWithResult(sourcingContext -> {
@@ -641,12 +653,8 @@ public class WorkflowEngine implements
                     ProcessingContextUtils.copyResources(claimContext, sourcingContext);
                     return workflowStore
                             .loadWorkflow(workflowId, sourcingContext)
-                            .thenAccept(state -> restoreWorkflow(workflowId,
-                                                                 state,
-                                                                 executionContext,
-                                                                 sourcedAt(sourcingContext)));
-                })
-                .thenApply(ignored -> null);
+                            .thenApply(state -> new SourcedWorkflow(state, sourcedAt(sourcingContext)));
+                });
     }
 
     private void restoreWorkflow(String workflowId,
@@ -685,17 +693,29 @@ public class WorkflowEngine implements
     }
 
     /**
-     * Loads a hibernated workflow back from the event store and starts it, as the hibernation support's
-     * {@link WorkflowEngineHibernationSupport.WorkflowLoader}. The given action runs on the loaded execution before its
-     * body starts.
+     * Loads a hibernated workflow back from the event store, as the hibernation support's
+     * {@link WorkflowEngineHibernationSupport.WorkflowLoader}. It only reads: the returned
+     * {@link WorkflowEngineHibernationSupport.LoadedWorkflow} adds the workflow to this engine and starts it.
      */
-    private void loadWorkflow(String workflowId,
-                              ProcessingContext executionContext,
-                              @Nullable Segment segment,
-                              Consumer<WorkflowExecution> beforeStart) {
-        restoreWorkflow(workflowId, executionContext, executionContext)
+    private WorkflowEngineHibernationSupport.LoadedWorkflow loadWorkflow(String workflowId,
+                                                                         ProcessingContext executionContext,
+                                                                         @Nullable Segment segment) {
+        var sourced = sourceWorkflow(workflowId, executionContext)
                 .orTimeout(restoreTimeout.toMillis(), TimeUnit.MILLISECONDS)
                 .join();
+        return beforeStart -> startLoadedWorkflow(workflowId, sourced, executionContext, segment, beforeStart);
+    }
+
+    /**
+     * Adds a loaded workflow to this engine and starts it. The given action runs on the execution before its body
+     * starts.
+     */
+    private void startLoadedWorkflow(String workflowId,
+                                     SourcedWorkflow sourced,
+                                     ProcessingContext executionContext,
+                                     @Nullable Segment segment,
+                                     Consumer<WorkflowExecution> beforeStart) {
+        restoreWorkflow(workflowId, sourced.state(), executionContext, sourced.restoredAt());
         var execution = workflowExecutionRepository.findById(workflowId).orElseThrow();
         if (execution.state().workflowStatus().isTerminal()) {
             // Another node ended it while it hibernated here: forget it, as a claim does.
@@ -864,5 +884,12 @@ public class WorkflowEngine implements
      */
     public SequencingPolicy<EventMessage> segmentedRouting() {
         return segmentedRouting;
+    }
+
+    /**
+     * The state of a workflow read from the event store, with the position that read ended at.
+     */
+    private record SourcedWorkflow(WorkflowState state, @Nullable ConsistencyMarker restoredAt) {
+
     }
 }
