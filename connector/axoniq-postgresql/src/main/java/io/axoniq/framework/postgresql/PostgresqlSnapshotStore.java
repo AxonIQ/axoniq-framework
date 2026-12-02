@@ -14,6 +14,8 @@ import org.axonframework.conversion.Converter;
 import org.axonframework.eventsourcing.eventstore.GlobalIndexPosition;
 import org.axonframework.eventsourcing.eventstore.Position;
 import org.axonframework.eventsourcing.snapshot.api.Snapshot;
+import org.axonframework.eventsourcing.snapshot.api.SnapshotMatch;
+import org.axonframework.eventsourcing.snapshot.api.SnapshotQuery;
 import org.axonframework.eventsourcing.snapshot.store.SnapshotStore;
 import org.axonframework.messaging.core.QualifiedName;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
@@ -26,6 +28,8 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
@@ -95,6 +99,27 @@ class PostgresqlSnapshotStore implements SnapshotStore {
           LIMIT 1
         """;
 
+    /**
+     * Selects the snapshot for a given entity among the given queries: the first query, by rank, with a
+     * snapshot of an acceptable version wins, and of its acceptable snapshots the one with the highest position
+     * value. The queries are bound by {@link #bindQueries}.
+     *
+     * <li>Parameter 1 {@code int[]}: the rank of each query entry
+     * <li>Parameter 2 {@code String[]}: the qualified name of each query entry
+     * <li>Parameter 3 {@code String[]}: an acceptable version of each query entry, or {@code null} for any
+     * <li>Parameter 4 {@code String}: the identifier
+     */
+    private static final String SNAPSHOT_SELECT_QUERIES =
+        """
+        SELECT s.qualified_name, s.position_type, s.position_value, s.version, s.payload, s.timestamp, s.metadata
+          FROM snapshots s
+          JOIN unnest(?::int4[], ?::varchar[], ?::varchar[]) AS c (rank, qualified_name, version)
+            ON s.qualified_name = c.qualified_name AND (c.version IS NULL OR s.version = c.version)
+          WHERE s.identifier = ?
+          ORDER BY c.rank, s.position_value DESC
+          LIMIT 1
+        """;
+
     private final DataSource dataSource;
     private final Converter converter;
     private final TransactionalExecutorProvider<Connection> transactionalExecutorProvider;
@@ -156,6 +181,92 @@ class PostgresqlSnapshotStore implements SnapshotStore {
     }
 
     @Override
+    public CompletableFuture<@Nullable SnapshotMatch> load(List<SnapshotQuery> queries, Object identifier,
+                                                           @Nullable ProcessingContext context) {
+        List<SnapshotQuery> queryList = List.copyOf(Objects.requireNonNull(queries, "queries"));
+        Objects.requireNonNull(identifier, "identifier");
+
+        if (queryList.isEmpty()) {
+            throw new IllegalArgumentException("queries must not be empty");
+        }
+
+        return transactionalExecutorProvider.getTransactionalExecutorPreferringIndependent(context).apply(connection -> {
+            try (PreparedStatement ps = connection.prepareStatement(SNAPSHOT_SELECT_QUERIES)) {
+                int parameterIndex = bindQueries(connection, ps, 1, queryList);
+
+                ps.setString(parameterIndex, String.valueOf(identifier));
+
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) {
+                        return null;
+                    }
+
+                    QualifiedName qualifiedName = new QualifiedName(rs.getString(1));
+                    String positionType = rs.getString(2);
+                    long positionValue = rs.getLong(3);
+                    String version = rs.getString(4);
+                    byte[] payload = rs.getBytes(5);
+                    Instant timestamp = rs.getTimestamp(6).toInstant();
+                    Map<String, String> metadata = MetadataSerializer.fromJson(rs.getString(7));
+
+                    return new SnapshotMatch(
+                        qualifiedName,
+                        new Snapshot(toPosition(positionType, positionValue), version, payload, timestamp, metadata)
+                    );
+                }
+            }
+            catch (SQLException e) {
+                throw new IllegalStateException(
+                        "Failed to load snapshot for " + queryList + " with identifier " + identifier, e);
+            }
+        });
+    }
+
+    /*
+     * Binds the given queries to the three array parameters starting at the given index, as one entry per
+     * acceptable version, so that joining against them matches a snapshot of any acceptable version of any
+     * query while keeping each entry's rank. Returns the index of the parameter following them.
+     */
+    static int bindQueries(Connection connection, PreparedStatement statement, int parameterIndex,
+                           List<SnapshotQuery> queries) throws SQLException {
+        List<Integer> ranks = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        List<@Nullable String> versions = new ArrayList<>();
+
+        for (int rank = 0; rank < queries.size(); rank++) {
+            SnapshotQuery query = queries.get(rank);
+            String name = query.qualifiedName().fullName();
+
+            /*
+             * A query without versions accepts any version. It is bound as a single entry with a null version.
+             */
+
+            if (query.acceptableVersions().isEmpty()) {
+                ranks.add(rank);
+                names.add(name);
+                versions.add(null);
+            }
+
+            for (String version : query.acceptableVersions()) {
+                ranks.add(rank);
+                names.add(name);
+                versions.add(version);
+            }
+        }
+
+        statement.setArray(parameterIndex++, connection.createArrayOf("int4", ranks.toArray()));
+        statement.setArray(parameterIndex++, connection.createArrayOf("varchar", names.toArray()));
+        statement.setArray(parameterIndex++, connection.createArrayOf("varchar", versions.toArray()));
+
+        return parameterIndex;
+    }
+
+    /*
+     * Temporary: Axon Framework keeps this single-name load as a deprecated abstract method until Axoniq Framework
+     * has migrated. It deliberately carries no @Override, so Axon Framework can remove the method first without
+     * breaking this class; remove it afterwards.
+     */
+    @Deprecated(since = "5.5.0", forRemoval = true)
     public CompletableFuture<@Nullable Snapshot> load(QualifiedName qualifiedName, Object identifier,
                                                       @Nullable ProcessingContext context) {
         Objects.requireNonNull(qualifiedName, "qualifiedName");

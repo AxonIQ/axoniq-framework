@@ -19,6 +19,8 @@ import org.axonframework.eventsourcing.eventstore.GlobalIndexPosition;
 import org.axonframework.eventsourcing.eventstore.SnapshotEventMessage;
 import org.axonframework.eventsourcing.eventstore.TerminalEventMessage;
 import org.axonframework.messaging.core.MessageStream;
+import org.axonframework.messaging.core.QualifiedName;
+import org.axonframework.messaging.core.VersionedType;
 import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventhandling.conversion.DelegatingEventConverter;
 import org.junit.jupiter.api.*;
@@ -37,6 +39,8 @@ import static org.mockito.Mockito.*;
  */
 class SnapshottedSourcingEventMessageStreamTest {
 
+    private static final QualifiedName SNAPSHOT_NAME = new QualifiedName("account");
+
     private ResultStream<SnapshottedSourceEventsResponse> stream;
     private SnapshottedSourcingEventMessageStream testSubject;
 
@@ -48,7 +52,7 @@ class SnapshottedSourcingEventMessageStreamTest {
 
         TaggedEventConverter converter =
                 new TaggedEventConverter(new DelegatingEventConverter(new JacksonConverter()), EventTypeResolver.DEFAULT);
-        testSubject = new SnapshottedSourcingEventMessageStream(stream, converter);
+        testSubject = new SnapshottedSourcingEventMessageStream(stream, SNAPSHOT_NAME, converter);
     }
 
     @Test
@@ -68,6 +72,8 @@ class SnapshottedSourcingEventMessageStreamTest {
                 (org.axonframework.eventsourcing.snapshot.api.Snapshot) snapshotEntry.message().payload();
         assertThat(payload.position()).isEqualTo(new GlobalIndexPosition(4L));
         assertThat(payload.version()).isEqualTo(snapshot.getVersion());
+        assertThat(((SnapshotEventMessage) snapshotEntry.message()).snapshotType())
+                .isEqualTo(VersionedType.of(SNAPSHOT_NAME, snapshot.getVersion()));
 
         // and then the event that followed it
         MessageStream.Entry<EventMessage> eventEntry = testSubject.next().orElseThrow();
