@@ -45,7 +45,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * @author Jakob Hatzl
  */
-final class AxonServerStandIn {
+public final class AxonServerStandIn {
 
     private static final Metadata.Key<String> CONTEXT_HEADER =
             Metadata.Key.of("AxonIQ-Context", Metadata.ASCII_STRING_MARSHALLER);
@@ -68,7 +68,7 @@ final class AxonServerStandIn {
      * @return the started stand-in
      * @throws IOException if the stand-in cannot be started
      */
-    static AxonServerStandIn start() throws IOException {
+    public static AxonServerStandIn start() throws IOException {
         RecordingEventScheduler recorder = new RecordingEventScheduler();
         Server server = ServerBuilder.forPort(0)
                                      .addService(new StubPlatformService())
@@ -81,6 +81,15 @@ final class AxonServerStandIn {
         AxonServerConnectionManager connectionManager =
                 AxonServerConnectionManager.builder().axonServerConfiguration(configuration).build();
         return new AxonServerStandIn(server, recorder, connectionManager);
+    }
+
+    /**
+     * Returns the address of the stand-in, to connect to it as to Axon Server.
+     *
+     * @return the address of the stand-in, as {@code host:port}
+     */
+    public String address() {
+        return "localhost:" + server.getPort();
     }
 
     /**
@@ -106,7 +115,7 @@ final class AxonServerStandIn {
      *
      * @throws InterruptedException if interrupted while the stand-in stops
      */
-    void close() throws InterruptedException {
+    public void close() throws InterruptedException {
         // Server first: the connections then close at once instead of waiting for their termination timeout.
         server.shutdownNow().awaitTermination();
         connectionManager.shutdown();
