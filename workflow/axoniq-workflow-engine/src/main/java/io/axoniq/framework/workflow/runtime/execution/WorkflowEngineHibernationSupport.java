@@ -35,6 +35,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
@@ -626,7 +627,9 @@ final class WorkflowEngineHibernationSupport {
 
     /**
      * Wakes a hibernated workflow on a wake thread, for a queued event, its deadline or a cancellation request. A
-     * workflow a claim adopted wakes only once that claim started its restored executions.
+     * workflow a claim adopted wakes only once that claim started its restored executions. A wake that the wake
+     * executor rejects, or that fails with more than a {@link RuntimeException}, is logged and tried again after one
+     * hibernation interval, so the workflow never stays hibernated with a timer that already fired.
      *
      * @return a future completing once the wake ran, or was found unnecessary
      */
@@ -635,7 +638,19 @@ final class WorkflowEngineHibernationSupport {
         if (hibernation == null) {
             return CompletableFuture.completedFuture(null);
         }
-        return hibernation.armed().thenRunAsync(() -> wakeDetached(workflowId, beforeStart), wakeExecutor);
+        CompletableFuture<Void> wake;
+        try {
+            wake = hibernation.armed().thenRunAsync(() -> wakeDetached(workflowId, beforeStart), wakeExecutor);
+        } catch (RejectedExecutionException e) {
+            wake = CompletableFuture.failedFuture(e);
+        }
+        return wake.whenComplete((ignored, failure) -> {
+            if (failure != null) {
+                logger.warn("Could not wake hibernated workflow [{}]. Trying again in {}.", workflowId, interval,
+                            failure);
+                retryWake(workflowId);
+            }
+        });
     }
 
     /**
@@ -699,9 +714,19 @@ final class WorkflowEngineHibernationSupport {
         if (!running) {
             return;
         }
-        var pass = scheduler.schedule(clock.instant().plus(interval));
+        WorkflowScheduler.ScheduledTask pass;
+        try {
+            pass = scheduler.schedule(clock.instant().plus(interval));
+        } catch (RuntimeException e) {
+            logger.error("Hibernation passes stopped: the next pass could not be scheduled.", e);
+            return;
+        }
         nextPass = pass;
-        pass.completion().thenRun(() -> {
+        pass.completion().whenComplete((ignored, cancelled) -> {
+            // Only stop() cancels the timer of a pass, so a cancelled one runs no pass and schedules no next one.
+            if (cancelled != null) {
+                return;
+            }
             try {
                 pass();
             } finally {
