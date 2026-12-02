@@ -24,7 +24,9 @@ import org.slf4j.LoggerFactory;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -54,6 +56,10 @@ import java.util.function.Supplier;
  * Every hibernation interval, a pass asks the running executions in memory to hibernate. A hibernated workflow keeps a
  * timer for its nearest deadline and a stand-in {@link WorkflowCancellation}, and its wait association rows stay in the
  * index.
+ * <p>
+ * An event for a hibernated workflow never waits for the event store. It is queued for the workflow, and a wake on a
+ * wake thread restores the workflow and hands it the queued events in order. Until then the segment holds its
+ * checkpoint, so a crash or a release replays the queued events instead of skipping them.
  * <p>
  * With a {@link WorkflowIndex} that keeps wake times, the next claim of a segment, on any node, adopts the hibernated
  * workflows whose open waits did not change, instead of loading them into memory. An adopted workflow wakes only once
@@ -85,6 +91,9 @@ final class WorkflowEngineHibernationSupport {
     private final Map<String, Hibernation> hibernations = new ConcurrentHashMap<>();
     // The hibernated workflows of each segment by segment id, so a segment's are found directly.
     private final Map<Integer, Set<String>> hibernatedBySegment = new ConcurrentHashMap<>();
+    // The events that arrived for a hibernated workflow before a wake handed them over. Changed under the lock of the
+    // workflow; the keys alone are read without it, to tell whether a segment holds its checkpoint.
+    private final Map<String, List<QueuedEvent>> queuedEvents = new ConcurrentHashMap<>();
     // The claim in progress of each segment and the claimed segments, by segment id.
     private final Map<Integer, SegmentClaim> claims = new ConcurrentHashMap<>();
     private final Map<Integer, Segment> claimedSegments = new ConcurrentHashMap<>();
@@ -104,10 +113,10 @@ final class WorkflowEngineHibernationSupport {
      * @param checkpointWorkIndex the workflows with unsafe checkpoint work
      * @param unitOfWorkFactory   creates the unit of work of a wake outside event handling
      * @param restoreTimeout      the time a wake may take to load a workflow
-     * @param loader              loads a hibernated workflow back into the engine and starts it
+     * @param loader              reads a hibernated workflow back from the event store
      * @param interval            the time between 2 passes, and before a failed wake is tried again
-     * @param wakeExecutor        runs the wakes for a deadline or a cancellation, which load from the store, so they
-     *                            never run on the timer thread
+     * @param wakeExecutor        runs the wakes, which load from the store, so they never run on the timer thread or
+     *                            the event processor thread
      * @param indexSupport        supplies the index support of the engine, or {@code null} without a
      *                            {@link WorkflowIndex}
      */
@@ -186,30 +195,38 @@ final class WorkflowEngineHibernationSupport {
     }
 
     /**
-     * Delivers the event to the given workflow: to its execution in memory, or, when it is hibernated, to the workflow
-     * restored from the event store.
+     * Delivers the event to the given workflow: to its execution in memory, or, when it is hibernated, to the events
+     * queued for it, which a wake hands to the restored workflow in order.
+     * <p>
+     * Never waits for the event store, so the event handler neither blocks nor fails on a wake. The first queued event
+     * starts a wake, and the segment holds its checkpoint until that wake hands the queued events over.
      *
      * @param workflowId the identifier of the workflow the event is for
      * @param event      the event to deliver
-     * @param context    the context of the event, which a restored execution runs on
+     * @param context    the context of the event, handed to the workflow with the event
      * @return {@code false} when the workflow is neither in memory nor hibernated here, so it belongs to another
      * engine, which is expected in multi-module setups
      */
     boolean deliver(String workflowId, EventMessage event, ProcessingContext context) {
+        boolean firstQueued;
         try (var ignored = locks.obtainLock(workflowId)) {
             var execution = repository.findById(workflowId);
             if (execution.isPresent()) {
                 execution.get().onEvent(event, context);
                 return true;
             }
-            var hibernation = hibernations.get(workflowId);
-            if (hibernation == null) {
+            if (!hibernations.containsKey(workflowId)) {
                 return false;
             }
-            // The processor thread waits until the workflow is loaded.
-            wake(workflowId, hibernation, context, restored -> restored.onEvent(event, context));
-            return true;
+            var queued = queuedEvents.computeIfAbsent(workflowId, id -> new ArrayList<>());
+            queued.add(new QueuedEvent(event, context));
+            firstQueued = queued.size() == 1;
         }
+        if (firstQueued) {
+            wakeWhenArmed(workflowId, restored -> {
+            });
+        }
+        return true;
     }
 
     /**
@@ -220,6 +237,20 @@ final class WorkflowEngineHibernationSupport {
      */
     boolean isHibernated(String workflowId) {
         return hibernations.containsKey(workflowId);
+    }
+
+    /**
+     * Whether the given segment must keep its stored token where it is, because a hibernated workflow it owns has
+     * queued events that no wake handed over yet. A crash or a release then replays those events instead of skipping
+     * them.
+     *
+     * @param segment the segment whose checkpoint is asked for
+     * @return {@code true} when a workflow the segment owns has queued events
+     */
+    boolean holdsCheckpoint(Segment segment) {
+        return queuedEvents.keySet()
+                           .stream()
+                           .anyMatch(workflowId -> WorkflowSegmentOwnership.ownedBy(segment, workflowId));
     }
 
     /**
@@ -275,16 +306,17 @@ final class WorkflowEngineHibernationSupport {
     }
 
     /**
-     * Forgets the given hibernated workflows and cancels their deadlines. Their durable state is untouched: the next
-     * claim of their segment restores them.
+     * Forgets the given hibernated workflows, their queued events and their deadlines. Their durable state is
+     * untouched: the next claim of their segment restores them, and replays the queued events, because the segment
+     * held its checkpoint for them.
      * <p>
-     * Takes the lock of each workflow, so a wake that is loading finishes first. Its execution is then in memory, and
-     * the engine stops it with the other executions.
+     * A wake that is still loading one of them finds it gone, and discards what it loaded.
      */
     private void drop(Map<String, Hibernation> dropped) {
         dropped.forEach((workflowId, hibernation) -> {
             try (var ignored = locks.obtainLock(workflowId)) {
                 if (removeHibernation(workflowId, hibernation)) {
+                    queuedEvents.remove(workflowId);
                     hibernation.wakeTimer().cancel();
                     cancellationService.unregister(workflowId);
                     // A wake held until its segment started finds the workflow gone and does nothing.
@@ -448,7 +480,7 @@ final class WorkflowEngineHibernationSupport {
         } finally {
             segmentLock.unlock();
         }
-        // Outside the lock: dropping waits for wakes that are loading, and a hibernation must not wait for those.
+        // Outside the segment lock: dropping takes the lock of each workflow, which a hibernation holds before it.
         drop(hibernationsOf(segment));
     }
 
@@ -558,22 +590,29 @@ final class WorkflowEngineHibernationSupport {
     }
 
     /**
-     * Restores a hibernated workflow from the event store and starts it. The caller holds the lock of the workflow.
+     * Starts a loaded hibernated workflow, and hands it the events queued for it. The caller holds the lock of the
+     * workflow, so no event is queued while the queued ones are handed over.
      * <p>
-     * The given action runs on the restored execution before its body starts, so the body cannot hibernate again
-     * before it sees what woke it.
+     * The queued events and then the given action run on the restored execution before its body starts, so the body
+     * cannot hibernate again before it sees what woke it.
      */
     private void wake(String workflowId,
                       Hibernation hibernation,
-                      ProcessingContext executionContext,
+                      LoadedWorkflow loaded,
                       Consumer<WorkflowExecution> beforeStart) {
+        var queued = queuedEvents.getOrDefault(workflowId, List.of());
+        Consumer<WorkflowExecution> handOver = restored -> {
+            queued.forEach(event -> restored.onEvent(event.message(), event.context()));
+            beforeStart.accept(restored);
+        };
         var resident = repository.findById(workflowId);
         if (resident.isPresent()) {
-            // A later claim of its segment already loaded it, so the request goes to that execution.
-            beforeStart.accept(resident.get());
+            // A later claim of its segment already loaded it, so the events and the request go to that execution.
+            handOver.accept(resident.get());
         } else {
-            loader.load(workflowId, executionContext, hibernation.segment(), beforeStart);
+            loaded.start(handOver);
         }
+        queuedEvents.remove(workflowId);
         removeHibernation(workflowId, hibernation);
         var index = indexSupport.get();
         if (index != null) {
@@ -586,8 +625,8 @@ final class WorkflowEngineHibernationSupport {
     }
 
     /**
-     * Wakes a hibernated workflow outside event handling, for its deadline or a cancellation request, on a wake thread.
-     * A workflow a claim adopted wakes only once that claim started its restored executions.
+     * Wakes a hibernated workflow on a wake thread, for a queued event, its deadline or a cancellation request. A
+     * workflow a claim adopted wakes only once that claim started its restored executions.
      *
      * @return a future completing once the wake ran, or was found unnecessary
      */
@@ -601,7 +640,8 @@ final class WorkflowEngineHibernationSupport {
 
     /**
      * Wakes a hibernated workflow on the calling wake thread. The restored execution runs on a unit of work of its own,
-     * the way a claimed segment's executions do. It waits for the load, so a failed wake schedules its retry on this
+     * the way a claimed segment's executions do. It loads outside the lock of the workflow, so an event that arrives
+     * meanwhile is queued instead of waiting. It waits for the load, so a failed wake schedules its retry on this
      * thread rather than on the thread that times the load out.
      */
     private void wakeDetached(String workflowId, Consumer<WorkflowExecution> beforeStart) {
@@ -616,10 +656,12 @@ final class WorkflowEngineHibernationSupport {
                                  if (segment != null) {
                                      executionContext.putResource(Segment.RESOURCE_KEY, segment);
                                  }
+                                 var loaded = loader.load(workflowId, executionContext, segment);
                                  try (var ignored = locks.obtainLock(workflowId)) {
-                                     var current = hibernations.get(workflowId);
-                                     if (current != null) {
-                                         wake(workflowId, current, executionContext, beforeStart);
+                                     // Only the hibernation this wake loaded: one dropped meanwhile left this node,
+                                     // and one that replaced it may be newer than what was loaded.
+                                     if (hibernations.get(workflowId) == hibernation) {
+                                         wake(workflowId, hibernation, loaded, beforeStart);
                                      }
                                  }
                                  return CompletableFuture.completedFuture(null);
@@ -669,25 +711,37 @@ final class WorkflowEngineHibernationSupport {
     }
 
     /**
-     * Loads a hibernated workflow back into the engine and starts it, on behalf of this support, the way a
+     * Loads a hibernated workflow back from the event store, on behalf of this support, the way a
      * {@link org.axonframework.modelling.repository.SimpleRepositoryEntityLoader} loads an entity for a repository.
      */
     @FunctionalInterface
     interface WorkflowLoader {
 
         /**
-         * Loads the workflow from the event store into memory and starts it, after handing the loaded execution to the
-         * given action. A workflow that another node ended while it hibernated is forgotten instead.
+         * Reads the workflow from the event store, without adding it to the engine. Runs outside the lock of the
+         * workflow, so it may take as long as the event store needs.
          *
          * @param workflowId       the identifier of the hibernated workflow
          * @param executionContext the context the restored execution runs on
          * @param segment          the segment that owns the workflow, or {@code null} outside a segmented processor
-         * @param beforeStart      receives the loaded execution before its body starts
+         * @return the loaded workflow, which the wake starts under the lock of the workflow
          */
-        void load(String workflowId,
-                  ProcessingContext executionContext,
-                  @Nullable Segment segment,
-                  Consumer<WorkflowExecution> beforeStart);
+        LoadedWorkflow load(String workflowId, ProcessingContext executionContext, @Nullable Segment segment);
+    }
+
+    /**
+     * A hibernated workflow read from the event store, ready to be added to the engine.
+     */
+    @FunctionalInterface
+    interface LoadedWorkflow {
+
+        /**
+         * Adds the workflow to the engine and starts it, after handing the execution to the given action. A workflow
+         * that another node ended while it hibernated is forgotten instead.
+         *
+         * @param beforeStart receives the execution before its body starts
+         */
+        void start(Consumer<WorkflowExecution> beforeStart);
     }
 
     /**
@@ -709,6 +763,15 @@ final class WorkflowEngineHibernationSupport {
         private Hibernation withWakeTimer(WorkflowScheduler.ScheduledTask newWakeTimer) {
             return new Hibernation(segment, openWaits, wakesAt, newWakeTimer, armed);
         }
+    }
+
+    /**
+     * An event that arrived for a hibernated workflow, waiting for a wake to hand it over.
+     *
+     * @param message the event
+     * @param context the context the event was handled in
+     */
+    private record QueuedEvent(EventMessage message, ProcessingContext context) {
     }
 
     /**
