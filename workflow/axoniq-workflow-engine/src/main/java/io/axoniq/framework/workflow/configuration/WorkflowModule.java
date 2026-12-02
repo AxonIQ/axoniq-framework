@@ -377,6 +377,10 @@ public interface WorkflowModule<C extends WorkflowContext> extends Module {
          * Enable it for workflows that wait for days or months. Keep it disabled for many short-lived workflows: every
          * wake replays the workflow history, and so does every restart of the application. Workflows that need
          * different settings go into separate workflow modules.
+         * <p>
+         * Give the waits of hibernating workflows associations. A wait with a custom predicate and no associations
+         * wakes every hibernated workflow that waits for the same event name, because each one is loaded to check the
+         * predicate.
          *
          * @return this phase, for further optional configuration
          * @throws UnsupportedOperationException if this phase does not support hibernation

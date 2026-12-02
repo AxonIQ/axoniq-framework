@@ -317,7 +317,7 @@ class WorkflowConfigurerHibernationTest {
                     engine, new Segment(segmentId, SEGMENT_COUNT - 1)
             ));
 
-            // when / then: it is not parked on a node that no longer holds its segment
+            // when / then: it is not hibernated on a node that no longer holds its segment
             awaitStaysInMemory(configuration, workflowId);
             assertThat(WorkflowEngineHibernationPasses.isHibernated(engine, workflowId)).isFalse();
         }

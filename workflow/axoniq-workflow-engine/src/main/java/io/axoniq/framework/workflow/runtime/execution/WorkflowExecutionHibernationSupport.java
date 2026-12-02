@@ -14,8 +14,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
@@ -53,7 +53,7 @@ final class WorkflowExecutionHibernationSupport {
     private final EventWaitConditions eventWaitConditions;
     private final RunningSteps runningSteps;
     private volatile @Nullable HibernationHandler handler;
-    private volatile boolean requested;
+    private final AtomicBoolean requested = new AtomicBoolean();
 
     /**
      * Creates the hibernation support of the given execution.
@@ -89,39 +89,40 @@ final class WorkflowExecutionHibernationSupport {
      * <p>
      * The request is a task on the execution's task queue, so the workflow thread checks it the next time it waits. A
      * workflow that is not safe at that moment drops the request. Does nothing when hibernation is not enabled, the
-     * execution is not running, or an earlier request is still queued.
+     * execution is not running, it is busy, or an earlier request is still queued. A busy execution cannot be at a
+     * safe point, so it gets no task that only wakes its thread to say no.
      */
     void request() {
-        if (handler == null || !execution.isRunning() || requested) {
+        var current = handler;
+        if (current == null || !execution.isRunning() || !idle.getAsBoolean()
+                || !requested.compareAndSet(false, true)) {
             return;
         }
-        requested = true;
-        execution.appendTask(ignored -> hibernateIfSafe());
+        execution.appendTask(ignored -> hibernateIfSafe(current));
     }
 
     /**
      * Hands the execution to the handler, which hibernates it when it is at a safe point. Runs on the workflow thread,
-     * as a task.
+     * as a task. Only a hibernation the handler recorded stops the execution: when it is not safe, or the handler
+     * fails, the execution stays in memory and keeps running.
      */
-    private void hibernateIfSafe() {
-        requested = false;
-        var current = handler;
-        if (current == null) {
-            return;
-        }
+    private void hibernateIfSafe(HibernationHandler current) {
+        requested.set(false);
         try {
-            if (!current.hibernate(execution, this::openWaitsAtSafePoint)) {
-                return;
+            if (current.hibernate(execution, this::openWaitsAtSafePoint)) {
+                execution.stopForShutdown();
             }
         } catch (RuntimeException e) {
             // When in doubt, a workflow is not safe to hibernate.
             logger.warn("Workflow {} stays in memory: hibernating it failed.", execution.workflowId(), e);
-            return;
         }
-        execution.stopForShutdown();
     }
 
-    private Optional<Set<String>> openWaitsAtSafePoint() {
+    /**
+     * Returns the step names of the open waits when the execution is at a safe point, or an empty set when it is not.
+     * A safe point has at least 1 active step, and each active step is an open wait, so its set is never empty.
+     */
+    private Set<String> openWaitsAtSafePoint() {
         var state = execution.state();
         var activeSteps = state.workflowStepNames()
                                .stream()
@@ -132,7 +133,7 @@ final class WorkflowExecutionHibernationSupport {
                 && !activeSteps.isEmpty()
                 && openWaits.containsAll(activeSteps)
                 && runningSteps.stepNames().containsAll(activeSteps);
-        return safe ? Optional.of(openWaits) : Optional.empty();
+        return safe ? openWaits : Set.of();
     }
 
     /**
@@ -151,6 +152,6 @@ final class WorkflowExecutionHibernationSupport {
          * @param safePoint the step names of the open waits when the execution is at a safe point, empty otherwise
          * @return {@code true} when the workflow is recorded as hibernated, {@code false} to keep it in memory
          */
-        boolean hibernate(WorkflowExecution execution, Supplier<Optional<Set<String>>> safePoint);
+        boolean hibernate(WorkflowExecution execution, Supplier<Set<String>> safePoint);
     }
 }

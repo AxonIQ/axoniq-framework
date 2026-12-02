@@ -79,7 +79,7 @@ public class WorkflowExecutionOperationsDelegation implements WorkflowExecutionO
     private final ExecuteStepActionResolver executeStepActionResolver;
 
     // Waits while a step is in progress, like a step waiting for its own STARTED event, are waits of the engine.
-    private final AtomicInteger stepsInProgress = new AtomicInteger();
+    private final AtomicInteger activeStepsCounter = new AtomicInteger();
 
 
     /**
@@ -190,21 +190,21 @@ public class WorkflowExecutionOperationsDelegation implements WorkflowExecutionO
      *
      * @return {@code true} while a step is in progress
      */
-    boolean isStepInProgress() {
-        return stepsInProgress.get() > 0;
+    boolean hasStepInProgress() {
+        return activeStepsCounter.get() > 0;
     }
 
-    private <T> T inStep(Supplier<T> call) {
-        stepsInProgress.incrementAndGet();
+    private <T> T inActiveStepsCounter(Supplier<T> call) {
+        activeStepsCounter.incrementAndGet();
         try {
             return call.get();
         } finally {
-            stepsInProgress.decrementAndGet();
+            activeStepsCounter.decrementAndGet();
         }
     }
 
-    private void inStep(Runnable call) {
-        inStep(() -> {
+    private void inActiveStepsCounter(Runnable call) {
+        inActiveStepsCounter(() -> {
             call.run();
             return null;
         });
@@ -249,7 +249,7 @@ public class WorkflowExecutionOperationsDelegation implements WorkflowExecutionO
     @Override
     public WorkflowStepResult modifyPayload(PayloadPrimitive.ModifyPayloadCommand command) {
         workflowExecution.state().throwTerminalCause();
-        return inStep(() -> payloadDelegate.modifyPayload(command));
+        return inActiveStepsCounter(() -> payloadDelegate.modifyPayload(command));
     }
 
     /**
@@ -293,7 +293,7 @@ public class WorkflowExecutionOperationsDelegation implements WorkflowExecutionO
     @Override
     public WorkflowStepResult execute(ExecutePrimitive.ExecuteCommand command) {
         workflowExecution.state().throwTerminalCause();
-        return inStep(() -> retryableExecuteDelegate.execute(command));
+        return inActiveStepsCounter(() -> retryableExecuteDelegate.execute(command));
     }
 
     /**
@@ -305,7 +305,7 @@ public class WorkflowExecutionOperationsDelegation implements WorkflowExecutionO
     @Override
     public WorkflowStepResult waitForEvent(WaitForPrimitive.WaitForCommand command) {
         workflowExecution.state().throwTerminalCause();
-        return inStep(() -> waitForDelegate.waitForEvent(command));
+        return inActiveStepsCounter(() -> waitForDelegate.waitForEvent(command));
     }
 
     /**
@@ -317,7 +317,7 @@ public class WorkflowExecutionOperationsDelegation implements WorkflowExecutionO
     @Override
     public WorkflowStepResult version(VersionPrimitive.VersionCommand command) {
         workflowExecution.state().throwTerminalCause();
-        return inStep(() -> versionDelegate.version(command));
+        return inActiveStepsCounter(() -> versionDelegate.version(command));
     }
 
     /**
@@ -329,7 +329,7 @@ public class WorkflowExecutionOperationsDelegation implements WorkflowExecutionO
     @Override
     public WorkflowStepResult publish(PublishPrimitive.PublishCommand command) {
         workflowExecution.state().throwTerminalCause();
-        return inStep(() -> publishDelegate.publish(command));
+        return inActiveStepsCounter(() -> publishDelegate.publish(command));
     }
 
     /**
@@ -340,7 +340,7 @@ public class WorkflowExecutionOperationsDelegation implements WorkflowExecutionO
     @Override
     public void cancelWorkflow(WorkflowLifecycleControl.CancelWorkflowCommand command) {
         workflowExecution.state().throwTerminalCause();
-        inStep(() -> lifecycleControlDelegate.cancelWorkflow(PrimitiveCommands.cancelWorkflow(
+        inActiveStepsCounter(() -> lifecycleControlDelegate.cancelWorkflow(PrimitiveCommands.cancelWorkflow(
                 command.cause(),
                 merge(workflowExecution.workflowConfiguration().eventNameCustomizer(), command.eventNameCustomizer())
         )));
@@ -354,7 +354,7 @@ public class WorkflowExecutionOperationsDelegation implements WorkflowExecutionO
     @Override
     public void failWorkflow(WorkflowLifecycleControl.FailWorkflowCommand command) {
         workflowExecution.state().throwTerminalCause();
-        inStep(() -> lifecycleControlDelegate.failWorkflow(PrimitiveCommands.failWorkflow(
+        inActiveStepsCounter(() -> lifecycleControlDelegate.failWorkflow(PrimitiveCommands.failWorkflow(
                 command.cause(),
                 merge(workflowExecution.workflowConfiguration().eventNameCustomizer(), command.eventNameCustomizer())
         )));
@@ -368,7 +368,7 @@ public class WorkflowExecutionOperationsDelegation implements WorkflowExecutionO
      */
     @Override
     public boolean cancelStep(WorkflowLifecycleControl.CancelStepCommand command) {
-        return inStep(() -> lifecycleControlDelegate.cancelStep(command));
+        return inActiveStepsCounter(() -> lifecycleControlDelegate.cancelStep(command));
     }
 
     /**
