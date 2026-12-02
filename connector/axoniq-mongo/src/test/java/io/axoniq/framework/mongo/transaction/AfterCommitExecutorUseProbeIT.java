@@ -44,7 +44,7 @@ class AfterCommitExecutorUseProbeIT {
     private static final MongoDBContainer MONGO = new MongoDBContainer(MongoTestImage.NAME).withReplicaSet();
 
     @Test
-    void writeInTheAfterCommitPhaseIsCommittedAndItsSessionClosed() throws Exception {
+    void firstUseInTheAfterCommitPhaseIsRejectedAndStartsNoSession() throws Exception {
         // given
         try (MongoClient mongoClient = MongoClients.create(MONGO.getReplicaSetUrl("probe"))) {
             MongoCollection<Document> collection = mongoClient.getDatabase("probe").getCollection("documents");
@@ -62,23 +62,23 @@ class AfterCommitExecutorUseProbeIT {
             );
 
             // when
-            CompletableFuture<Void> afterCommitWrite = new CompletableFuture<>();
+            CompletableFuture<Throwable> afterCommitWrite = new CompletableFuture<>();
             unitOfWorkFactory.create().executeWithResult(context -> {
                 context.runOnAfterCommit(c -> provider.getTransactionalExecutor(c)
                                                       .accept(s -> collection.insertOne(s, new Document("_id", "x")))
-                                                      .whenComplete((r, e) -> afterCommitWrite.complete(null)));
+                                                      .whenComplete((r, e) -> afterCommitWrite.complete(e)));
                 return CompletableFuture.completedFuture(null);
             }).get(30, TimeUnit.SECONDS);
-            afterCommitWrite.get(30, TimeUnit.SECONDS);
+            Throwable executorFailure = afterCommitWrite.get(30, TimeUnit.SECONDS);
 
             // then
             long count = collection.countDocuments();
-            boolean activeTransaction = sessions.get(0).hasActiveTransaction();
-            System.out.println("PROBE sessions started = " + sessions.size()
-                                       + ", documents = " + count
-                                       + ", session still has active transaction = " + activeTransaction);
-            assertThat(count).isEqualTo(1);
-            assertThat(activeTransaction).isFalse();
+            System.out.println("PROBE after-commit: executor future failure = " + executorFailure
+                                       + ", sessions started = " + sessions.size()
+                                       + ", documents = " + count);
+            assertThat(executorFailure).isInstanceOf(IllegalStateException.class);
+            assertThat(sessions).isEmpty();
+            assertThat(count).isZero();
         }
     }
 

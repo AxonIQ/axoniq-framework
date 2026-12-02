@@ -15,6 +15,7 @@ import org.axonframework.messaging.core.unitofwork.ProcessingLifecycle;
 import org.axonframework.messaging.core.unitofwork.transaction.TransactionManager;
 
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
@@ -92,7 +93,14 @@ public class ClientSessionTransactionManager implements TransactionManager {
     public void attachToProcessingLifecycle(ProcessingLifecycle processingLifecycle) {
         processingLifecycle.runOnPreInvocation(context -> {
             AtomicReference<ClientSessionTransaction> transactionReference = new AtomicReference<>();
+            AtomicBoolean concluded = new AtomicBoolean(false);
             ClientSessionExecutor executor = new ClientSessionExecutor(() -> {
+                if (concluded.get()) {
+                    throw new IllegalStateException(
+                            "The MongoDB transaction of this processing context is already committed or rolled back. "
+                                    + "Use the executor before the commit phase, or in a new processing context."
+                    );
+                }
                 ClientSessionTransaction transaction = startTransaction();
                 transactionReference.set(transaction);
                 return transaction.session();
@@ -100,12 +108,14 @@ public class ClientSessionTransactionManager implements TransactionManager {
 
             context.putResource(MongoTransactionalExecutorProvider.SUPPLIER_KEY, CachingSupplier.of(() -> executor));
             context.runOnCommit(p -> {
+                concluded.set(true);
                 ClientSessionTransaction transaction = transactionReference.get();
                 if (transaction != null) {
                     transaction.commit();
                 }
             });
             context.onError((p, phase, e) -> {
+                concluded.set(true);
                 ClientSessionTransaction transaction = transactionReference.get();
                 if (transaction != null) {
                     transaction.rollback();
