@@ -135,21 +135,28 @@ class WorkflowConfigurerWaitAssociationRoutingTest {
 
     @Test
     void aPaidEventScheduledBeforeTheOwningSegmentHandlesTheWaitStillWakesTheWorkflow() {
-        // given: the segments hold back the wait STARTED events, as busy segments would
+        // given: the segments hold back the wait STARTED events, as busy segments would. They also hold back the
+        // workflow STARTED events until each workflow published one: a workflow runs its body only once its segment
+        // handled its STARTED event, which must not queue behind a held wait of another workflow of that segment.
+        var allStarted = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         var configuration = start(Duration.ofSeconds(5), (message, context, chain) -> {
-            if (isWaitStarted(message)) {
-                try {
-                    release.await(10, TimeUnit.SECONDS);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
+            if (isWorkflowStarted(message)) {
+                holdUntil(allStarted);
+            } else if (isWaitStarted(message)) {
+                holdUntil(release);
             }
             return chain.proceed(message, context);
         });
         var orderIds = IntStream.rangeClosed(1, 8).mapToObj(i -> "order-" + i).toList();
         // one append, so every segment handles its start events before any wait STARTED event
         var workflowIds = publishAll(configuration, "start", orderIds);
+        await().atMost(5, TimeUnit.SECONDS)
+               .ignoreExceptions()
+               .until(() -> workflowIds.stream()
+                                       .allMatch(id -> durableState(configuration, id).workflowStatus()
+                                               == WorkflowStatus.STARTED));
+        allStarted.countDown();
         await().atMost(5, TimeUnit.SECONDS)
                .ignoreExceptions()
                .until(() -> workflowIds.stream()
@@ -358,6 +365,18 @@ class WorkflowConfigurerWaitAssociationRoutingTest {
                      .orTimeout(5, TimeUnit.SECONDS)
                      .join();
         return events.stream().map(EventMessage::identifier).toList();
+    }
+
+    private static void holdUntil(CountDownLatch latch) {
+        try {
+            latch.await(10, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static boolean isWorkflowStarted(EventMessage event) {
+        return WorkflowStatus.STARTED.name().equals(event.metadata().get(MetadataUtils.METADATA_KEY_WORKFLOW_STATUS));
     }
 
     private static boolean isWaitStarted(EventMessage event) {
