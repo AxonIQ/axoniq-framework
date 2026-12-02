@@ -13,19 +13,24 @@ import io.axoniq.framework.axonserver.connector.api.RecordingAxonServerConnectio
 import io.axoniq.framework.messaging.eventhandling.deadletter.DeadLetterQueueConfiguration;
 import io.axoniq.framework.messaging.multitenancy.api.TenantProvider;
 import io.axoniq.framework.messaging.multitenancy.util.StubTenantProvider;
+import org.axonframework.common.configuration.AxonConfiguration;
 import org.axonframework.common.configuration.ComponentRegistry;
 import org.axonframework.messaging.core.MessageStream;
 import org.axonframework.messaging.core.QualifiedName;
 import org.axonframework.messaging.core.configuration.MessagingConfigurer;
 import org.axonframework.messaging.eventhandling.AsyncInMemoryStreamableEventSource;
+import org.axonframework.messaging.eventhandling.SimpleEventBus;
 import org.axonframework.messaging.eventhandling.SimpleEventHandlingComponent;
 import org.axonframework.messaging.eventhandling.configuration.EventProcessorModule;
 import org.axonframework.messaging.eventhandling.processing.streaming.pooled.PooledStreamingEventProcessorConfiguration;
-import org.junit.jupiter.api.Test;
+import org.axonframework.messaging.eventhandling.processing.subscribing.SubscribingEventProcessorConfiguration;
+import org.axonframework.messaging.eventhandling.processing.subscribing.SubscribingEventProcessorModule;
+import org.junit.jupiter.api.*;
+
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.*;
 
 class DeadLetterMultiTenancyConfigurationEnhancerTest {
 
@@ -45,19 +50,19 @@ class DeadLetterMultiTenancyConfigurationEnhancerTest {
 
         // when
         var configuration = MessagingConfigurer.create()
-                                              .componentRegistry(registry -> registry
-                                                      .registerComponent(AxonServerConnectionManager.class,
-                                                                         config -> new RecordingAxonServerConnectionManager())
-                                                      .registerComponent(TenantProvider.class,
-                                                                         config -> new StubTenantProvider()))
-                                              .componentRegistry(registry -> registry.registerComponent(
-                                                      TenantAwareSequencedDeadLetterQueueFactory.class,
-                                                      config -> (tenant, processorName, ignored) -> null
-                                              ))
-                                              .eventProcessing(eventProcessing -> eventProcessing.pooledStreaming(
-                                                      pooledStreaming -> pooledStreaming.processor(module)
-                                              ))
-                                              .build();
+                                               .componentRegistry(registry -> registry
+                                                       .registerComponent(AxonServerConnectionManager.class,
+                                                                          config -> new RecordingAxonServerConnectionManager())
+                                                       .registerComponent(TenantProvider.class,
+                                                                          config -> new StubTenantProvider()))
+                                               .componentRegistry(registry -> registry.registerComponent(
+                                                       TenantAwareSequencedDeadLetterQueueFactory.class,
+                                                       config -> (tenant, processorName, ignored) -> null
+                                               ))
+                                               .eventProcessing(eventProcessing -> eventProcessing.pooledStreaming(
+                                                       pooledStreaming -> pooledStreaming.processor(module)
+                                               ))
+                                               .build();
 
         // then
         var processorConfig = configuration.getModuleConfiguration("EventProcessor[processor]")
@@ -70,6 +75,58 @@ class DeadLetterMultiTenancyConfigurationEnhancerTest {
                                   .extension(DeadLetterQueueConfiguration.class)
                                   .factory()).isInstanceOf(TenantRoutingSequencedDeadLetterQueueFactory.class);
         assertThat(dlqConfig.factory()).isInstanceOf(TenantRoutingSequencedDeadLetterQueueFactory.class);
+    }
+
+    @Test
+    void configuresTenantRoutingDeadLetterQueueFactoryForSubscribingProcessors() {
+        // given
+        DeadLetterQueueConfiguration dlqConfig = new DeadLetterQueueConfiguration().enabled();
+        SimpleEventHandlingComponent component = SimpleEventHandlingComponent.create("handler");
+        component.subscribe(new QualifiedName(String.class), (event, context) -> MessageStream.empty());
+        SubscribingEventProcessorModule module =
+                EventProcessorModule.subscribing("processor")
+                                    .eventHandlingComponents(components -> components.declarative(
+                                            "handler", config -> component
+                                    ))
+                                    .customized((config, processorConfig) -> processorConfig
+                                            .eventSource(new SimpleEventBus())
+                                            .extend(DeadLetterQueueConfiguration.class,
+                                                    () -> dlqConfig));
+
+        // when
+        AxonConfiguration configuration =
+                MessagingConfigurer.create()
+                                   .componentRegistry(registry -> registry
+                                           .registerComponent(
+                                                   AxonServerConnectionManager.class,
+                                                   config -> new RecordingAxonServerConnectionManager()
+                                           )
+                                           .registerComponent(
+                                                   TenantProvider.class,
+                                                   config -> new StubTenantProvider()
+                                           )
+                                   )
+                                   .componentRegistry(registry -> registry.registerComponent(
+                                           TenantAwareSequencedDeadLetterQueueFactory.class,
+                                           config -> (tenant, processorName, ignored) -> null
+                                   ))
+                                   .eventProcessing(eventProcessing -> eventProcessing.subscribing(
+                                           subscribing -> subscribing.processor(module)
+                                   ))
+                                   .build();
+
+        // then
+        Optional<SubscribingEventProcessorConfiguration> processorConfig =
+                configuration.getModuleConfiguration("EventProcessor[processor]")
+                             .flatMap(moduleConfig -> moduleConfig.getOptionalComponent(
+                                     SubscribingEventProcessorConfiguration.class
+                             ));
+        assertThat(processorConfig).isPresent();
+        assertThat(
+                processorConfig.orElseThrow()
+                               .extension(DeadLetterQueueConfiguration.class)
+                               .factory()
+        ).isInstanceOf(TenantRoutingSequencedDeadLetterQueueFactory.class);
     }
 
     @Test
