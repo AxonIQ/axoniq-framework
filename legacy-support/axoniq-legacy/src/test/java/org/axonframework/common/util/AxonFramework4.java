@@ -6,16 +6,12 @@
  * https://www.axoniq.io/legal/terms-of-service
  */
 
-package org.axonframework.deadline;
+package org.axonframework.common.util;
 
 import com.thoughtworks.xstream.XStream;
-import org.axonframework.common.util.Af4ClassLoaderSupport;
 import org.axonframework.conversion.Converter;
 import org.axonframework.conversion.jackson.JacksonConverter;
 import org.axonframework.conversion.xstream.XStreamConverter;
-import org.axonframework.messaging.ScopeDescriptor;
-import org.axonframework.modelling.command.AggregateScopeDescriptor;
-import org.axonframework.modelling.saga.SagaScopeDescriptor;
 import org.junit.jupiter.params.provider.*;
 import tools.jackson.databind.DefaultTyping;
 import tools.jackson.databind.json.JsonMapper;
@@ -34,7 +30,6 @@ import java.lang.reflect.Method;
 import java.net.URLClassLoader;
 import java.time.Instant;
 import java.util.Arrays;
-import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Stream;
 
@@ -202,18 +197,6 @@ public final class AxonFramework4 implements AutoCloseable {
     }
 
     /**
-     * Creates an Axon Framework 4 {@code GenericDeadlineMessage}.
-     *
-     * @param deadlineName the name of the deadline
-     * @param payload      the payload, from the test class path
-     * @param metadata     the metadata, which may hold values of any type
-     * @return the deadline message
-     */
-    public Object deadlineMessage(String deadlineName, Object payload, Map<String, ?> metadata) {
-        return create("org.axonframework.deadline.GenericDeadlineMessage", deadlineName, payload, metadata);
-    }
-
-    /**
      * Serializes the given object with the given Axon Framework 4 serializer.
      *
      * @param serializer     the Axon Framework 4 serializer
@@ -272,28 +255,6 @@ public final class AxonFramework4 implements AutoCloseable {
     }
 
     /**
-     * Creates an Axon Framework 4 {@code SagaScopeDescriptor}.
-     *
-     * @param type       the type of the Saga
-     * @param identifier the identifier of the Saga
-     * @return the scope descriptor
-     */
-    public Object sagaScope(String type, Object identifier) {
-        return create("org.axonframework.modelling.saga.SagaScopeDescriptor", type, identifier);
-    }
-
-    /**
-     * Creates an Axon Framework 4 {@code AggregateScopeDescriptor}.
-     *
-     * @param type       the type of the aggregate
-     * @param identifier the identifier of the aggregate
-     * @return the scope descriptor
-     */
-    public Object aggregateScope(String type, Object identifier) {
-        return create("org.axonframework.modelling.command.AggregateScopeDescriptor", type, identifier);
-    }
-
-    /**
      * Deserializes the given data, stored under the given type name, with the given Axon Framework 4 serializer.
      *
      * @param serializer the Axon Framework 4 serializer
@@ -310,17 +271,6 @@ public final class AxonFramework4 implements AutoCloseable {
     @Override
     public void close() throws IOException {
         classLoader.close();
-    }
-
-    /**
-     * Returns each {@link Flavor} with each {@link CompatScope}.
-     *
-     * @return the combinations, as arguments of a parameterized test
-     */
-    public static Stream<Arguments> flavorsAndScopes() {
-        return Arrays.stream(Flavor.values())
-                     .flatMap(flavor -> Arrays.stream(CompatScope.values())
-                                              .map(scope -> Arguments.of(flavor, scope)));
     }
 
     /**
@@ -358,8 +308,8 @@ public final class AxonFramework4 implements AutoCloseable {
     }
 
     /**
-     * The serializers an Axon Framework 4 deadline manager could store deadlines with, each with the Axon Framework 5
-     * {@link Converter} that reads and writes the same form.
+     * The serializers an Axon Framework 4 deadline manager or event scheduler could store its data with, each with the
+     * Axon Framework 5 {@link Converter} that reads and writes the same form.
      */
     public enum Flavor {
 
@@ -463,69 +413,7 @@ public final class AxonFramework4 implements AutoCloseable {
     }
 
     /**
-     * The scopes a deadline can be scheduled for, in both versions.
-     */
-    public enum CompatScope {
-
-        /**
-         * A Saga scope.
-         */
-        SAGA {
-            @Override
-            public ScopeDescriptor axonFramework5() {
-                return new SagaScopeDescriptor("MySaga", "sagaId");
-            }
-
-            @Override
-            public Object axonFramework4(AxonFramework4 axonFramework4) {
-                return axonFramework4.sagaScope("MySaga", "sagaId");
-            }
-        },
-        /**
-         * An aggregate scope.
-         */
-        AGGREGATE {
-            @Override
-            public ScopeDescriptor axonFramework5() {
-                return new AggregateScopeDescriptor("MyAggregate", "aggregateId");
-            }
-
-            @Override
-            public Object axonFramework4(AxonFramework4 axonFramework4) {
-                return axonFramework4.aggregateScope("MyAggregate", "aggregateId");
-            }
-        };
-
-        /**
-         * Creates the Axon Framework 5 scope descriptor of this scope.
-         *
-         * @return the scope descriptor
-         */
-        public abstract ScopeDescriptor axonFramework5();
-
-        /**
-         * Creates the Axon Framework 4 scope descriptor of this scope.
-         *
-         * @param axonFramework4 the access to Axon Framework 4's classes
-         * @return the scope descriptor
-         */
-        public abstract Object axonFramework4(AxonFramework4 axonFramework4);
-
-        /**
-         * Asserts that the given Axon Framework 4 scope descriptor equals this scope.
-         *
-         * @param axonFramework4 the access to Axon Framework 4's classes
-         * @param af4Scope       the Axon Framework 4 scope descriptor to check
-         */
-        public void assertAxonFramework4Scope(AxonFramework4 axonFramework4, Object af4Scope) {
-            assertThat(af4Scope.getClass().getName()).isEqualTo(axonFramework5().getClass().getName());
-            assertThat(af4Scope).isEqualTo(axonFramework4(axonFramework4));
-        }
-    }
-
-    /**
-     * A deadline payload both versions convert, nested in another class, as a stored type name keeps the enclosing
-     * class.
+     * A payload both versions convert, nested in another class, as a stored type name keeps the enclosing class.
      */
     public static final class Payloads {
 
@@ -533,7 +421,7 @@ public final class AxonFramework4 implements AutoCloseable {
         }
 
         /**
-         * A deadline payload with a text, a number and an instant.
+         * A payload with a text, a number and an instant.
          */
         public static final class CompatPayload {
 

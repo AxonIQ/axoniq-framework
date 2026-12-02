@@ -9,11 +9,11 @@
 package org.axonframework.deadline.jobrunr;
 
 import com.thoughtworks.xstream.XStream;
+import org.axonframework.common.util.AxonFramework4;
+import org.axonframework.common.util.AxonFramework4.Flavor;
+import org.axonframework.common.util.AxonFramework4.Payloads.CompatPayload;
 import org.axonframework.conversion.xstream.XStreamConverter;
-import org.axonframework.deadline.AxonFramework4;
-import org.axonframework.deadline.AxonFramework4.CompatScope;
-import org.axonframework.deadline.AxonFramework4.Flavor;
-import org.axonframework.deadline.AxonFramework4.Payloads.CompatPayload;
+import org.axonframework.deadline.AxonFramework4Deadlines.CompatScope;
 import org.axonframework.deadline.DeadlineMessage;
 import org.axonframework.deadline.GenericDeadlineMessage;
 import org.axonframework.deadline.StoredDeadlineConverter;
@@ -31,6 +31,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.axonframework.deadline.AxonFramework4Deadlines.deadlineMessage;
 
 /**
  * Test class validating that the {@link JobRunrDeadlineManager} and Axon Framework 4.13.2's own JobRunr deadline
@@ -59,7 +60,7 @@ class JobRunrDeadlineAf4CompatibilityTest {
     }
 
     @ParameterizedTest
-    @MethodSource("org.axonframework.deadline.AxonFramework4#flavorsAndScopes")
+    @MethodSource("org.axonframework.deadline.AxonFramework4Deadlines#flavorsAndScopes")
     void detailsOfAxonFramework4AreReadByAxonFramework5(Flavor flavor, CompatScope scope) {
         // given
         Object serializer = flavor.axonFramework4Serializer(axonFramework4);
@@ -68,7 +69,7 @@ class JobRunrDeadlineAf4CompatibilityTest {
                        "nested", new LinkedHashMap<>(Map.of("key", "value")));
         String details = (String) axonFramework4.callStatic(
                 DETAILS, "serialized", DEADLINE_NAME, scope.axonFramework4(axonFramework4),
-                axonFramework4.deadlineMessage(DEADLINE_NAME, PAYLOAD, metadata), serializer
+                deadlineMessage(axonFramework4, DEADLINE_NAME, PAYLOAD, metadata), serializer
         );
         StoredDeadlineConverter converter = new StoredDeadlineConverter(flavor.axonFramework5Converter());
 
@@ -87,12 +88,12 @@ class JobRunrDeadlineAf4CompatibilityTest {
     }
 
     @ParameterizedTest
-    @MethodSource("org.axonframework.deadline.AxonFramework4#flavorsAndRawPayloads")
+    @MethodSource("org.axonframework.common.util.AxonFramework4#flavorsAndRawPayloads")
     void detailsOfAxonFramework4WithAStringOrBytesPayloadAreReadByAxonFramework5(Flavor flavor, Object payload) {
         // given
         String details = (String) axonFramework4.callStatic(
                 DETAILS, "serialized", DEADLINE_NAME, CompatScope.SAGA.axonFramework4(axonFramework4),
-                axonFramework4.deadlineMessage(DEADLINE_NAME, payload, Map.of()),
+                deadlineMessage(axonFramework4, DEADLINE_NAME, payload, Map.of()),
                 flavor.axonFramework4Serializer(axonFramework4)
         );
         StoredDeadlineConverter converter = new StoredDeadlineConverter(flavor.axonFramework5Converter());
@@ -118,7 +119,7 @@ class JobRunrDeadlineAf4CompatibilityTest {
         af5XStream.alias("compatPayload", CompatPayload.class);
         String details = (String) axonFramework4.callStatic(
                 DETAILS, "serialized", DEADLINE_NAME, CompatScope.SAGA.axonFramework4(axonFramework4),
-                axonFramework4.deadlineMessage(DEADLINE_NAME, PAYLOAD, Map.of()),
+                deadlineMessage(axonFramework4, DEADLINE_NAME, PAYLOAD, Map.of()),
                 axonFramework4.xStreamSerializer(af4XStream)
         );
         StoredDeadlineConverter converter = new StoredDeadlineConverter(new XStreamConverter(af5XStream));
@@ -136,7 +137,7 @@ class JobRunrDeadlineAf4CompatibilityTest {
         // given
         String details = (String) axonFramework4.callStatic(
                 DETAILS, "serialized", DEADLINE_NAME, CompatScope.SAGA.axonFramework4(axonFramework4),
-                axonFramework4.deadlineMessage(DEADLINE_NAME, null, Map.of()),
+                deadlineMessage(axonFramework4, DEADLINE_NAME, null, Map.of()),
                 flavor.axonFramework4Serializer(axonFramework4)
         );
         StoredDeadlineConverter converter = new StoredDeadlineConverter(flavor.axonFramework5Converter());
@@ -149,7 +150,7 @@ class JobRunrDeadlineAf4CompatibilityTest {
     }
 
     @ParameterizedTest
-    @MethodSource("org.axonframework.deadline.AxonFramework4#flavorsAndScopes")
+    @MethodSource("org.axonframework.deadline.AxonFramework4Deadlines#flavorsAndScopes")
     void detailsOfAxonFramework5AreReadByAxonFramework4(Flavor flavor, CompatScope scope) {
         // given
         DeadlineMessage message = new GenericDeadlineMessage(
@@ -176,7 +177,7 @@ class JobRunrDeadlineAf4CompatibilityTest {
     }
 
     @ParameterizedTest
-    @MethodSource("org.axonframework.deadline.AxonFramework4#flavorsAndRawPayloads")
+    @MethodSource("org.axonframework.common.util.AxonFramework4#flavorsAndRawPayloads")
     void detailsOfAxonFramework5WithAStringOrBytesPayloadAreReadByAxonFramework4(Flavor flavor, Object payload) {
         // given
         DeadlineMessage message = new GenericDeadlineMessage(
