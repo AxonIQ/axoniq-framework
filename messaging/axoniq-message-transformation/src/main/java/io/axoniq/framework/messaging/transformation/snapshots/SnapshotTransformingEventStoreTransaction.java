@@ -9,7 +9,6 @@
 package io.axoniq.framework.messaging.transformation.snapshots;
 
 import io.axoniq.framework.messaging.transformation.ChainConfigurationException;
-import org.axonframework.conversion.ConversionException;
 import org.axonframework.conversion.Converter;
 import org.axonframework.eventsourcing.eventstore.AppendCondition;
 import org.axonframework.eventsourcing.eventstore.ConsistencyMarker;
@@ -209,7 +208,7 @@ final class SnapshotTransformingEventStoreTransaction implements EventStoreTrans
                     }
                 }
             }
-            catch (ConversionException e) {
+            catch (RuntimeException e) {
                 logger.warn("Snapshot of {} could not be read for lifting into {}, sourcing in full instead",
                             found, current.qualifiedName(), e);
             }
