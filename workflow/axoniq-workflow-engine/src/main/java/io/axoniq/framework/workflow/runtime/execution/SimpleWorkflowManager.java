@@ -33,7 +33,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Flow;
 import java.util.concurrent.SubmissionPublisher;
-import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 /**
@@ -118,14 +117,6 @@ public class SimpleWorkflowManager implements WorkflowManager {
      * it exists and still matches the query.
      */
     private CompletableFuture<List<WorkflowState>> matching(WorkflowStateQuery query) {
-        return matching(query, workflowId -> true);
-    }
-
-    /**
-     * Resolves the states matching a query, like {@link #matching(WorkflowStateQuery)}, sourcing only the candidates
-     * the given filter accepts.
-     */
-    private CompletableFuture<List<WorkflowState>> matching(WorkflowStateQuery query, Predicate<String> sourceable) {
         return executionRepository.findAll(query)
                                   .thenCombine(historyRepository.findAll(query), (liveExecutions, history) -> {
                                       var byId = new LinkedHashMap<String, WorkflowState>();
@@ -134,7 +125,6 @@ public class SimpleWorkflowManager implements WorkflowManager {
                                       history.stream().map(WorkflowHistory::workflowId).forEach(candidates::add);
                                       explicitWorkflowIds(query).forEach(candidates::add);
                                       candidates.removeAll(byId.keySet());
-                                      candidates.removeIf(sourceable.negate());
                                       return new Merge(byId, List.copyOf(candidates));
                                   })
                                   .thenCompose(merge -> sourceAll(merge.candidates()).thenApply(sourced -> {
@@ -166,13 +156,26 @@ public class SimpleWorkflowManager implements WorkflowManager {
     }
 
     /**
-     * Resolves the live workflows matching a query: the executions in memory, plus the other
-     * {@link RunningWorkflows running workflows}, sourced from the {@link WorkflowStore}.
+     * Resolves the live workflows matching a query: the executions in memory, plus the workflows registered for
+     * cancellation that are not in memory, sourced from the {@link WorkflowStore}. A workflow that runs on another node
+     * is not registered here, so it never matches.
      */
     private CompletableFuture<List<WorkflowState>> matchingLive(WorkflowStateQuery query) {
-        return unitOfWorkFactory.create("workflow-manager-running-workflows")
-                                .executeWithResult(workflowStore::loadRunningWorkflows)
-                                .thenCompose(running -> matching(query, running::contains));
+        return executionRepository.findAll(query).thenCompose(executions -> {
+            var byId = new LinkedHashMap<String, WorkflowState>();
+            executions.forEach(execution -> byId.putIfAbsent(execution.state().workflowId(), execution.state()));
+            var notInMemory = cancellationService.registeredWorkflowIds()
+                                                 .stream()
+                                                 .filter(workflowId -> executionRepository.findById(workflowId)
+                                                                                          .isEmpty())
+                                                 .toList();
+            return sourceAll(notInMemory).thenApply(sourced -> {
+                sourced.stream()
+                       .filter(state -> WorkflowStateQueryMatcher.matches(query, state))
+                       .forEach(state -> byId.putIfAbsent(state.workflowId(), state));
+                return List.copyOf(byId.values());
+            });
+        });
     }
 
     private CompletableFuture<Optional<WorkflowState>> singleMatch(WorkflowStateQuery query) {

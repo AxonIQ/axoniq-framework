@@ -102,6 +102,8 @@ class WorkflowConfigurerHibernationTest {
     private final List<AxonConfiguration> configurations = new ArrayList<>();
     // The hibernation interval of the next configuration, in milliseconds; 0 keeps the default.
     private long hibernationInterval;
+    // Whether the next configuration tracks workflow history.
+    private boolean history = true;
     private final CountDownLatch chargeDone = new CountDownLatch(1);
     private final AtomicInteger flakyChargeAttempts = new AtomicInteger();
 
@@ -174,6 +176,27 @@ class WorkflowConfigurerHibernationTest {
             // when
             find(configuration, WorkflowManager.class).orElseThrow()
                                                       .findMany(WorkflowStateQuery.byWorkflowId(workflowId))
+                                                      .requestWorkflowCancellation(null)
+                                                      .orTimeout(10, TimeUnit.SECONDS)
+                                                      .join();
+
+            // then
+            awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.CANCELLED);
+        }
+
+        @Test
+        void isCancelledThroughTheWorkflowManagerByAStatusQueryWithoutHistory() {
+            // given: a hibernated workflow, and no workflow history
+            history = false;
+            var configuration = start(true);
+            var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
+            awaitHibernated(configuration, workflowId);
+
+            // when
+            find(configuration, WorkflowManager.class).orElseThrow()
+                                                      .findMany(WorkflowStateQuery.byWorkflowStatus(
+                                                              WorkflowStatus.STARTED
+                                                      ))
                                                       .requestWorkflowCancellation(null)
                                                       .orTimeout(10, TimeUnit.SECONDS)
                                                       .join();
@@ -774,6 +797,9 @@ class WorkflowConfigurerHibernationTest {
         }
         if (hibernationInterval > 0) {
             module.hibernationInterval(hibernationInterval);
+        }
+        if (!history) {
+            module.withoutHistory();
         }
         var configurer = WorkflowConfigurer.create();
         configurer.componentRegistry(cr -> cr

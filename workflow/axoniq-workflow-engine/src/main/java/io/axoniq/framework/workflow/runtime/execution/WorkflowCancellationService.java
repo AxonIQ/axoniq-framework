@@ -14,6 +14,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.NoSuchElementException;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -71,6 +72,15 @@ public final class WorkflowCancellationService implements DescribableComponent {
         cancellations.values().forEach(cancellation -> abortPendingWorkflowCancellation(
                 cancellation, "Workflow engine shut down before cancellation was performed"));
         cancellations.clear();
+    }
+
+    /**
+     * Returns the identifiers of the workflows for which cancellation can currently be requested.
+     *
+     * @return a snapshot of the registered workflow identifiers
+     */
+    Set<String> registeredWorkflowIds() {
+        return Set.copyOf(cancellations.keySet());
     }
 
     /**
