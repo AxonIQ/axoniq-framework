@@ -74,4 +74,20 @@ public final class HibernationProbeBridge {
                      })
                      .orElse("none");
     }
+
+    /**
+     * Returns the workflows the engine's checkpoint work index holds as unsafe.
+     *
+     * @param engine the engine
+     * @return the unsafe workflow ids
+     */
+    public static java.util.Set<String> unsafeWorkflowIds(WorkflowEngine engine) {
+        try {
+            var field = WorkflowEngine.class.getDeclaredField("checkpointWorkIndex");
+            field.setAccessible(true);
+            return ((UnsafeCheckpointWorkIndex) field.get(engine)).unsafeWorkflowIds();
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 }

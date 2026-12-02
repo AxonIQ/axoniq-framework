@@ -121,6 +121,46 @@ class WorkflowConfigurerHibernationReviewProbeTest {
     @Nested
     class LateWakeLoad {
 
+        @Test
+        void abandonedRestoreLeavesNoUnsafeMarkAndTheWorkflowStaysCancellable() {
+            // given: a hibernated workflow waiting for its payment, a restore timeout of 300 ms, retries after 3 s
+            hibernationInterval = 3000;
+            var configuration = start(true);
+            var engine = engine(configuration);
+            HibernationProbeBridge.setRestoreTimeout(engine, Duration.ofMillis(300));
+            var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
+            awaitHibernated(configuration, workflowId);
+
+            // when: a cancellation wakes it, and that wake's read answers after 800 ms, so the restore is abandoned
+            storageEngine.delayOnce = true;
+            storageEngine.sourcingDelayMillis = 800;
+            Throwable firstFailure = null;
+            try {
+                cancellationService(configuration).requestWorkflowCancellation(workflowId, null)
+                                                  .orTimeout(10, TimeUnit.SECONDS)
+                                                  .join();
+            } catch (RuntimeException e) {
+                firstFailure = e;
+            }
+            LockSupport.parkNanos(Duration.ofMillis(1500).toNanos());
+            var unsafe = HibernationProbeBridge.unsafeWorkflowIds(engine);
+            var held = HibernationProbeBridge.isHeldButNotRunning(engine, workflowId);
+            var hibernated = WorkflowEngineHibernationPasses.isHibernated(engine, workflowId);
+
+            // then: nothing of the abandoned restore stays behind, and a second cancellation still reaches it
+            cancellationService(configuration).requestWorkflowCancellation(workflowId, null)
+                                              .orTimeout(10, TimeUnit.SECONDS)
+                                              .join();
+            awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.CANCELLED);
+            System.out.println("PROBE-ABANDON firstCancellation=" + (firstFailure == null ? "ok" : firstFailure)
+                                       + " unsafeAfterAbandon=" + unsafe.contains(workflowId) + " heldButNotRunning="
+                                       + held + " hibernated=" + hibernated
+                                       + " unsafeAtEnd=" + HibernationProbeBridge.unsafeWorkflowIds(engine)
+                                       + " secondCancellation=CANCELLED");
+            assertThat(unsafe).doesNotContain(workflowId);
+            assertThat(held).isFalse();
+        }
+
         @RepeatedTest(3)
         void deadlineWakeWhoseLoadOutlivesTheRestoreTimeoutStillTimesOutTheWait() {
             // given: a hibernated sleep of 2 seconds, a restore timeout of 300 ms, and a retry after 3 seconds
