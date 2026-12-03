@@ -319,7 +319,41 @@ class MongoTokenStoreIT {
     }
 
     @Nested
-    class SegmentsChangedByAnotherNode {
+    class SplitAndMergeWithSegmentsReadEarlier {
+
+        /**
+         * Replays the token store calls of the pooled processor's {@code SplitTask} on node A and {@code MergeTask} on
+         * node B, where B read both segments before A split one of them, as two autoscaling nodes can.
+         */
+        @Test
+        void aMergeOfSegmentsReadBeforeASplitKeepsTheSegmentsAPartition() {
+            // given segments 0 and 1 (mask 1), and node B reads both to merge them
+            join(nodeA.initializeTokenSegments(PROCESSOR, 2, new GlobalSequenceTrackingToken(1), context));
+            Segment thisSegment = join(nodeB.fetchSegment(PROCESSOR, 0, context));
+            Segment thatSegment = join(nodeB.fetchSegment(PROCESSOR, thisSegment.mergeableSegmentId(), context));
+
+            // when node A splits segment 1 into 1 and 3 (mask 3), as SplitTask does
+            Segment[] split = thatSegment.split();
+            join(nodeA.fetchToken(PROCESSOR, thatSegment.getSegmentId(), context));
+            join(nodeA.initializeSegment(new GlobalSequenceTrackingToken(1), PROCESSOR, split[1], context));
+            join(nodeA.deleteToken(PROCESSOR, split[0].getSegmentId(), context));
+            join(nodeA.initializeSegment(new GlobalSequenceTrackingToken(1), PROCESSOR, split[0], context));
+
+            // and node B merges with the segments it read before, as MergeTask does
+            join(nodeB.fetchToken(PROCESSOR, thisSegment.getSegmentId(), context));
+            join(nodeB.fetchToken(PROCESSOR, thatSegment.getSegmentId(), context));
+            join(nodeB.deleteToken(PROCESSOR, thisSegment.getSegmentId(), context));
+            join(nodeB.deleteToken(PROCESSOR, thatSegment.getSegmentId(), context));
+            join(nodeB.initializeSegment(new GlobalSequenceTrackingToken(1),
+                                         PROCESSOR,
+                                         thisSegment.mergedWith(thatSegment),
+                                         context));
+
+            // then
+            List<Segment> segments = join(nodeA.fetchSegments(PROCESSOR, context));
+            assertThat(segments).as("segment 3 (mask 3) overlaps the merged root segment")
+                                .containsExactly(Segment.ROOT_SEGMENT);
+        }
 
         @Test
         void claimingWithTheSegmentRejectsASegmentThatWasSplitInTheMeantime() {
