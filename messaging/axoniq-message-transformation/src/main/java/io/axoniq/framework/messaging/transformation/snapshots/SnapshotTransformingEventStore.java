@@ -11,7 +11,7 @@ package io.axoniq.framework.messaging.transformation.snapshots;
 import org.axonframework.common.Registration;
 import org.axonframework.common.annotation.Internal;
 import org.axonframework.common.infra.ComponentDescriptor;
-import org.axonframework.conversion.Converter;
+import org.axonframework.conversion.GeneralConverter;
 import org.axonframework.eventsourcing.eventstore.EventStore;
 import org.axonframework.eventsourcing.eventstore.EventStoreTransaction;
 import org.axonframework.messaging.core.MessageStream;
@@ -31,10 +31,18 @@ import static java.util.Objects.requireNonNull;
 /**
  * An {@link EventStore} decorator applying a {@link SnapshotTransformerChain} to snapshot-based sourcing.
  * <p>
- * When an entity is sourced with a snapshot, the snapshot is also looked up at every identity the chain can lift into
- * the entity's current type, including an aggregate-based snapshot when the chain declares one. A snapshot found at
- * one of those identities is lifted into the current type before it reaches the entity. A snapshot that cannot be
- * lifted is passed on as found, which the entity rejects, sourcing itself in full instead.
+ * When an entity is sourced with a snapshot, the snapshot is also looked up at every identity the chain can transform
+ * into the entity's current type, including an aggregate-based snapshot when the chain declares one. A snapshot found
+ * at one of those identities is transformed into the current type before it reaches the entity. A snapshot that cannot
+ * be transformed is passed on as found, which the entity rejects, sourcing itself in full instead.
+ * <p>
+ * The first {@link org.axonframework.eventsourcing.snapshot.api.SnapshotQuery query} of a sourcing request is taken
+ * to be the type the entity expects, as requested by the snapshotting entity lifecycle handler of Axon Framework.
+ * <p>
+ * The aggregate-based snapshot to look up is passed on to the snapshot store through the
+ * {@link org.axonframework.eventsourcing.eventstore.SourcingStrategy.Snapshot#aggregateBasedQuery() aggregate-based
+ * query} of the sourcing request. A store looks up at most one, so when the request already carries an aggregate-based
+ * query, that query is kept and the one the chain declares is not looked up.
  * <p>
  * Only sourcing is affected; appending, streaming and subscribing pass through untouched. This decorator is
  * registered by the snapshot transformation configuration enhancer when a {@link SnapshotTransformerChain} is
@@ -53,18 +61,20 @@ public final class SnapshotTransformingEventStore implements EventStore {
 
     private final EventStore delegate;
     private final SnapshotTransformerChain chain;
-    private final Converter converter;
+    private final GeneralConverter converter;
 
     /**
      * Constructs a new instance.
      *
      * @param delegate  the event store to decorate, cannot be {@code null}
      * @param chain     the chain of snapshot transformations to apply, cannot be {@code null}
-     * @param converter the converter reading snapshots stored in the application's current format, cannot be
+     * @param converter the application's general converter, reading snapshots stored in its format, cannot be
      *                  {@code null}
      * @throws NullPointerException if any argument is {@code null}
      */
-    public SnapshotTransformingEventStore(EventStore delegate, SnapshotTransformerChain chain, Converter converter) {
+    public SnapshotTransformingEventStore(EventStore delegate,
+                                          SnapshotTransformerChain chain,
+                                          GeneralConverter converter) {
         this.delegate = requireNonNull(delegate, "delegate may not be null");
         this.chain = requireNonNull(chain, "chain may not be null");
         this.converter = requireNonNull(converter, "converter may not be null");

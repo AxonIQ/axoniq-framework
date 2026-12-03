@@ -16,6 +16,8 @@ import org.axonframework.conversion.jackson.JacksonConverter;
 import org.axonframework.eventsourcing.eventstore.AggregateSequenceNumberPosition;
 import org.axonframework.eventsourcing.eventstore.GlobalIndexPosition;
 import org.axonframework.eventsourcing.snapshot.api.Snapshot;
+import org.axonframework.eventsourcing.snapshot.api.SnapshotMatch;
+import org.axonframework.eventsourcing.snapshot.api.SnapshotQuery;
 import org.axonframework.messaging.core.QualifiedName;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.core.unitofwork.transaction.TransactionalExecutorProvider;
@@ -25,14 +27,17 @@ import org.junit.jupiter.api.*;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -152,6 +157,185 @@ class PostgresqlSnapshotStoreTest {
     }
 
     @Nested
+    class LoadWithQueries {
+
+        private static final QualifiedName FORMER_NAME = new QualifiedName("com.example.FormerAggregate");
+
+        @Test
+        void shouldReturnTheSnapshotOfTheFirstQueryWithAnAcceptableOne() {
+            // given
+            store(QUALIFIED_NAME, snapshot(42, "1.0"));
+            store(FORMER_NAME, snapshot(43, "1.0"));
+
+            // when
+            SnapshotMatch match = load(query(QUALIFIED_NAME, "1.0"), query(FORMER_NAME, "1.0"));
+
+            // then
+            assertThat(match).isNotNull();
+            assertThat(match.qualifiedName()).isEqualTo(QUALIFIED_NAME);
+            assertThat(match.snapshot().position()).isEqualTo(new GlobalIndexPosition(42));
+        }
+
+        @Test
+        void shouldFallBackToALaterQueryWhenAnEarlierOneHasNoSnapshot() {
+            // given
+            store(FORMER_NAME, snapshot(43, "1.0"));
+
+            // when
+            SnapshotMatch match = load(query(QUALIFIED_NAME, "1.0"), query(FORMER_NAME, "1.0"));
+
+            // then
+            assertThat(match).isNotNull();
+            assertThat(match.qualifiedName()).isEqualTo(FORMER_NAME);
+        }
+
+        @Test
+        void shouldPassOverASnapshotOfAVersionThatIsNotAcceptable() {
+            // given a snapshot written by a newer version of the application than the one now loading it
+            store(QUALIFIED_NAME, snapshot(42, "2.0"));
+            store(FORMER_NAME, snapshot(43, "1.0"));
+
+            // when
+            SnapshotMatch match = load(query(QUALIFIED_NAME, "1.0"), query(FORMER_NAME, "1.0"));
+
+            // then
+            assertThat(match).isNotNull();
+            assertThat(match.qualifiedName()).isEqualTo(FORMER_NAME);
+        }
+
+        @Test
+        void shouldAcceptAnyVersionInTheAcceptableSet() {
+            // given
+            store(QUALIFIED_NAME, snapshot(42, "2.0"));
+
+            // when
+            SnapshotMatch match = load(new SnapshotQuery(QUALIFIED_NAME, Set.of("1.0", "2.0")));
+
+            // then
+            assertThat(match).isNotNull();
+            assertThat(match.snapshot().version()).isEqualTo("2.0");
+        }
+
+        @Test
+        void shouldReturnNullWhenNoQueryYieldsAnAcceptableSnapshot() {
+            // given
+            store(QUALIFIED_NAME, snapshot(42, "2.0"));
+
+            // when
+            SnapshotMatch match = load(query(QUALIFIED_NAME, "1.0"));
+
+            // then
+            assertThat(match).isNull();
+        }
+
+        // a query without versions accepts any version
+        @Test
+        void shouldAcceptAnyVersionForAQueryWithNoVersions() {
+            // given
+            store(QUALIFIED_NAME, snapshot(42, "2.0"));
+
+            // when
+            SnapshotMatch match = load(new SnapshotQuery(QUALIFIED_NAME, Set.of()));
+
+            // then
+            assertThat(match).isNotNull();
+            assertThat(match.snapshot().version()).isEqualTo("2.0");
+        }
+
+        @Test
+        void shouldReturnTheSnapshotWithTheHighestPositionAmongTheAcceptableOnesOfAQuery() throws SQLException {
+            // given
+            insert(QUALIFIED_NAME, snapshot(42, "2.0"));
+            insert(QUALIFIED_NAME, snapshot(43, "1.0"));
+
+            // when
+            SnapshotMatch match = load(new SnapshotQuery(QUALIFIED_NAME, Set.of("1.0", "2.0")));
+
+            // then
+            assertThat(match).isNotNull();
+            assertThat(match.snapshot().position()).isEqualTo(new GlobalIndexPosition(43));
+            assertThat(match.snapshot().version()).isEqualTo("1.0");
+        }
+
+        @Test
+        void shouldReturnAnOlderAcceptableSnapshotWhenALaterOneOfTheSameNameIsNotAcceptable() throws SQLException {
+            // given a later snapshot written by a newer version of the application than the one now loading it
+            insert(QUALIFIED_NAME, snapshot(42, "1.0"));
+            insert(QUALIFIED_NAME, snapshot(43, "2.0"));
+
+            // when
+            SnapshotMatch match = load(query(QUALIFIED_NAME, "1.0"));
+
+            // then
+            assertThat(match).isNotNull();
+            assertThat(match.snapshot().position()).isEqualTo(new GlobalIndexPosition(42));
+        }
+
+        @Test
+        void shouldRejectEmptyQueries() {
+            assertThatThrownBy(() -> testSubject.load(List.of(), IDENTIFIER, null))
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+
+        @Test
+        void shouldRejectNullQueries() {
+            assertThatThrownBy(() -> testSubject.load((List<SnapshotQuery>) null, IDENTIFIER, null))
+                .isInstanceOf(NullPointerException.class);
+        }
+
+        @Test
+        void shouldRejectANullQuery() {
+            List<SnapshotQuery> queries = new ArrayList<>();
+
+            queries.add(null);
+
+            assertThatThrownBy(() -> testSubject.load(queries, IDENTIFIER, null))
+                .isInstanceOf(NullPointerException.class);
+        }
+
+        @Test
+        void shouldRejectANullIdentifier() {
+            assertThatThrownBy(() -> testSubject.load(List.of(query(QUALIFIED_NAME, "1.0")), null, null))
+                .isInstanceOf(NullPointerException.class);
+        }
+
+        private static void store(QualifiedName name, Snapshot snapshot) {
+            testSubject.store(name, IDENTIFIER, snapshot, null).orTimeout(5, TimeUnit.SECONDS).join();
+        }
+
+        private static SnapshotMatch load(SnapshotQuery... queries) {
+            return testSubject.load(List.of(queries), IDENTIFIER, null).orTimeout(5, TimeUnit.SECONDS).join();
+        }
+
+        private static SnapshotQuery query(QualifiedName name, String version) {
+            return new SnapshotQuery(name, Set.of(version));
+        }
+
+        /*
+         * Inserts a snapshot without removing the ones already stored under the same name, which the store itself
+         * does on every write.
+         */
+        private static void insert(QualifiedName name, Snapshot snapshot) throws SQLException {
+            try (
+                Connection connection = dataSource.getConnection();
+                PreparedStatement statement = connection.prepareStatement(
+                    "INSERT INTO snapshots (qualified_name, identifier, version, position_type, position_value, "
+                        + "payload, timestamp, metadata) VALUES (?, ?, ?, 'GIP', ?, ?, ?, '{}'::json)"
+                )
+            ) {
+                statement.setString(1, name.fullName());
+                statement.setString(2, IDENTIFIER);
+                statement.setString(3, snapshot.version());
+                statement.setLong(4, GlobalIndexPosition.toIndex(snapshot.position()));
+                statement.setBytes(5, (byte[]) snapshot.payload());
+                statement.setTimestamp(6, Timestamp.from(snapshot.timestamp()));
+                statement.executeUpdate();
+                connection.commit();
+            }
+        }
+    }
+
+    @Nested
     class Store {
 
         @Test
@@ -215,7 +399,7 @@ class PostgresqlSnapshotStoreTest {
             // given
             Snapshot snapshot = new Snapshot(new AggregateSequenceNumberPosition(5), "1.0", "payload".getBytes(), TIMESTAMP, Map.of());
 
-            // when / then — must throw synchronously, before any async work
+            // when / then -- must throw synchronously, before any async work
             assertThatThrownBy(() -> testSubject.store(QUALIFIED_NAME, IDENTIFIER, snapshot, null))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("Unsupported position type");

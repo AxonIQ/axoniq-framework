@@ -9,133 +9,115 @@
 package io.axoniq.framework.messaging.transformation.snapshots;
 
 import org.axonframework.conversion.Converter;
+import org.axonframework.conversion.GeneralConverter;
 import org.axonframework.messaging.core.VersionedType;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.jspecify.annotations.Nullable;
 
+import java.util.List;
 import java.util.function.BiFunction;
 import java.util.function.Function;
-import java.util.function.Predicate;
 
 import static java.util.Objects.requireNonNull;
 
 /**
- * Describes how a stored snapshot of one {@link VersionedType} is lifted into another, so an entity can be sourced
+ * Describes how a stored snapshot of one {@link VersionedType} is transformed into another, so an entity can be sourced
  * from a snapshot taken under a name or version it is no longer declared with.
  * <p>
- * A transformation is declared as a path of successive edges, each changing the identity of the snapshot, and
- * optionally its shape. An edge without a mapping function carries the state over untouched, which is what a rename
- * is. A path is registered as a whole with a {@link SnapshotTransformerChain}, which splits it into its edges again:
+ * A transformation leads from the identity snapshots are stored under to a new identity. It is declared with:
+ * <ul>
+ *     <li>{@link #from(VersionedType)}, to start at a snapshot stored under a name and version;</li>
+ *     <li>{@link #fromAggregateBased(VersionedType)}, to start at an aggregate-based snapshot, such as one taken by
+ *     Axon Framework 4;</li>
+ *     <li>{@code storedBy(Converter)}, optionally, directly after the start, to declare the {@link Converter} the
+ *     stored snapshots were written with. It is only needed when they were not written with the application's
+ *     {@link GeneralConverter}, and is required after {@link #fromAggregateBased(VersionedType)};</li>
+ *     <li>{@code to(...)} followed by {@code transform(...)}, to map the state into the shape of the new identity;</li>
+ *     <li>{@link #rename(VersionedType, VersionedType)}, to change the identity only, carrying the state over
+ *     untouched.</li>
+ * </ul>
+ * Transformations are registered with a {@link SnapshotTransformerChain}, which joins them where one leads to the
+ * identity another starts from, so a snapshot can be transformed across several of them:
  * <pre>{@code
- * SnapshotTransformation path = SnapshotTransformation
- *         .pathFrom(VersionedType.of("account", "1.0.0"))
+ * SnapshotTransformation toVersion2 = SnapshotTransformation
+ *         .from(VersionedType.of("account", "1.0.0"))
  *         .to("2.0.0")
- *         .transform(AccountV1.class, v1 -> new AccountV2(v1.id(), v1.balance()))
- *         .renameTo(VersionedType.of("ledger", "2.0.0"))
- *         .build();
+ *         .transform(AccountV1.class, v1 -> new AccountV2(v1.id(), v1.balance()));
+ * SnapshotTransformation toLedger = SnapshotTransformation.rename(VersionedType.of("account", "2.0.0"),
+ *                                                                VersionedType.of("ledger", "2.0.0"));
  * }</pre>
- * Each step's target is the next step's source, so an intermediate identity is written once rather than spelled
- * identically in several places. Paths may join: a snapshot stored at any identity along a declared path joins it
- * there.
  * <p>
- * The format a snapshot is stored in belongs to the edge that reads it. By default, the source of an edge is read with
- * the application's current {@link Converter}; {@link EntryStep#storedBy(Converter)} declares another one for the
- * first edge of a path. Only that first edge ever reads stored data: later edges receive the object produced by their
- * predecessor.
+ * The format a snapshot is stored in belongs to the transformation that reads it. By default, the source of a
+ * transformation is read with the application's {@link GeneralConverter}; {@link EntryStep#storedBy(Converter)}
+ * declares another one. A transformation only reads stored data when a snapshot is found at its source: when it
+ * continues one found at an earlier identity, it receives the object the previous transformation produced.
  * <p>
  * An aggregate-based snapshot, such as one taken by Axon Framework 4, enters through
- * {@link #pathFromAggregateBased(VersionedType)}. Such a snapshot is stored under the identifier of its aggregate
+ * {@link #fromAggregateBased(VersionedType)}. Such a snapshot is stored under the identifier of its aggregate
  * rather than under a name, and is identified by its payload type and revision, where a snapshot without a revision
- * has version {@code 0.0.0}. An aggregate-based entry can only start a path, and always declares the format it is
- * stored in.
- * <p>
- * Snapshots of an identity that should never be used are declared with {@link #rebuild(VersionedType)}, sourcing the
- * entity in full instead.
+ * has version {@code 0.0.0}. An aggregate-based transformation always declares the format the snapshot is stored in.
  * <p>
  * A snapshot that cannot be transformed costs a full replay of the entity's events, and nothing else.
  *
  * @author John Hendrikx
  * @since 5.4.3
  */
-public sealed interface SnapshotTransformation permits EdgeSnapshotTransformation, RebuildSnapshotTransformation {
+public sealed interface SnapshotTransformation permits SnapshotTransformation.Declaration {
 
     /**
-     * Begins a path of successive edges from the given {@code source}.
+     * Begins a transformation from the given {@code source}.
      *
-     * @param source the stored identity the path starts from, cannot be {@code null}
+     * @param source the stored identity the transformation starts from, cannot be {@code null}
      * @return the entry step, never {@code null}
      * @throws NullPointerException if {@code source} is {@code null}
      */
-    static EntryStep pathFrom(VersionedType source) {
+    static EntryStep from(VersionedType source) {
         return new EntryStep(VersionedType.of(requireNonNull(source, "source may not be null").qualifiedName(),
                                               source.version()));
     }
 
     /**
-     * Begins a path from an aggregate-based snapshot, such as one taken by Axon Framework 4.
+     * Begins a transformation from an aggregate-based snapshot, such as one taken by Axon Framework 4.
      * <p>
      * The {@code source}'s {@link VersionedType#qualifiedName() name} is the payload type of the Axon Framework 4
      * snapshot, and its {@link VersionedType#version() version} is the revision of that payload type, or
      * {@code 0.0.0} for a snapshot without a revision. The format the snapshot is stored in must be declared next.
+     * <p>
+     * Whether such a snapshot is found depends on the configured snapshot store: a store that does not look up
+     * aggregate-based snapshots, which is the default of
+     * {@link org.axonframework.eventsourcing.snapshot.store.SnapshotStore#load(java.util.List,
+     * org.axonframework.eventsourcing.snapshot.api.SnapshotQuery, Object,
+     * org.axonframework.messaging.core.unitofwork.ProcessingContext) SnapshotStore.load}, ignores it, and the entity
+     * is sourced in full instead.
      *
      * @param source the payload type and revision of the aggregate-based snapshot, cannot be {@code null}
      * @return the aggregate-based entry step, never {@code null}
      * @throws NullPointerException if {@code source} is {@code null}
      */
-    static AggregateBasedEntryStep pathFromAggregateBased(VersionedType source) {
+    static AggregateBasedEntryStep fromAggregateBased(VersionedType source) {
         requireNonNull(source, "source may not be null");
 
         return new AggregateBasedEntryStep(VersionedType.of(source.qualifiedName(), source.version()));
     }
 
     /**
-     * Declares that snapshots stored as {@code source} must never be used, and that the entity is to be sourced in
-     * full instead.
-     * <p>
-     * Typical uses are quarantining snapshots written before a state-corrupting bug was fixed, and retiring a stored
-     * format whose {@link Converter} is no longer worth maintaining.
+     * Declares a rename of snapshots stored as {@code source} to {@code target}, carrying the state over untouched.
      *
-     * @param source the stored identity to refuse, cannot be {@code null}
-     * @return the transformation, never {@code null}
-     * @throws NullPointerException if {@code source} is {@code null}
+     * @param source the stored identity to rename, cannot be {@code null}
+     * @param target the identity to rename to, cannot be {@code null}
+     * @return the declared transformation, never {@code null}
+     * @throws NullPointerException     if any argument is {@code null}
+     * @throws IllegalArgumentException if {@code target} is the same identity as {@code source}
      */
-    static SnapshotTransformation rebuild(VersionedType source) {
+    static Declaration rename(VersionedType source, VersionedType target) {
         VersionedType exactSource = VersionedType.of(requireNonNull(source, "source may not be null").qualifiedName(),
                                                      source.version());
 
-        return new RebuildSnapshotTransformation(exactSource::equals, exactSource.toString());
+        return new Declaration(new RenameSnapshotTransformation(exactSource, renameTarget(exactSource, target)));
     }
 
     /**
-     * As {@link #rebuild(VersionedType)}, for an open-ended range of stored identities, such as every {@code 0.x}
-     * version of a name.
-     *
-     * @param sourcePredicate the predicate deciding which stored identities to refuse, cannot be {@code null}
-     * @return the transformation, never {@code null}
-     * @throws NullPointerException if {@code sourcePredicate} is {@code null}
-     */
-    static SnapshotTransformation rebuild(Predicate<VersionedType> sourcePredicate) {
-        return rebuild(String.valueOf(sourcePredicate), sourcePredicate);
-    }
-
-    /**
-     * As {@link #rebuild(Predicate)}, with a description of the refused identities for use in log and error messages.
-     *
-     * @param description     a description of the refused identities, such as {@code "account 0.x"}, cannot be
-     *                        {@code null}
-     * @param sourcePredicate the predicate deciding which stored identities to refuse, cannot be {@code null}
-     * @return the transformation, never {@code null}
-     * @throws NullPointerException if any argument is {@code null}
-     */
-    static SnapshotTransformation rebuild(String description, Predicate<VersionedType> sourcePredicate) {
-        return new RebuildSnapshotTransformation(
-                requireNonNull(sourcePredicate, "sourcePredicate may not be null"),
-                requireNonNull(description, "description may not be null")
-        );
-    }
-
-    /**
-     * The start of a path, where the format its source is stored in may be declared.
+     * The start of a transformation, where the format its source is stored in may be declared.
      */
     final class EntryStep {
 
@@ -146,47 +128,36 @@ public sealed interface SnapshotTransformation permits EdgeSnapshotTransformatio
         }
 
         /**
-         * Declares the {@link Converter} the source of this path is stored with, instead of the application's current
-         * converter.
+         * Declares the {@link Converter} the source of this transformation is stored with, when it is not the
+         * application's {@link GeneralConverter}.
          * <p>
-         * The first edge then has to map the stored state, which is what reads it, and may change name and version in
-         * one step.
+         * The transformation then has to map the stored state, which is what reads it, and may change name and
+         * version together.
          *
-         * @param converter the converter the source of this path is stored with, cannot be {@code null}
-         * @return the formatted step, never {@code null}
+         * @param converter the converter the source of this transformation is stored with, cannot be {@code null}
+         * @return the stored format step, never {@code null}
          * @throws NullPointerException if {@code converter} is {@code null}
          */
-        public FormattedStep storedBy(Converter converter) {
-            return new FormattedStep(source, false, requireNonNull(converter, "converter may not be null"));
+        public StoredFormatStep storedBy(Converter converter) {
+            return new StoredFormatStep(source, false, requireNonNull(converter, "converter may not be null"));
         }
 
         /**
-         * Continues by mapping to a new version of the same name.
+         * Continues by mapping to a new {@code targetVersion} of the same name.
          *
-         * @param version the version to produce, cannot be {@code null}
+         * @param targetVersion the version to produce, cannot be {@code null}
          * @return the mapping step, never {@code null}
-         * @throws NullPointerException     if {@code version} is {@code null}
-         * @throws IllegalArgumentException if {@code version} is the source's own version
+         * @throws NullPointerException     if {@code targetVersion} is {@code null}
+         * @throws IllegalArgumentException if {@code targetVersion} is the source's own version
          */
-        public MapStep to(String version) {
-            return new MapStep(null, source, false, null, withVersion(source, version));
-        }
-
-        /**
-         * Continues by changing identity only, carrying the state over untouched.
-         *
-         * @param target the identity to continue as, cannot be {@code null}
-         * @return the next position, never {@code null}
-         * @throws NullPointerException     if {@code target} is {@code null}
-         * @throws IllegalArgumentException if {@code target} is the source itself
-         */
-        public PathStep renameTo(VersionedType target) {
-            return new PathStep(EdgeSnapshotTransformation.rename(null, source, renameTarget(source, target)));
+        public MapStep to(String targetVersion) {
+            return new MapStep(source, false, null, withVersion(source, targetVersion));
         }
     }
 
     /**
-     * The start of a path from an aggregate-based snapshot, where the format it is stored in must be declared.
+     * The start of a transformation from an aggregate-based snapshot, where the format it is stored in must be
+     * declared.
      */
     final class AggregateBasedEntryStep {
 
@@ -201,28 +172,28 @@ public sealed interface SnapshotTransformation permits EdgeSnapshotTransformatio
          * of the serializer the snapshot was written with.
          *
          * @param converter the converter the snapshot is stored with, cannot be {@code null}
-         * @return the formatted step, never {@code null}
+         * @return the stored format step, never {@code null}
          * @throws NullPointerException if {@code converter} is {@code null}
          */
-        public FormattedStep storedBy(Converter converter) {
-            return new FormattedStep(source, true, requireNonNull(converter, "converter may not be null"));
+        public StoredFormatStep storedBy(Converter converter) {
+            return new StoredFormatStep(source, true, requireNonNull(converter, "converter may not be null"));
         }
     }
 
     /**
-     * The start of a path whose stored format has been declared. Its first edge maps the stored state, and may cross
-     * to any identity in one step rather than staging at an intermediate one.
+     * The start of a transformation whose stored format has been declared. The transformation maps the stored state,
+     * and may change name and version together.
      * <p>
-     * That first edge always leads to a new identity, so every identity is stored in exactly one format: the source in
-     * the declared one, and everything it is lifted to in the application's current one.
+     * It always leads to a new identity, so every identity is stored in exactly one format: the source in the declared
+     * one, and the identity it is transformed to in the application's current one.
      */
-    final class FormattedStep {
+    final class StoredFormatStep {
 
         private final VersionedType source;
         private final boolean aggregateBased;
         private final Converter converter;
 
-        private FormattedStep(VersionedType source, boolean aggregateBased, Converter converter) {
+        private StoredFormatStep(VersionedType source, boolean aggregateBased, Converter converter) {
             this.source = source;
             this.aggregateBased = aggregateBased;
             this.converter = converter;
@@ -237,39 +208,36 @@ public sealed interface SnapshotTransformation permits EdgeSnapshotTransformatio
          * @throws IllegalArgumentException if {@code target} is the source itself
          */
         public MapStep to(VersionedType target) {
-            return new MapStep(null, source, aggregateBased, converter, renameTarget(source, target));
+            return new MapStep(source, aggregateBased, converter, renameTarget(source, target));
         }
 
         /**
-         * Continues by mapping to a new version of the same name.
+         * Continues by mapping to a new {@code targetVersion} of the same name.
          *
-         * @param version the version to produce, cannot be {@code null}
+         * @param targetVersion the version to produce, cannot be {@code null}
          * @return the mapping step, never {@code null}
-         * @throws NullPointerException     if {@code version} is {@code null}
-         * @throws IllegalArgumentException if {@code version} is the source's own version
+         * @throws NullPointerException     if {@code targetVersion} is {@code null}
+         * @throws IllegalArgumentException if {@code targetVersion} is the source's own version
          */
-        public MapStep to(String version) {
-            return new MapStep(null, source, aggregateBased, converter, withVersion(source, version));
+        public MapStep to(String targetVersion) {
+            return new MapStep(source, aggregateBased, converter, withVersion(source, targetVersion));
         }
     }
 
     /**
-     * Supplies the mapping for one edge.
+     * Supplies the mapping of a transformation.
      */
     final class MapStep {
 
-        private final @Nullable EdgeSnapshotTransformation previous;
         private final VersionedType source;
         private final boolean aggregateBased;
         private final @Nullable Converter converter;
         private final VersionedType target;
 
-        private MapStep(@Nullable EdgeSnapshotTransformation previous,
-                        VersionedType source,
+        private MapStep(VersionedType source,
                         boolean aggregateBased,
                         @Nullable Converter converter,
                         VersionedType target) {
-            this.previous = previous;
             this.source = source;
             this.aggregateBased = aggregateBased;
             this.converter = converter;
@@ -277,88 +245,68 @@ public sealed interface SnapshotTransformation permits EdgeSnapshotTransformatio
         }
 
         /**
-         * Supplies the function lifting the state into its new shape.
+         * Supplies the function transforming the state into its new shape.
          * <p>
          * The mapper sees the entity state alone; the position, timestamp and metadata of the snapshot are preserved.
-         * It may decline by returning {@code null}, in which case the entity is sourced in full.
+         * It may drop the snapshot by returning {@code null}, in which case the entity is sourced in full. If it
+         * throws, the failure is logged as a warning and the entity is sourced in full as well.
          *
-         * @param <T>       the shape of the state before this edge
+         * @param <T>       the shape of the state before the transformation
          * @param <U>       the shape produced
          * @param inputType the type the state is converted to before mapping, cannot be {@code null}
          * @param mapper    the mapping function, cannot be {@code null}
-         * @return the next position, never {@code null}
+         * @return the declared transformation, never {@code null}
          * @throws NullPointerException if any argument is {@code null}
          */
-        public <T, U> PathStep transform(Class<T> inputType,
-                                         BiFunction<T, @Nullable ProcessingContext, @Nullable U> mapper) {
-            return new PathStep(EdgeSnapshotTransformation.map(
-                    previous, source, aggregateBased, converter, target,
-                    new SnapshotMapping<>(requireNonNull(inputType, "inputType may not be null"),
-                                          requireNonNull(mapper, "mapper may not be null"))
+        public <T, U> Declaration transform(Class<T> inputType,
+                                            BiFunction<T, @Nullable ProcessingContext, @Nullable U> mapper) {
+            return new Declaration(new MappingSnapshotTransformation<>(
+                    source, aggregateBased, converter, target,
+                    requireNonNull(inputType, "inputType may not be null"),
+                    requireNonNull(mapper, "mapper may not be null")
             ));
         }
 
         /**
-         * Supplies the function lifting the state into its new shape, when it needs no {@link ProcessingContext}.
+         * Supplies the function transforming the state into its new shape, when it needs no {@link ProcessingContext}.
          *
-         * @param <T>       the shape of the state before this edge
+         * @param <T>       the shape of the state before the transformation
          * @param <U>       the shape produced
          * @param inputType the type the state is converted to before mapping, cannot be {@code null}
          * @param mapper    the mapping function, cannot be {@code null}
-         * @return the next position, never {@code null}
+         * @return the declared transformation, never {@code null}
          * @throws NullPointerException if any argument is {@code null}
          * @see #transform(Class, BiFunction)
          */
-        public <T, U> PathStep transform(Class<T> inputType, Function<T, @Nullable U> mapper) {
+        public <T, U> Declaration transform(Class<T> inputType, Function<T, @Nullable U> mapper) {
             requireNonNull(mapper, "mapper may not be null");
 
             return transform(inputType, (T state, @Nullable ProcessingContext context) -> mapper.apply(state));
         }
     }
 
+
     /**
-     * A position within a path, after at least one edge.
+     * A declared snapshot transformation, to be registered with a {@link SnapshotTransformerChain}.
      */
-    final class PathStep {
+    final class Declaration implements SnapshotTransformation {
 
-        private final EdgeSnapshotTransformation last;
+        private final List<SnapshotTransformationStep> steps;
 
-        private PathStep(EdgeSnapshotTransformation last) {
-            this.last = last;
+        private Declaration(SnapshotTransformationStep step) {
+            this.steps = List.of(step);
         }
 
-        /**
-         * Continues by mapping to a new version of the same name.
-         *
-         * @param version the version to produce, cannot be {@code null}
-         * @return the mapping step, never {@code null}
-         * @throws NullPointerException     if {@code version} is {@code null}
-         * @throws IllegalArgumentException if {@code version} is the current version on this path
+        /*
+         * Returns the steps this declaration consists of, in the order a snapshot passes through them.
          */
-        public MapStep to(String version) {
-            return new MapStep(last, last.target(), false, null, withVersion(last.target(), version));
+        List<SnapshotTransformationStep> steps() {
+            return steps;
         }
 
-        /**
-         * Continues by changing identity only, carrying the state over untouched.
-         *
-         * @param target the identity to continue as, cannot be {@code null}
-         * @return the next position, never {@code null}
-         * @throws NullPointerException     if {@code target} is {@code null}
-         * @throws IllegalArgumentException if {@code target} is the current identity on this path
-         */
-        public PathStep renameTo(VersionedType target) {
-            return new PathStep(EdgeSnapshotTransformation.rename(last, last.target(),
-                                                                  renameTarget(last.target(), target)));
-        }
-
-        /**
-         * Completes this path as a single transformation, to be registered with a {@link SnapshotTransformerChain}.
-         *
-         * @return the transformation, never {@code null}
-         */
-        public SnapshotTransformation build() {
-            return last;
+        @Override
+        public String toString() {
+            return steps.size() == 1 ? steps.getFirst().toString() : steps.toString();
         }
     }
 
@@ -367,7 +315,9 @@ public sealed interface SnapshotTransformation permits EdgeSnapshotTransformatio
                                                 requireNonNull(version, "version may not be null"));
 
         if (target.equals(source)) {
-            throw new IllegalArgumentException("A step must change the version, but it already is: " + source);
+            throw new IllegalArgumentException(
+                    "A transformation must change the version, but it already is: " + source
+            );
         }
 
         return target;
@@ -378,7 +328,9 @@ public sealed interface SnapshotTransformation permits EdgeSnapshotTransformatio
                                                      target.version());
 
         if (exactTarget.equals(source)) {
-            throw new IllegalArgumentException("A step must change the identity, but it already is: " + source);
+            throw new IllegalArgumentException(
+                    "A transformation must change the identity, but it already is: " + source
+            );
         }
 
         return exactTarget;

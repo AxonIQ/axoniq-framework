@@ -103,7 +103,7 @@ public final class EventTransformerChain implements DescribableComponent {
         // One input entry maps to zero or more output entries (drop, 1:1, or split). Each output reuses the input
         // entry's Context via entry.map, so a split's outputs keep the input's tracking token and stream position.
         return stream.mapMulti((entry, downstream) -> {
-            // a snapshot carries entity state rather than an event, and is lifted by snapshot transformation instead
+            // a snapshot carries entity state, which snapshot transformation handles
             if (entry.message() instanceof SnapshotEventMessage) {
                 downstream.accept(entry.map(snapshot -> snapshot));
                 return;

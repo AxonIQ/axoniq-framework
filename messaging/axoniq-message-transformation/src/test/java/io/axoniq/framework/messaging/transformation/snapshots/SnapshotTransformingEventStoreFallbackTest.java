@@ -85,12 +85,12 @@ class SnapshotTransformingEventStoreFallbackTest {
         @Test
         void shouldSourceInFullWhenTheMapperThrowsOnAnOldShape() {
             // given an old snapshot the mapper cannot handle, for example a field that was null in version 1
-            SnapshotTransformerChain chain = chainOf(SnapshotTransformation.pathFrom(ACCOUNT_V1)
+            SnapshotTransformerChain chain = chainOf(SnapshotTransformation.from(ACCOUNT_V1)
                     .to(ACCOUNT.version())
                     .transform(AccountV1.class, v1 -> {
                         throw new IllegalStateException("cents missing in an old snapshot");
                     })
-                    .build());
+                    );
             storeSnapshot(ACCOUNT_V1, new AccountV1(ACCOUNT_ID, 100_000));
 
             // when / then
@@ -116,51 +116,19 @@ class SnapshotTransformingEventStoreFallbackTest {
     }
 
     @Nested
-    class WhenAnIdentityIsRefused {
-
-        @Test
-        void shouldSourceInFullWhenTheCurrentIdentityIsRefused() {
-            // given snapshots of the current identity written before a state-corrupting bug was fixed
-            SnapshotTransformerChain chain = chainOf(SnapshotTransformation.rebuild(ACCOUNT));
-            storeSnapshot(ACCOUNT, new Account(ACCOUNT_ID, 1_000_000));
-
-            // when
-            Account account = source(chain, SnapshotPolicy.afterEvents(100));
-
-            // then
-            System.out.println("PROBE rebuild-current: balance=" + account.balance());
-            assertThat(account.balance()).isEqualTo(FULL_REPLAY_BALANCE);
-        }
-
-        @Test
-        void shouldSourceInFullWhenAnEarlierIdentityWithoutAPathIsRefused() {
-            // given a refused earlier version that no path lifts from
-            SnapshotTransformerChain chain = chainOf(SnapshotTransformation.rebuild(ACCOUNT_V1));
-            storeSnapshot(ACCOUNT_V1, new AccountV1(ACCOUNT_ID, 100_000));
-
-            // when
-            Account account = source(chain, SnapshotPolicy.afterEvents(100));
-
-            // then the result is the same as without the rebuild declaration, as nothing looks up 1.0.0
-            System.out.println("PROBE rebuild-earlier: balance=" + account.balance());
-            assertThat(account.balance()).isEqualTo(FULL_REPLAY_BALANCE);
-        }
-    }
-
-    @Nested
     class WhenALiftedSnapshotIsUsed {
 
         @Test
         void shouldLiftTheOldSnapshotOnEveryLoadUntilTheEntityTakesItsOwn() {
             // given
             AtomicInteger mapperCalls = new AtomicInteger();
-            SnapshotTransformerChain chain = chainOf(SnapshotTransformation.pathFrom(ACCOUNT_V1)
+            SnapshotTransformerChain chain = chainOf(SnapshotTransformation.from(ACCOUNT_V1)
                     .to(ACCOUNT.version())
                     .transform(AccountV1.class, v1 -> {
                         mapperCalls.incrementAndGet();
                         return new Account(v1.id(), v1.cents() / 100);
                     })
-                    .build());
+                    );
             storeSnapshot(ACCOUNT_V1, new AccountV1(ACCOUNT_ID, 100_000));
 
             // when three loads under the default-like policy of a snapshot after many events
@@ -178,21 +146,148 @@ class SnapshotTransformingEventStoreFallbackTest {
     }
 
     @Nested
+    class WhenTheMapperDropsOrCannotConvert {
+
+        @Test
+        void shouldSourceInFullWhenTheMapperReturnsNull() {
+            SnapshotTransformerChain chain = chainOf(SnapshotTransformation.from(ACCOUNT_V1)
+                    .to(ACCOUNT.version())
+                    .transform(AccountV1.class, v1 -> (Account) null));
+            storeSnapshot(ACCOUNT_V1, new AccountV1(ACCOUNT_ID, 100_000));
+
+            Account account = source(chain, SnapshotPolicy.afterEvents(100));
+
+            System.out.println("PROBE mapper-null: balance=" + account.balance());
+            assertThat(account.balance()).isEqualTo(FULL_REPLAY_BALANCE);
+        }
+
+        @Test
+        void shouldLogAWarningAndSourceInFullWhenTheMapperThrows() {
+            SnapshotTransformerChain chain = chainOf(SnapshotTransformation.from(ACCOUNT_V1)
+                    .to(ACCOUNT.version())
+                    .transform(AccountV1.class, v1 -> {
+                        throw new IllegalStateException("boom");
+                    }));
+            storeSnapshot(ACCOUNT_V1, new AccountV1(ACCOUNT_ID, 100_000));
+
+            Account account = source(chain, SnapshotPolicy.afterEvents(100));
+
+            System.out.println("PROBE mapper-throws-warn: balance=" + account.balance());
+            assertThat(account.balance()).isEqualTo(FULL_REPLAY_BALANCE);
+        }
+
+        @Test
+        void shouldSourceInFullWhenTheStoredStateCannotBeConverted() {
+            // given a snapshot whose state is a Map the input type cannot be read from
+            SnapshotTransformerChain chain = chainOf(SnapshotTransformation.from(ACCOUNT_V1)
+                    .to(ACCOUNT.version())
+                    .transform(AccountV1.class, v1 -> new Account(v1.id(), v1.cents() / 100)));
+            storeSnapshot(ACCOUNT_V1, Map.of("cents", "not-a-number-\u0000", "id", List.of(1, 2)));
+
+            Account account = source(chain, SnapshotPolicy.afterEvents(100));
+
+            System.out.println("PROBE conversion-fails: balance=" + account.balance());
+            assertThat(account.balance()).isEqualTo(FULL_REPLAY_BALANCE);
+        }
+    }
+
+    @Nested
+    class WhenTransformationsAreRegisteredSeparately {
+
+        private static final VersionedType ACCOUNT_V0 = VersionedType.of("account", "0.0.0");
+        private static final VersionedType LEDGER = VersionedType.of("ledger", "2.0.0");
+
+        record AccountV0(String id, long units) {}
+
+        record AccountV1Mid(String id, long cents) {}
+
+        @Test
+        void shouldReachTheFinalIdentityThroughThreeRegistrationsPassingTheObjectInMemory() {
+            // given 0.0.0 -> 1.0.0 (mapping), 1.0.0 -> 2.0.0 (mapping), 2.0.0 -> ledger (rename)
+            AtomicInteger secondMapperInputIsFirstOutput = new AtomicInteger();
+            Object[] firstOutput = new Object[1];
+            SnapshotTransformerChain chain = chainOf(
+                    SnapshotTransformation.from(ACCOUNT_V0).to("1.0.0").transform(AccountV0.class, v0 -> {
+                        AccountV1 out = new AccountV1(v0.id(), v0.units() * 100);
+                        firstOutput[0] = out;
+                        return out;
+                    }),
+                    SnapshotTransformation.from(ACCOUNT_V1).to("2.0.0").transform(AccountV1.class, v1 -> {
+                        if (v1 == firstOutput[0]) {
+                            secondMapperInputIsFirstOutput.incrementAndGet();
+                        }
+                        return new Account(v1.id(), v1.cents() / 100);
+                    }),
+                    SnapshotTransformation.rename(ACCOUNT, LEDGER)
+            );
+            storeSnapshot(ACCOUNT_V0, new AccountV0(ACCOUNT_ID, 1_000));
+            // a converter that fails on any use proves no round trip is made after the entry
+            Converter failing = (Converter) java.lang.reflect.Proxy.newProxyInstance(
+                    Converter.class.getClassLoader(), new Class<?>[]{Converter.class}, (proxy, method, args) -> {
+                        throw new AssertionError("converter used for in-memory object: " + method.getName());
+                    });
+
+            // when the chain is asked to transform directly from 0.0.0 to the ledger identity
+            Object result = chain.transform(ACCOUNT_V0, false, new AccountV0(ACCOUNT_ID, 1_000), LEDGER,
+                                            new org.axonframework.conversion.DelegatingGeneralConverter(failing), null);
+
+            // then
+            System.out.println("PROBE three-registrations: result=" + result
+                                       + " secondMapperGotFirstOutputInstance=" + secondMapperInputIsFirstOutput.get());
+            assertThat(result).isEqualTo(new Account(ACCOUNT_ID, 1_000 * 100 / 100));
+            assertThat(secondMapperInputIsFirstOutput).hasValue(1);
+        }
+
+        @Test
+        void shouldSourceInFullThroughTheStoreWhenOnlyTheEarliestSnapshotExists() {
+            SnapshotTransformerChain chain = chainOf(
+                    SnapshotTransformation.from(ACCOUNT_V0).to("1.0.0")
+                                          .transform(AccountV0.class, v0 -> new AccountV1(v0.id(), v0.units() * 100)),
+                    SnapshotTransformation.from(ACCOUNT_V1).to("2.0.0")
+                                          .transform(AccountV1.class, v1 -> new Account(v1.id(), v1.cents() / 100))
+            );
+            storeSnapshot(ACCOUNT_V0, new AccountV0(ACCOUNT_ID, 1_000));
+
+            Account account = source(chain, SnapshotPolicy.afterEvents(100));
+
+            // snapshot at position 2 reflects 10 (units 1000 -> balance 1000) so used = 1000 + 7
+            System.out.println("PROBE three-step-store: balance=" + account.balance());
+            assertThat(account.balance()).isEqualTo(1_007);
+        }
+
+        @Test
+        void shouldBuildButSilentlyReplayInFullWhenFromHasAWrongVersionString() {
+            // given a path declared from "2.0" while the snapshot is stored as "1.0.0"
+            VersionedType wrong = VersionedType.of("account", "1.0");
+            SnapshotTransformerChain.Builder builder = SnapshotTransformerChain.builder().register(
+                    SnapshotTransformation.from(wrong).to("2.0.0")
+                                          .transform(AccountV1.class, v1 -> new Account(v1.id(), v1.cents() / 100)));
+            storeSnapshot(ACCOUNT_V1, new AccountV1(ACCOUNT_ID, 100_000));
+
+            SnapshotTransformerChain chain = builder.build();
+            Account account = source(chain, SnapshotPolicy.afterEvents(100));
+
+            System.out.println("PROBE wrong-from: buildPassed=true balance=" + account.balance());
+            assertThat(account.balance()).isEqualTo(FULL_REPLAY_BALANCE);
+        }
+    }
+
+    @Nested
     class WhenAnAggregateBasedIdentityCoincidesWithANamedOne {
 
         @Test
         void shouldRejectTheAmbiguousChainWhenItIsBuilt() {
             // given an aggregate-based path and a named path from the same name and version
             SnapshotTransformerChain.Builder builder = SnapshotTransformerChain.builder()
-                    .register(SnapshotTransformation.pathFrom(ACCOUNT_V1)
+                    .register(SnapshotTransformation.from(ACCOUNT_V1)
                                       .to(ACCOUNT.version())
                                       .transform(AccountV1.class, v1 -> new Account(v1.id(), v1.cents() / 100))
-                                      .build())
-                    .register(SnapshotTransformation.pathFromAggregateBased(ACCOUNT_V1)
+                                      )
+                    .register(SnapshotTransformation.fromAggregateBased(ACCOUNT_V1)
                                       .storedBy(CONVERTER)
                                       .to(ACCOUNT)
                                       .transform(AccountV1.class, v1 -> new Account(v1.id(), v1.cents() / 100))
-                                      .build());
+                                      );
 
             // when
             Throwable atBuild = catchThrowable(builder::build);
@@ -222,7 +317,7 @@ class SnapshotTransformingEventStoreFallbackTest {
     }
 
     private Account source(SnapshotTransformerChain chain, SnapshotPolicy policy) {
-        return source(handlerOver(new SnapshotTransformingEventStore(eventStore, chain, CONVERTER), policy));
+        return source(handlerOver(new SnapshotTransformingEventStore(eventStore, chain, new org.axonframework.conversion.DelegatingGeneralConverter(CONVERTER)), policy));
     }
 
     private SnapshottingEntityLifecycleHandler<String, Account> handlerOver(

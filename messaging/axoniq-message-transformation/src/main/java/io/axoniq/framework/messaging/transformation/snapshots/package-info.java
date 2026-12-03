@@ -7,8 +7,8 @@
  */
 
 /**
- * Transformation of stored snapshots, lifting a snapshot taken under a name or version an entity is no longer declared
- * with into its current type, including aggregate-based snapshots such as those taken by Axon Framework 4.
+ * Transformation of stored snapshots, transforming a snapshot taken under a name or version its payload is no longer
+ * declared with into the current one, including aggregate-based snapshots such as those taken by Axon Framework 4.
  */
 @NullMarked
 package io.axoniq.framework.messaging.transformation.snapshots;

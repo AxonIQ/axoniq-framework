@@ -8,9 +8,7 @@
 
 package io.axoniq.framework.messaging.transformation.snapshots;
 
-import io.axoniq.framework.messaging.transformation.ChainConfigurationException;
-import org.axonframework.conversion.ConversionException;
-import org.axonframework.conversion.Converter;
+import org.axonframework.conversion.GeneralConverter;
 import org.axonframework.eventsourcing.eventstore.AppendCondition;
 import org.axonframework.eventsourcing.eventstore.ConsistencyMarker;
 import org.axonframework.eventsourcing.eventstore.EventStoreTransaction;
@@ -50,12 +48,12 @@ final class SnapshotTransformingEventStoreTransaction implements EventStoreTrans
 
     private final EventStoreTransaction delegate;
     private final SnapshotTransformerChain chain;
-    private final Converter converter;
+    private final GeneralConverter converter;
     private final ProcessingContext context;
 
     SnapshotTransformingEventStoreTransaction(EventStoreTransaction delegate,
                                               SnapshotTransformerChain chain,
-                                              Converter converter,
+                                              GeneralConverter converter,
                                               ProcessingContext context) {
         this.delegate = requireNonNull(delegate, "delegate may not be null");
         this.chain = requireNonNull(chain, "chain may not be null");
@@ -65,25 +63,33 @@ final class SnapshotTransformingEventStoreTransaction implements EventStoreTrans
 
     @Override
     public MessageStream<? extends EventMessage> source(SourcingCondition condition,
-                                                         @Nullable Consumer<Position> resumePositionCallback) {
+                                                        @Nullable Consumer<Position> resumePositionCallback) {
         if (!(condition.strategy() instanceof SourcingStrategy.Snapshot requested)) {
             return delegate.source(condition, resumePositionCallback);
         }
 
         /*
-         * The first query is the type the entity is currently declared with; the chain adds every identity it can
-         * lift into that type, nearest first.
+         * The first query is taken to be the type the entity expects, which is what the snapshotting entity
+         * lifecycle handler of Axon Framework requests; nothing else enforces it. The chain adds every identity it can
+         * transform into that type, nearest first.
          */
 
-        SnapshotQuery current = requested.queries().getFirst();
-        List<VersionedType> targets = current.acceptableVersions().stream()
-                                             .map(version -> VersionedType.of(current.qualifiedName(), version))
-                                             .toList();
+        SnapshotQuery currentQuery = requested.queries().getFirst();
+        List<VersionedType> targets = currentQuery.acceptableVersions().stream()
+                                                  .map(version -> VersionedType.of(currentQuery.qualifiedName(),
+                                                                                   version))
+                                                  .toList();
         Set<SnapshotQuery> queries = new LinkedHashSet<>(requested.queries());
+
+        /*
+         * A store looks up at most one aggregate-based snapshot. One the request already carries was asked for
+         * explicitly, so it is kept; otherwise the first one the chain declares for an acceptable version is used.
+         */
+
         SnapshotQuery aggregateBasedQuery = requested.aggregateBasedQuery();
 
         for (VersionedType target : targets) {
-            SnapshotTransformerChain.Lookup lookup = chain.lookupFor(target);
+            SnapshotTransformerChain.WidenedLookup lookup = chain.widen(target);
 
             queries.addAll(lookup.queries());
 
@@ -92,18 +98,29 @@ final class SnapshotTransformingEventStoreTransaction implements EventStoreTrans
             }
         }
 
-        if (queries.size() == requested.queries().size()
-                && Objects.equals(aggregateBasedQuery, requested.aggregateBasedQuery())) {
+        if (widensNothing(requested, queries, aggregateBasedQuery)) {
             return delegate.source(condition, resumePositionCallback);
         }
 
-        Lifter lifter = new Lifter(current, targets, identitiesOf(queries), aggregateBasedQuery);
+        SnapshotTransformer transformer =
+                new SnapshotTransformer(currentQuery, targets, identitiesOf(queries), aggregateBasedQuery);
         SourcingStrategy.Snapshot widened = new SourcingStrategy.Snapshot(
                 List.copyOf(queries), aggregateBasedQuery, requested.identifier(), requested.maximumPosition()
         );
 
         return delegate.source(SourcingCondition.conditionFor(widened, condition.criteria()), resumePositionCallback)
-                       .mapMessage(lifter::liftIfSnapshot);
+                       .mapMessage(transformer::transformIfSnapshot);
+    }
+
+    /*
+     * Returns whether the chain added nothing to the requested lookup, in which case there is nothing to transform and
+     * sourcing proceeds as requested.
+     */
+    private static boolean widensNothing(SourcingStrategy.Snapshot requested,
+                                         Set<SnapshotQuery> queries,
+                                         @Nullable SnapshotQuery aggregateBasedQuery) {
+        return queries.size() == requested.queries().size()
+                && Objects.equals(aggregateBasedQuery, requested.aggregateBasedQuery());
     }
 
     private static Set<VersionedType> identitiesOf(Set<SnapshotQuery> queries) {
@@ -139,86 +156,75 @@ final class SnapshotTransformingEventStoreTransaction implements EventStoreTrans
     }
 
     /*
-     * Lifts a snapshot found for one sourcing request into the entity's current type. The snapshot is passed on as
-     * found when it already is of the current type, or when it cannot be lifted; the entity rejects the latter.
+     * Transforms a snapshot found for one sourcing request into the type the entity expects. The snapshot is passed on
+     * as found when it already is of that type, or when it cannot be transformed; the entity rejects the latter.
      */
-    private final class Lifter {
+    private final class SnapshotTransformer {
 
-        private final SnapshotQuery current;
+        private final SnapshotQuery currentQuery;
         private final List<VersionedType> targets;
         private final Set<VersionedType> identities;
         private final @Nullable SnapshotQuery aggregateBasedQuery;
 
-        private Lifter(SnapshotQuery current,
-                       List<VersionedType> targets,
-                       Set<VersionedType> identities,
-                       @Nullable SnapshotQuery aggregateBasedQuery) {
-            this.current = current;
+        private SnapshotTransformer(SnapshotQuery currentQuery,
+                                    List<VersionedType> targets,
+                                    Set<VersionedType> identities,
+                                    @Nullable SnapshotQuery aggregateBasedQuery) {
+            this.currentQuery = currentQuery;
             this.targets = targets;
             this.identities = identities;
             this.aggregateBasedQuery = aggregateBasedQuery;
-
-            /*
-             * A store reports an aggregate-based snapshot under its payload type and revision. When those coincide
-             * with a query, a found snapshot cannot be told apart from one stored under that query.
-             */
-
-            if (aggregateBasedQuery != null) {
-                for (String version : aggregateBasedQuery.acceptableVersions()) {
-                    VersionedType aggregateBasedIdentity =
-                            VersionedType.of(aggregateBasedQuery.qualifiedName(), version);
-
-                    if (identities.contains(aggregateBasedIdentity)) {
-                        throw new ChainConfigurationException(
-                                "The aggregate-based snapshot identity " + aggregateBasedIdentity + " coincides with a "
-                                        + "snapshot identity of " + current.qualifiedName() + ", so a snapshot found "
-                                        + "under it is ambiguous"
-                        );
-                    }
-                }
-            }
         }
 
-        private EventMessage liftIfSnapshot(EventMessage message) {
-            return message instanceof SnapshotEventMessage snapshotMessage ? lift(snapshotMessage) : message;
+        private EventMessage transformIfSnapshot(EventMessage message) {
+            return message instanceof SnapshotEventMessage snapshotMessage ? transform(snapshotMessage) : message;
         }
 
-        private EventMessage lift(SnapshotEventMessage message) {
-            VersionedType found = message.snapshotType();
+        private EventMessage transform(SnapshotEventMessage message) {
+            VersionedType fromType = message.snapshotType();
 
-            if (isCurrent(found)) {
+            if (isAcceptedByCurrentQuery(fromType)) {
                 return message;
             }
 
-            boolean aggregateBased = !identities.contains(VersionedType.of(found.qualifiedName(), found.version()))
-                    && aggregateBasedQuery != null
-                    && aggregateBasedQuery.qualifiedName().equals(found.qualifiedName())
-                    && aggregateBasedQuery.accepts(found.version());
+            boolean aggregateBased =
+                    !identities.contains(VersionedType.of(fromType.qualifiedName(), fromType.version()))
+                            && aggregateBasedQuery != null
+                            && aggregateBasedQuery.qualifiedName().equals(fromType.qualifiedName())
+                            && aggregateBasedQuery.accepts(fromType.version());
             Snapshot snapshot = message.payload();
 
             try {
-                for (VersionedType target : targets) {
-                    Object state = chain.lift(found, aggregateBased, snapshot.payload(), target, converter, context);
+                for (VersionedType toType : targets) {
+                    Object state =
+                            chain.transform(fromType, aggregateBased, snapshot.payload(), toType, converter, context);
 
                     if (state != null) {
                         return new SnapshotEventMessage(
-                                target.qualifiedName(),
-                                new Snapshot(snapshot.position(), target.version(), state, snapshot.timestamp(),
+                                toType.qualifiedName(),
+                                new Snapshot(snapshot.position(), toType.version(), state, snapshot.timestamp(),
                                              snapshot.metadata())
                         );
                     }
                 }
             }
-            catch (ConversionException e) {
-                logger.warn("Snapshot of {} could not be read for lifting into {}, sourcing in full instead",
-                            found, current.qualifiedName(), e);
+            catch (RuntimeException e) {
+                logger.warn("Snapshot of {} could not be transformed into {}, sourcing in full instead",
+                            fromType, currentQuery.qualifiedName(), e);
             }
+
+            /*
+             * No transformation produced a snapshot of an expected type, because none leads there, a mapper dropped
+             * the snapshot by returning null, or transforming it failed. Passing it on as found makes the entity
+             * reject it, and source itself in full instead.
+             */
 
             return message;
         }
 
-        private boolean isCurrent(VersionedType found) {
-            return found.qualifiedName().equals(current.qualifiedName()) && current.accepts(found.version());
+        private boolean isAcceptedByCurrentQuery(VersionedType fromType) {
+            return fromType.qualifiedName().equals(currentQuery.qualifiedName())
+                    && currentQuery.accepts(fromType.version());
         }
     }
 }

@@ -12,6 +12,7 @@ import io.axoniq.framework.messaging.transformation.ChainConfigurationException;
 import org.axonframework.common.infra.ComponentDescriptor;
 import org.axonframework.common.infra.DescribableComponent;
 import org.axonframework.conversion.Converter;
+import org.axonframework.conversion.GeneralConverter;
 import org.axonframework.eventsourcing.snapshot.api.SnapshotQuery;
 import org.axonframework.messaging.core.QualifiedName;
 import org.axonframework.messaging.core.VersionedType;
@@ -34,19 +35,20 @@ import java.util.concurrent.ConcurrentHashMap;
 import static java.util.Objects.requireNonNull;
 
 /**
- * The registered {@link SnapshotTransformation snapshot transformations} of an application, used to find and lift
+ * The registered {@link SnapshotTransformation snapshot transformations} of an application, used to find and transform
  * snapshots stored under a name or version an entity is no longer declared with.
  * <p>
- * When an entity is sourced, the chain resolves backward from the entity's current type to every identity a snapshot
- * may still be stored at, so they can all be looked up at once. A snapshot found at one of them is then lifted forward
- * along the declared path into the current type.
+ * When an entity is sourced, the chain widens the snapshot lookup: it resolves backward from the entity's current type
+ * to every identity a snapshot may still be stored at, so they can all be looked up at once. A snapshot found at one of
+ * them is then transformed forward into the current type, through every registered transformation on the way.
  * <p>
  * Registering this chain as a component enables snapshot transformation:
  * <pre>{@code
  * configurer.componentRegistry(registry -> registry.registerComponent(
  *         SnapshotTransformerChain.class,
  *         config -> SnapshotTransformerChain.builder()
- *                                           .register(accountPath)
+ *                                           .register(toVersion2)
+ *                                           .register(toLedger)
  *                                           .build()
  * ));
  * }</pre>
@@ -57,25 +59,23 @@ import static java.util.Objects.requireNonNull;
 public final class SnapshotTransformerChain implements DescribableComponent {
 
     private final List<SnapshotTransformation> transformations;
-    private final Map<VersionedType, EdgeSnapshotTransformation> edgesBySource;
-    private final Map<VersionedType, EdgeSnapshotTransformation> aggregateBasedEdgesBySource;
-    private final Map<VersionedType, List<EdgeSnapshotTransformation>> edgesByTarget;
-    private final List<RebuildSnapshotTransformation> rebuilds;
-    private final Map<VersionedType, Lookup> lookups = new ConcurrentHashMap<>();
+    private final Map<VersionedType, SnapshotTransformationStep> stepsBySource;
+    private final Map<VersionedType, SnapshotTransformationStep> aggregateBasedStepsBySource;
+    private final Map<VersionedType, List<SnapshotTransformationStep>> stepsByTarget;
+    private final Map<VersionedType, WidenedLookup> widenedLookups = new ConcurrentHashMap<>();
 
     private SnapshotTransformerChain(Builder builder) {
         this.transformations = List.copyOf(builder.transformations);
-        this.edgesBySource = Map.copyOf(builder.edgesBySource);
-        this.aggregateBasedEdgesBySource = Map.copyOf(builder.aggregateBasedEdgesBySource);
-        this.rebuilds = List.copyOf(builder.rebuilds);
+        this.stepsBySource = Map.copyOf(builder.stepsBySource);
+        this.aggregateBasedStepsBySource = Map.copyOf(builder.aggregateBasedStepsBySource);
 
-        Map<VersionedType, List<EdgeSnapshotTransformation>> byTarget = new HashMap<>();
+        Map<VersionedType, List<SnapshotTransformationStep>> byTarget = new HashMap<>();
 
-        for (EdgeSnapshotTransformation edge : builder.edges) {
-            byTarget.computeIfAbsent(edge.target(), k -> new ArrayList<>()).add(edge);
+        for (SnapshotTransformationStep step : builder.steps) {
+            byTarget.computeIfAbsent(step.target(), k -> new ArrayList<>()).add(step);
         }
 
-        this.edgesByTarget = byTarget;
+        this.stepsByTarget = byTarget;
     }
 
     /**
@@ -90,71 +90,69 @@ public final class SnapshotTransformerChain implements DescribableComponent {
     /*
      * Returns the queries to look a snapshot of the given current type up under, in addition to the current type
      * itself, and the aggregate-based snapshot to look up when none of them has one. Queries are ordered by their
-     * distance from the current type along the declared paths, nearest first.
+     * distance from the current type along the declared transformations, nearest first.
      */
-    Lookup lookupFor(VersionedType current) {
-        return lookups.computeIfAbsent(exact(current), this::resolveBackward);
+    WidenedLookup widen(VersionedType currentType) {
+        return widenedLookups.computeIfAbsent(exact(currentType), this::resolveBackward);
     }
 
     /*
-     * Lifts the state of a snapshot found at the given identity forward into the given target. Returns null when no
-     * declared path leads from the found identity to the target, when the found identity is refused, or when a
-     * mapper on the way declines.
+     * Transforms the state of a snapshot found at the given type forward into the given type. Returns null when no
+     * declared transformation leads from one to the other, or when a mapper on the way drops the snapshot. The state is
+     * read with the general converter unless the transformation it enters at declares the converter it is stored with.
      */
-    @Nullable Object lift(VersionedType found,
-                          boolean aggregateBased,
-                          Object state,
-                          VersionedType target,
-                          Converter defaultConverter,
-                          @Nullable ProcessingContext context) {
-        VersionedType exactFound = exact(found);
-        VersionedType exactTarget = exact(target);
+    @Nullable Object transform(VersionedType fromType,
+                               boolean aggregateBased,
+                               Object state,
+                               VersionedType toType,
+                               GeneralConverter generalConverter,
+                               @Nullable ProcessingContext context) {
+        VersionedType exactFrom = exact(fromType);
+        VersionedType exactTo = exact(toType);
 
-        if (!aggregateBased && isRefused(exactFound)) {
-            return null;
-        }
+        Map<VersionedType, SnapshotTransformationStep> bySource =
+                aggregateBased ? aggregateBasedStepsBySource : stepsBySource;
+        SnapshotTransformationStep step = bySource.get(exactFrom);
+        Object transformed = state;
+        Converter converter = step instanceof MappingSnapshotTransformation<?, ?> mapping && mapping.converter() != null
+                ? mapping.converter()
+                : generalConverter;
 
-        Map<VersionedType, EdgeSnapshotTransformation> bySource =
-                aggregateBased ? aggregateBasedEdgesBySource : edgesBySource;
-        EdgeSnapshotTransformation edge = bySource.get(exactFound);
-        Object lifted = state;
-        Converter converter = edge == null || edge.converter() == null ? defaultConverter : edge.converter();
+        while (step != null) {
+            if (step instanceof MappingSnapshotTransformation<?, ?> mapping) {
+                transformed = mapping.apply(transformed, converter, context);
 
-        while (edge != null) {
-            SnapshotMapping<?, ?> mapping = edge.mapping();
-
-            if (mapping != null) {
-                lifted = mapping.apply(lifted, converter, context);
-
-                if (lifted == null) {
+                if (transformed == null) {
                     return null;
                 }
             }
 
-            if (edge.target().equals(exactTarget)) {
-                return lifted;
+            VersionedType stepTarget = step.target();
+
+            if (stepTarget.equals(exactTo)) {
+                return transformed;
             }
 
-            edge = edgesBySource.get(edge.target());
-            converter = defaultConverter;
+            step = stepsBySource.get(stepTarget);
+            converter = generalConverter;
         }
 
         return null;
     }
 
-    private Lookup resolveBackward(VersionedType current) {
-        Set<VersionedType> visited = new HashSet<>(Set.of(current));
-        Deque<VersionedType> queue = new ArrayDeque<>(List.of(current));
+    private WidenedLookup resolveBackward(VersionedType currentType) {
+        Set<VersionedType> visited = new HashSet<>(Set.of(currentType));
+        Deque<VersionedType> queue = new ArrayDeque<>(List.of(currentType));
         List<SnapshotQuery> queries = new ArrayList<>();
         Map<QualifiedName, Set<String>> aggregateBasedVersionsByName = new LinkedHashMap<>();
 
         while (!queue.isEmpty()) {
-            for (EdgeSnapshotTransformation edge : edgesByTarget.getOrDefault(queue.removeFirst(), List.of())) {
-                VersionedType source = edge.source();
+            for (SnapshotTransformationStep step : stepsByTarget.getOrDefault(queue.removeFirst(), List.of())) {
+                VersionedType source = step.source();
 
-                if (edge.aggregateBased()) {
+                if (isAggregateBased(step)) {
                     aggregateBasedVersionsByName.computeIfAbsent(source.qualifiedName(), k -> new LinkedHashSet<>())
-                                        .add(source.version());
+                                                .add(source.version());
                 }
                 else if (visited.add(source)) {
                     queries.add(new SnapshotQuery(source.qualifiedName(), Set.of(source.version())));
@@ -165,26 +163,49 @@ public final class SnapshotTransformerChain implements DescribableComponent {
 
         if (aggregateBasedVersionsByName.size() > 1) {
             throw new ChainConfigurationException(
-                    "Snapshots of " + current + " can be lifted from aggregate-based snapshots of several payload "
-                            + "types, but only one can be looked up: " + aggregateBasedVersionsByName.keySet()
+                    "Snapshots of " + currentType + " can be transformed from aggregate-based snapshots of several "
+                            + "payload types, but only one can be looked up: " + aggregateBasedVersionsByName.keySet()
             );
         }
 
+        /*
+         * A store reports an aggregate-based snapshot under its payload type and revision. When those coincide with an
+         * identity a snapshot of this type may be stored at, a snapshot found under it cannot be told apart.
+         */
+
+        for (Map.Entry<QualifiedName, Set<String>> entry : aggregateBasedVersionsByName.entrySet()) {
+            for (String version : entry.getValue()) {
+                VersionedType aggregateBasedIdentity = VersionedType.of(entry.getKey(), version);
+
+                if (visited.contains(aggregateBasedIdentity)) {
+                    throw new ChainConfigurationException(
+                            "The aggregate-based snapshot identity " + aggregateBasedIdentity + " coincides with a "
+                                    + "snapshot identity of " + currentType + ", so a snapshot found under it is "
+                                    + "ambiguous"
+                    );
+                }
+            }
+        }
+
         SnapshotQuery aggregateBasedQuery = aggregateBasedVersionsByName.entrySet().stream()
-                                                                .findFirst()
-                                                                .map(e -> new SnapshotQuery(e.getKey(),
-                                                                                                e.getValue()))
-                                                                .orElse(null);
+                                                                        .findFirst()
+                                                                        .map(e -> new SnapshotQuery(e.getKey(),
+                                                                                                    e.getValue()))
+                                                                        .orElse(null);
 
-        return new Lookup(List.copyOf(queries), aggregateBasedQuery);
-    }
-
-    private boolean isRefused(VersionedType identity) {
-        return rebuilds.stream().anyMatch(rebuild -> rebuild.sourcePredicate().test(identity));
+        return new WidenedLookup(List.copyOf(queries), aggregateBasedQuery);
     }
 
     private static VersionedType exact(VersionedType type) {
         return VersionedType.of(type.qualifiedName(), type.version());
+    }
+
+
+
+
+
+    private static boolean isAggregateBased(SnapshotTransformationStep step) {
+        return step instanceof MappingSnapshotTransformation<?, ?> mapping && mapping.aggregateBased();
     }
 
     @Override
@@ -201,7 +222,7 @@ public final class SnapshotTransformerChain implements DescribableComponent {
      * The result of resolving backward from a current type: the further queries to look a snapshot up under, and
      * the aggregate-based snapshot to look up, if any.
      */
-    record Lookup(List<SnapshotQuery> queries, @Nullable SnapshotQuery aggregateBasedQuery) {
+    record WidenedLookup(List<SnapshotQuery> queries, @Nullable SnapshotQuery aggregateBasedQuery) {
     }
 
     /**
@@ -210,30 +231,30 @@ public final class SnapshotTransformerChain implements DescribableComponent {
     public static final class Builder {
 
         private final List<SnapshotTransformation> transformations = new ArrayList<>();
-        private final Set<EdgeSnapshotTransformation> edges = Collections.newSetFromMap(new LinkedHashMap<>());
-        private final Map<VersionedType, EdgeSnapshotTransformation> edgesBySource = new HashMap<>();
-        private final Map<VersionedType, EdgeSnapshotTransformation> aggregateBasedEdgesBySource = new HashMap<>();
-        private final List<RebuildSnapshotTransformation> rebuilds = new ArrayList<>();
+        private final Set<SnapshotTransformationStep> steps = Collections.newSetFromMap(new LinkedHashMap<>());
+        private final Map<VersionedType, SnapshotTransformationStep> stepsBySource = new HashMap<>();
+        private final Map<VersionedType, SnapshotTransformationStep> aggregateBasedStepsBySource = new HashMap<>();
 
         private Builder() {
         }
 
         /**
-         * Registers the given transformation. A path is registered with all of its edges.
+         * Registers the given {@code transformation}. Registering the same transformation more than once has no
+         * further effect.
          *
          * @param transformation the transformation to register, cannot be {@code null}
          * @return this builder, for chaining
          * @throws NullPointerException        if {@code transformation} is {@code null}
-         * @throws ChainConfigurationException if an edge of the transformation lifts snapshots from an identity
-         *                                     another registered edge already lifts from
+         * @throws ChainConfigurationException if the transformation transforms snapshots from an identity another
+         *                                     registered transformation already transforms from
          */
         public Builder register(SnapshotTransformation transformation) {
             requireNonNull(transformation, "transformation may not be null");
             transformations.add(transformation);
 
             switch (transformation) {
-                case EdgeSnapshotTransformation last -> last.path().forEach(this::registerEdge);
-                case RebuildSnapshotTransformation rebuild -> rebuilds.add(rebuild);
+                case SnapshotTransformation.Declaration declaration ->
+                        declaration.steps().forEach(this::registerStep);
             }
 
             return this;
@@ -243,63 +264,50 @@ public final class SnapshotTransformerChain implements DescribableComponent {
          * Builds the chain.
          *
          * @return the chain, never {@code null}
-         * @throws ChainConfigurationException if a refused identity is also lifted from, if the registered paths
-         *                                     form a cycle, or if any identity can be lifted from Axon Framework 4
-         *                                     snapshots of more than one payload type
+         * @throws ChainConfigurationException if the registered transformations form a cycle, if any identity can be
+         *                                     transformed from Axon Framework 4 snapshots of more than one payload
+         *                                     type, or if the payload type and revision of such a snapshot coincide
+         *                                     with an identity a snapshot of the same type may be stored at
          */
         public SnapshotTransformerChain build() {
-            rejectRefusedSources();
             rejectCycles();
 
             SnapshotTransformerChain chain = new SnapshotTransformerChain(this);
 
-            for (EdgeSnapshotTransformation edge : edges) {
-                chain.lookupFor(edge.target());
+            for (SnapshotTransformationStep step : steps) {
+                chain.widen(step.target());
             }
 
             return chain;
         }
 
-        private void registerEdge(EdgeSnapshotTransformation edge) {
-            if (!edges.add(edge)) {
+        private void registerStep(SnapshotTransformationStep step) {
+            if (!steps.add(step)) {
                 return;
             }
 
-            Map<VersionedType, EdgeSnapshotTransformation> bySource =
-                    edge.aggregateBased() ? aggregateBasedEdgesBySource : edgesBySource;
-            EdgeSnapshotTransformation existing = bySource.putIfAbsent(edge.source(), edge);
+            Map<VersionedType, SnapshotTransformationStep> bySource =
+                    isAggregateBased(step) ? aggregateBasedStepsBySource : stepsBySource;
+            SnapshotTransformationStep existing = bySource.putIfAbsent(step.source(), step);
 
             if (existing != null) {
                 throw new ChainConfigurationException(
-                        "Snapshots stored as " + edge.source() + " can only be lifted by one transformation, but are "
-                                + "lifted by both [" + existing + "] and [" + edge + "]"
+                        "Snapshots stored as " + step.source() + " can only be transformed by one transformation, "
+                                + "but are transformed by both [" + existing + "] and [" + step + "]"
                 );
             }
         }
 
-        private void rejectRefusedSources() {
-            for (EdgeSnapshotTransformation edge : edgesBySource.values()) {
-                for (RebuildSnapshotTransformation rebuild : rebuilds) {
-                    if (rebuild.sourcePredicate().test(edge.source())) {
-                        throw new ChainConfigurationException(
-                                "Snapshots stored as " + edge.source() + " are both refused by [" + rebuild
-                                        + "] and lifted by [" + edge + "]"
-                        );
-                    }
-                }
-            }
-        }
-
         private void rejectCycles() {
-            for (VersionedType start : edgesBySource.keySet()) {
+            for (VersionedType start : stepsBySource.keySet()) {
                 Set<VersionedType> seen = new HashSet<>(Set.of(start));
 
-                for (EdgeSnapshotTransformation edge = edgesBySource.get(start);
-                     edge != null;
-                     edge = edgesBySource.get(edge.target())) {
-                    if (!seen.add(edge.target())) {
+                for (SnapshotTransformationStep step = stepsBySource.get(start);
+                     step != null;
+                     step = stepsBySource.get(step.target())) {
+                    if (!seen.add(step.target())) {
                         throw new ChainConfigurationException(
-                                "The registered snapshot transformations form a cycle through " + edge.target()
+                                "The registered snapshot transformations form a cycle through " + step.target()
                         );
                     }
                 }

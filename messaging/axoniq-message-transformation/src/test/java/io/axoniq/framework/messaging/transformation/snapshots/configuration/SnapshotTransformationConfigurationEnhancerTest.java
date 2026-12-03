@@ -63,9 +63,8 @@ final class SnapshotTransformationConfigurationEnhancerTest {
     void shouldDecorateTheEventStoreWhenAChainIsRegistered() {
         // given
         SnapshotTransformerChain chain = SnapshotTransformerChain.builder()
-                .register(SnapshotTransformation.pathFrom(VersionedType.of("account", "1.0.0"))
-                                                .renameTo(VersionedType.of("ledger", "1.0.0"))
-                                                .build())
+                .register(SnapshotTransformation.rename(VersionedType.of("account", "1.0.0"),
+                                                        VersionedType.of("ledger", "1.0.0")))
                 .build();
 
         // when

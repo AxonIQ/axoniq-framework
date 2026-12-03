@@ -10,6 +10,8 @@ package io.axoniq.framework.messaging.transformation.snapshots;
 
 import org.axonframework.common.infra.ComponentDescriptor;
 import org.axonframework.conversion.Converter;
+import org.axonframework.conversion.DelegatingGeneralConverter;
+import org.axonframework.conversion.GeneralConverter;
 import org.axonframework.conversion.jackson.JacksonConverter;
 import org.axonframework.eventsourcing.annotation.EventTag;
 import org.axonframework.eventsourcing.eventstore.AnnotationBasedTagResolver;
@@ -17,6 +19,7 @@ import org.axonframework.eventsourcing.eventstore.EventStore;
 import org.axonframework.eventsourcing.eventstore.GlobalIndexPositions;
 import org.axonframework.eventsourcing.eventstore.SnapshotCapableEventStorageEngine;
 import org.axonframework.eventsourcing.eventstore.SourcingCondition;
+import org.axonframework.eventsourcing.eventstore.SourcingStrategy;
 import org.axonframework.eventsourcing.eventstore.StorageEngineBackedEventStore;
 import org.axonframework.eventsourcing.eventstore.inmemory.InMemoryEventStorageEngine;
 import org.axonframework.eventsourcing.handler.InitializingEntityEvolver;
@@ -76,6 +79,7 @@ class SnapshotTransformingEventStoreTest {
     private static final VersionedType ACCOUNT_V1 = VersionedType.of("account", "1.0.0");
     private static final QualifiedName AGGREGATE_PAYLOAD_TYPE = new QualifiedName("com.example.LegacyAccount");
     private static final Converter CONVERTER = new JacksonConverter();
+    private static final GeneralConverter GENERAL_CONVERTER = new DelegatingGeneralConverter(CONVERTER);
     private static final String STATE_300 = "{\"accountId\":\"account-1\",\"amount\":300}";
     private static final String STATE_9000 = "{\"accountId\":\"account-1\",\"amount\":9000}";
 
@@ -96,12 +100,11 @@ class SnapshotTransformingEventStoreTest {
     class WithAnEarlierVersion {
 
         @Test
-        void shouldLiftASnapshotOfAnEarlierVersionIntoTheCurrentType() {
+        void shouldTransformASnapshotOfAnEarlierVersionIntoTheCurrentType() {
             // given
-            SnapshotTransformerChain chain = chainOf(SnapshotTransformation.pathFrom(ACCOUNT_V1)
+            SnapshotTransformerChain chain = chainOf(SnapshotTransformation.from(ACCOUNT_V1)
                     .to(ACCOUNT.version())
-                    .transform(AccountV1.class, v1 -> new Account(v1.id(), v1.cents() / 100))
-                    .build());
+                    .transform(AccountV1.class, v1 -> new Account(v1.id(), v1.cents() / 100)));
             storeSnapshot(ACCOUNT_V1, new AccountV1(ACCOUNT_ID, 100_000));
 
             // when
@@ -112,12 +115,28 @@ class SnapshotTransformingEventStoreTest {
         }
 
         @Test
-        void shouldSourceInFullWhenTheMapperDeclines() {
+        void shouldSourceInFullWhenTheMapperDropsTheSnapshot() {
             // given
-            SnapshotTransformerChain chain = chainOf(SnapshotTransformation.pathFrom(ACCOUNT_V1)
+            SnapshotTransformerChain chain = chainOf(SnapshotTransformation.from(ACCOUNT_V1)
                     .to(ACCOUNT.version())
-                    .transform(AccountV1.class, v1 -> null)
-                    .build());
+                    .transform(AccountV1.class, v1 -> null));
+            storeSnapshot(ACCOUNT_V1, new AccountV1(ACCOUNT_ID, 100_000));
+
+            // when
+            Account account = source(chain);
+
+            // then
+            assertThat(account.balance()).isEqualTo(17);
+        }
+
+        @Test
+        void shouldSourceInFullWhenTheMapperThrows() {
+            // given
+            SnapshotTransformerChain chain = chainOf(SnapshotTransformation.from(ACCOUNT_V1)
+                    .to(ACCOUNT.version())
+                    .transform(AccountV1.class, v1 -> {
+                        throw new IllegalStateException("cents missing in an old snapshot");
+                    }));
             storeSnapshot(ACCOUNT_V1, new AccountV1(ACCOUNT_ID, 100_000));
 
             // when
@@ -130,10 +149,9 @@ class SnapshotTransformingEventStoreTest {
         @Test
         void shouldSourceInFullWhenTheStoredStateCannotBeRead() {
             // given
-            SnapshotTransformerChain chain = chainOf(SnapshotTransformation.pathFrom(ACCOUNT_V1)
+            SnapshotTransformerChain chain = chainOf(SnapshotTransformation.from(ACCOUNT_V1)
                     .to(ACCOUNT.version())
-                    .transform(AccountV1.class, v1 -> new Account(v1.id(), v1.cents() / 100))
-                    .build());
+                    .transform(AccountV1.class, v1 -> new Account(v1.id(), v1.cents() / 100)));
             storeSnapshot(ACCOUNT_V1, json("not json"));
 
             // when
@@ -146,10 +164,9 @@ class SnapshotTransformingEventStoreTest {
         @Test
         void shouldPreferASnapshotOfTheCurrentType() {
             // given
-            SnapshotTransformerChain chain = chainOf(SnapshotTransformation.pathFrom(ACCOUNT_V1)
+            SnapshotTransformerChain chain = chainOf(SnapshotTransformation.from(ACCOUNT_V1)
                     .to(ACCOUNT.version())
-                    .transform(AccountV1.class, v1 -> new Account(v1.id(), v1.cents() / 100))
-                    .build());
+                    .transform(AccountV1.class, v1 -> new Account(v1.id(), v1.cents() / 100)));
             storeSnapshot(ACCOUNT_V1, new AccountV1(ACCOUNT_ID, 100_000));
             storeSnapshot(ACCOUNT, new Account(ACCOUNT_ID, 2000));
 
@@ -170,7 +187,7 @@ class SnapshotTransformingEventStoreTest {
         );
 
         @Test
-        void shouldLiftASnapshotWithoutARevision() {
+        void shouldTransformASnapshotWithoutARevision() {
             // given
             snapshotStore.storeAggregateBased(AGGREGATE_PAYLOAD_TYPE, null, STATE_300);
 
@@ -182,7 +199,7 @@ class SnapshotTransformingEventStoreTest {
         }
 
         @Test
-        void shouldLiftASnapshotWithARevision() {
+        void shouldTransformASnapshotWithARevision() {
             // given
             snapshotStore.storeAggregateBased(AGGREGATE_PAYLOAD_TYPE, "1", STATE_300);
 
@@ -194,7 +211,7 @@ class SnapshotTransformingEventStoreTest {
         }
 
         @Test
-        void shouldSourceInFullWhenTheSnapshotHasARevisionNoPathStartsFrom() {
+        void shouldSourceInFullWhenTheSnapshotHasARevisionNoTransformationStartsFrom() {
             // given
             snapshotStore.storeAggregateBased(AGGREGATE_PAYLOAD_TYPE, "2", STATE_300);
 
@@ -219,19 +236,48 @@ class SnapshotTransformingEventStoreTest {
         }
 
         @Test
-        void shouldNotLookForASnapshotTheChainHasNoPathFrom() {
+        void shouldNotLookForASnapshotTheChainHasNoTransformationFrom() {
             // given
             snapshotStore.storeAggregateBased(AGGREGATE_PAYLOAD_TYPE, null, STATE_300);
 
             // when
-            Account account = source(chainOf(SnapshotTransformation.pathFrom(ACCOUNT_V1)
+            Account account = source(chainOf(SnapshotTransformation.from(ACCOUNT_V1)
                     .to(ACCOUNT.version())
-                    .transform(AccountV1.class, v1 -> new Account(v1.id(), v1.cents() / 100))
-                    .build()));
+                    .transform(AccountV1.class, v1 -> new Account(v1.id(), v1.cents() / 100))));
 
             // then
             assertThat(account.balance()).isEqualTo(17);
             assertThat(snapshotStore.aggregateBasedQuerys).containsOnlyNulls();
+        }
+
+        @Test
+        void shouldKeepTheAggregateBasedQueryTheRequestAlreadyCarries() {
+            // given a request that already asks for an aggregate-based snapshot of another payload type
+            SnapshotQuery requested = new SnapshotQuery(new QualifiedName("com.example.OtherAccount"), Set.of("0.0.0"));
+            EventStore store = new SnapshotTransformingEventStore(
+                    eventStore, chainOf(aggregateBasedPath(VersionedType.of(AGGREGATE_PAYLOAD_TYPE, "0.0.0"))),
+                    GENERAL_CONVERTER
+            );
+            SourcingCondition condition = SourcingCondition.conditionFor(
+                    new SourcingStrategy.Snapshot(
+                            List.of(new SnapshotQuery(ACCOUNT.qualifiedName(), Set.of(ACCOUNT.version()))),
+                            requested,
+                            ACCOUNT_ID,
+                            null
+                    ),
+                    EventCriteria.havingTags(Tag.of("account", ACCOUNT_ID))
+            );
+
+            // when
+            UnitOfWorkTestUtils.aUnitOfWork()
+                               .executeWithResult(context -> store.transaction(context)
+                                                                  .source(condition)
+                                                                  .reduce(0, (count, entry) -> count + 1))
+                               .orTimeout(5, TimeUnit.SECONDS)
+                               .join();
+
+            // then
+            assertThat(snapshotStore.aggregateBasedQuerys).containsExactly(requested);
         }
 
         @Test
@@ -250,18 +296,17 @@ class SnapshotTransformingEventStoreTest {
         }
 
         private static SnapshotTransformation aggregateBasedPath(VersionedType aggregateBasedSource) {
-            return SnapshotTransformation.pathFromAggregateBased(aggregateBasedSource)
+            return SnapshotTransformation.fromAggregateBased(aggregateBasedSource)
                                          .storedBy(CONVERTER)
                                          .to(ACCOUNT)
-                                         .transform(LegacyAccount.class, a -> new Account(a.accountId(), a.amount()))
-                                         .build();
+                                         .transform(LegacyAccount.class, a -> new Account(a.accountId(), a.amount()));
         }
     }
 
     @Test
     void shouldLeaveSourcingWithoutASnapshotUntouched() {
         // given
-        EventStore store = new SnapshotTransformingEventStore(eventStore, chainOf(), CONVERTER);
+        EventStore store = new SnapshotTransformingEventStore(eventStore, chainOf(), GENERAL_CONVERTER);
         UnitOfWork uow = UnitOfWorkTestUtils.aUnitOfWork();
 
         // when
@@ -296,7 +341,7 @@ class SnapshotTransformingEventStoreTest {
 
     private Account source(SnapshotTransformerChain chain, SnapshotPolicy policy) {
         SnapshottingEntityLifecycleHandler<String, Account> handler = new SnapshottingEntityLifecycleHandler<>(
-                new SnapshotTransformingEventStore(eventStore, chain, CONVERTER),
+                new SnapshotTransformingEventStore(eventStore, chain, GENERAL_CONVERTER),
                 (id, context) -> EventCriteria.havingTags(Tag.of("account", id)),
                 new AnnotationBasedTagResolver(),
                 new InitializingEntityEvolver<>(
