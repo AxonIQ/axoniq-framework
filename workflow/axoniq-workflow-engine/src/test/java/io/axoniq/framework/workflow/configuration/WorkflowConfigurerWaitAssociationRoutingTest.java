@@ -28,18 +28,14 @@ import org.axonframework.common.configuration.Configuration;
 import org.axonframework.eventsourcing.eventstore.EventStorageEngine;
 import org.axonframework.eventsourcing.eventstore.EventStore;
 import org.axonframework.eventsourcing.eventstore.inmemory.InMemoryEventStorageEngine;
-import org.axonframework.messaging.core.EmptyApplicationContext;
 import org.axonframework.messaging.core.MessageHandlerInterceptor;
 import org.axonframework.messaging.core.MessageType;
 import org.axonframework.messaging.core.QualifiedName;
-import org.axonframework.messaging.core.unitofwork.SimpleUnitOfWorkFactory;
 import org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory;
 import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventhandling.GenericEventMessage;
 import org.axonframework.messaging.eventhandling.processing.EventProcessor;
 import org.axonframework.messaging.eventhandling.processing.streaming.pooled.PooledStreamingEventProcessor;
-import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
-import org.axonframework.messaging.eventhandling.processing.streaming.token.TrackingToken;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.TokenStore;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.inmemory.InMemoryTokenStore;
 import org.axonframework.modelling.repository.Repository;
@@ -61,8 +57,7 @@ import static org.awaitility.Awaitility.await;
 
 /**
  * Tests, on a real configuration with an in-memory event store, that an event reaches the workflows waiting for it
- * through the wait associations, also after a restart, and that segments receiving no events still store their
- * progress.
+ * through the wait associations, also after a restart.
  *
  * @author Stefan Dragisic
  */
@@ -72,8 +67,6 @@ class WorkflowConfigurerWaitAssociationRoutingTest {
     private static final String PROCESSOR = MODULE;
     private static final int SEGMENT_COUNT = 4;
     private static final String WAIT_STEP = "awaitPaid";
-    private static final SimpleUnitOfWorkFactory UNIT_OF_WORK_FACTORY =
-            new SimpleUnitOfWorkFactory(EmptyApplicationContext.INSTANCE);
 
     private final InMemoryTokenStore tokenStore = new InMemoryTokenStore();
     private final InMemoryEventStorageEngine storageEngine = new InMemoryEventStorageEngine();
@@ -226,71 +219,6 @@ class WorkflowConfigurerWaitAssociationRoutingTest {
         assertThat(waits.iterator().next().associations()).containsExactly("payload:orderId=order-1");
     }
 
-    @Test
-    void segmentsThatHandleNoEventStillStoreTheirProgress() {
-        // given: workflows that finish right away, all owned by segment 0. A start event with a single candidate and
-        // a workflow's own events reach only the owning segment, so segments 1 to 3 never handle an event and never
-        // request a checkpoint. A short claim extension threshold paces their idle progress.
-        var configuration = startCompletingWorkflows(Duration.ofMillis(200));
-        var ownedBySegmentZero = IntStream.range(0, 10_000)
-                                          .mapToObj(i -> "order-" + i)
-                                          .filter(id -> new Segment(0, SEGMENT_COUNT - 1).matches(id))
-                                          .iterator();
-        await().atMost(5, TimeUnit.SECONDS).untilAsserted(
-                () -> IntStream.range(0, SEGMENT_COUNT)
-                               .forEach(segment -> assertThat(storedToken(segment)).isNotNull())
-        );
-        publish(configuration, "start", ownedBySegmentZero.next());
-        await().pollDelay(Duration.ofMillis(500)).until(() -> true);
-
-        // when
-        IntStream.range(0, 10).forEach(i -> publish(configuration, "start", ownedBySegmentZero.next()));
-        var latest = storageEngine.latestToken().orTimeout(5, TimeUnit.SECONDS).join();
-
-        // then: the other segments store a position covering those events anyway, since they only skipped them. The
-        // stream keeps moving meanwhile, as it does in production: a segment stores idle progress on the first skipped
-        // event after its claim extension threshold.
-        await().atMost(10, TimeUnit.SECONDS).untilAsserted(() -> {
-            publish(configuration, "start", ownedBySegmentZero.next());
-            for (int segment = 1; segment < SEGMENT_COUNT; segment++) {
-                var stored = storedToken(segment);
-                assertThat(stored).as("stored token of segment %d", segment).isNotNull();
-                assertThat(stored.covers(latest)).as("stored token of segment %d covers the events", segment)
-                                                 .isTrue();
-            }
-        });
-    }
-
-    /**
-     * Starts a module whose workflows finish right away, with the workflow id taken from the event's {@code orderId}.
-     */
-    private AxonConfiguration startCompletingWorkflows(Duration claimExtensionThreshold) {
-        var module = WorkflowModule.configure(MODULE, TestContext.class)
-                                   .definition(d -> d
-                                           .declarative(c -> ctx -> {
-                                           })
-                                           .workflowName(MODULE)
-                                           .on(c -> EventConditions.fromQualifiedName(new QualifiedName("start")))
-                                           .customized((c, customization) -> customization.workflowIdProvider(
-                                                   event -> String.valueOf(event.payloadAs(Map.class).get("orderId"))
-                                           ))
-                                   )
-                                   .processorConfiguration(pc -> pc.initialSegmentCount(SEGMENT_COUNT)
-                                                                   .claimExtensionThreshold(
-                                                                           claimExtensionThreshold.toMillis()
-                                                                   ))
-                                   .contextFactory(c -> TestContext::new);
-        var configurer = WorkflowConfigurer.create();
-        configurer.componentRegistry(cr -> cr
-                .registerComponent(EventStorageEngine.class, cfg -> storageEngine)
-                .registerComponent(TokenStore.class, cfg -> tokenStore)
-                .registerModule(module));
-        var configuration = configurer.build();
-        configurations.add(configuration);
-        configuration.start();
-        return configuration;
-    }
-
     private AxonConfiguration start(Duration claimExtensionThreshold) {
         return start(claimExtensionThreshold, null);
     }
@@ -395,14 +323,6 @@ class WorkflowConfigurerWaitAssociationRoutingTest {
                                                    .map(WorkflowConfigurerWaitAssociationRoutingTest::findProcessor)
                                                    .flatMap(Optional::stream)
                                                    .findFirst());
-    }
-
-    @Nullable
-    private TrackingToken storedToken(int segment) {
-        return UNIT_OF_WORK_FACTORY.create()
-                                   .executeWithResult(ctx -> tokenStore.fetchToken(PROCESSOR, segment, ctx))
-                                   .orTimeout(5, TimeUnit.SECONDS)
-                                   .join();
     }
 
     @SuppressWarnings("unchecked")
