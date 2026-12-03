@@ -15,6 +15,7 @@ import org.axonframework.messaging.core.unitofwork.ProcessingLifecycle;
 import org.axonframework.messaging.core.unitofwork.transaction.TransactionManager;
 
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
@@ -29,9 +30,11 @@ import java.util.function.Supplier;
  * which the session is closed. Everything the processing lifecycle does through that session, such as storing a
  * tracking token and updating a projection, is therefore applied or discarded in one go.
  * <p>
- * A processing lifecycle that never touches the executor never starts a session. Outside a processing lifecycle,
- * {@link #startTransaction()} starts a transaction whose {@link ClientSessionTransaction#session() session} the caller
- * has to pass to every operation that must take part in it.
+ * A processing lifecycle that never touches the executor never starts a session. Using the executor for the first time
+ * after the commit or rollback hook has run is rejected with an {@link IllegalStateException}, as a transaction started
+ * then could no longer be committed. Outside a processing lifecycle, {@link #startTransaction()} starts a transaction
+ * whose {@link ClientSessionTransaction#session() session} the caller has to pass to every operation that must take
+ * part in it.
  * <p>
  * MongoDB only supports multi-document transactions on a replica set or sharded cluster. A {@code ClientSession} is not
  * safe for concurrent use, so {@link #requiresSameThreadInvocations()} returns {@code true}.
@@ -92,7 +95,16 @@ public class ClientSessionTransactionManager implements TransactionManager {
     public void attachToProcessingLifecycle(ProcessingLifecycle processingLifecycle) {
         processingLifecycle.runOnPreInvocation(context -> {
             AtomicReference<ClientSessionTransaction> transactionReference = new AtomicReference<>();
+            AtomicBoolean completed = new AtomicBoolean(false);
             ClientSessionExecutor executor = new ClientSessionExecutor(() -> {
+                if (completed.get()) {
+                    throw new IllegalStateException(
+                            "The MongoDB transaction of this processing lifecycle has already been committed or "
+                                    + "rolled back. Starting it now would leave the operation outside of any "
+                                    + "committed transaction and silently lose it. Perform the operation before the "
+                                    + "commit phase, or in a new processing lifecycle."
+                    );
+                }
                 ClientSessionTransaction transaction = startTransaction();
                 transactionReference.set(transaction);
                 return transaction.session();
@@ -100,12 +112,14 @@ public class ClientSessionTransactionManager implements TransactionManager {
 
             context.putResource(MongoTransactionalExecutorProvider.SUPPLIER_KEY, CachingSupplier.of(() -> executor));
             context.runOnCommit(p -> {
+                completed.set(true);
                 ClientSessionTransaction transaction = transactionReference.get();
                 if (transaction != null) {
                     transaction.commit();
                 }
             });
             context.onError((p, phase, e) -> {
+                completed.set(true);
                 ClientSessionTransaction transaction = transactionReference.get();
                 if (transaction != null) {
                     transaction.rollback();
