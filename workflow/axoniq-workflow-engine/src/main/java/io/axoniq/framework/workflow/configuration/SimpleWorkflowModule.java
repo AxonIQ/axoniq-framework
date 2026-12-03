@@ -27,6 +27,7 @@ import io.axoniq.framework.workflow.runtime.execution.WorkflowEngine;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowEngineCheckpointingSupport;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowExecutionRepository;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowStore;
+import io.axoniq.framework.workflow.runtime.util.MetadataUtils;
 import org.axonframework.common.AxonConfigurationException;
 import org.axonframework.common.annotation.Internal;
 import org.axonframework.common.configuration.BaseModule;
@@ -37,6 +38,9 @@ import org.axonframework.common.configuration.LifecycleRegistry;
 import org.axonframework.common.lifecycle.Phase;
 import org.axonframework.eventsourcing.eventstore.EventStore;
 import org.axonframework.messaging.core.QualifiedName;
+import org.axonframework.messaging.core.sequencing.FullConcurrencyPolicy;
+import org.axonframework.messaging.core.sequencing.HierarchicalSequencingPolicy;
+import org.axonframework.messaging.core.sequencing.MetadataSequencingPolicy;
 import org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory;
 import org.axonframework.messaging.eventhandling.EventHandlingComponent;
 import org.axonframework.messaging.eventhandling.configuration.EventProcessorModule;
@@ -448,8 +452,12 @@ class SimpleWorkflowModule<C extends WorkflowContext>
 
     private EventHandlingComponent historyHandlingComponent(Configuration config) {
         return new SequenceOverridingEventHandlingComponent(
-                config.getComponent(WorkflowEngine.class, engineName())
-                      .segmentedRouting(),
+                // Sequences the events of a workflow, including the events it publishes, by its workflow id, and any
+                // other event by its own identifier.
+                new HierarchicalSequencingPolicy<>(
+                        new MetadataSequencingPolicy(MetadataUtils.METADATA_KEY_WORKFLOW_ID),
+                        FullConcurrencyPolicy.INSTANCE
+                ),
                 new EventHandlingComponentHandlingAny(
                         config.getComponent(WorkflowHistoryProjector.class, historyProjectorName())
                 )
