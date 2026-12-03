@@ -230,7 +230,7 @@ include::example$workflows/configuration/ConfigurationExamples.java[tag=snapshot
 ----
 <.> The policy for the list of running workflows. There is one list, so there is one snapshot of it.
 <.> The policy for the workflow state. Each workflow instance has a snapshot of its own, stored under its workflow id.
-<.> The policy for the list of open waits, see xref:workflow-internals.adoc#event-routing[Event routing]. There is one list, so there is one snapshot of it.
+<.> The policy for the list of open waits. There is one list, so there is one snapshot of it.
 
 All three policies default to a snapshot after 50 sourced events.
 The setting applies to every `WorkflowModule` of the application, because all modules share these entities.
@@ -452,7 +452,6 @@ Engine-published workflow events are also written with event-store tags.
 
 These tags are intended for event-sourced read models such as "currently running workflow executions" and "currently
 waiting steps".
-The engine reads the same tags to route events to waiting workflows, see xref:workflow-internals.adoc#event-routing[Event routing].
 
 === Correlation data propagation
 
