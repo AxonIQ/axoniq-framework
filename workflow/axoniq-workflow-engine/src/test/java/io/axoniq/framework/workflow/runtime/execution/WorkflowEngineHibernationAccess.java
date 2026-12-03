@@ -12,25 +12,25 @@ import org.axonframework.messaging.eventhandling.processing.streaming.segmenting
 import java.util.Objects;
 
 /**
- * Lets a test outside this package run a hibernation pass of a {@link WorkflowEngine} now, instead of waiting for the
+ * Lets a test outside this package run an idle scan of a {@link WorkflowEngine} now, instead of waiting for the
  * hibernation interval.
  *
  * @author Stefan Dragisic
  */
-public final class WorkflowEngineHibernationPasses {
+public final class WorkflowEngineHibernationAccess {
 
-    private WorkflowEngineHibernationPasses() {
+    private WorkflowEngineHibernationAccess() {
     }
 
     /**
-     * Runs a hibernation pass of the given engine. Does nothing when hibernation is disabled.
+     * Runs an idle scan of the given engine. Does nothing when hibernation is disabled.
      *
      * @param engine the engine whose workflows in memory are asked to hibernate
      */
-    public static void runPass(WorkflowEngine engine) {
+    public static void runIdleScan(WorkflowEngine engine) {
         var hibernation = engine.hibernation;
         if (hibernation != null) {
-            hibernation.pass();
+            hibernation.scanForIdleWorkflows();
         }
     }
 

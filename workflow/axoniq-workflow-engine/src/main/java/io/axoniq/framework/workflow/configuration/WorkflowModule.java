@@ -390,13 +390,13 @@ public interface WorkflowModule<C extends WorkflowContext> extends Module {
         }
 
         /**
-         * Sets the time between 2 hibernation passes of this module, in milliseconds. A pass asks every workflow in
+         * Sets the time between 2 idle scans of this module, in milliseconds. An idle scan asks every workflow in
          * memory to hibernate when it is safe to. A wake that failed, for example because the event store was
          * unreachable, is tried again after 1 second, and then after twice as long each time, up to this time.
          * <p>
          * Defaults to 30 seconds. It has no effect unless {@link #withHibernation()} is set.
          *
-         * @param hibernationInterval the time, in milliseconds, between 2 hibernation passes
+         * @param hibernationInterval the time, in milliseconds, between 2 idle scans
          * @return this phase, for further optional configuration
          * @throws org.axonframework.common.AxonConfigurationException if {@code hibernationInterval} is not positive
          * @throws UnsupportedOperationException                       if this phase does not support hibernation

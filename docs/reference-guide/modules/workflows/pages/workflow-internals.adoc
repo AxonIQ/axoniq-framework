@@ -57,7 +57,7 @@ When a node releases a segment, also when the application stops, it forgets the 
 A workflow does not hibernate while its segment is being released.
 
 The next claim of the segment, on any node, replays every unfinished workflow of the segment, also the ones that were hibernated.
-The next hibernation pass sends the idle ones out of memory again, at the same wait.
+The next idle scan sends the idle ones out of memory again, at the same wait.
 
 A segment split or merge replaces segments without releasing them.
 The claim of a new segment first forgets the hibernated workflows it owns that were kept for the old segment, and then restores them.

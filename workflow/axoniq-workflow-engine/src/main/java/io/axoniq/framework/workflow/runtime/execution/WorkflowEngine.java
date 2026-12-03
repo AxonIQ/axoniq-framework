@@ -83,7 +83,7 @@ public class WorkflowEngine implements
     // Package-private so a test can shrink it instead of waiting out the production timeout.
     Duration restoreTimeout = DEFAULT_RESTORE_TIMEOUT;
     private WorkflowEngineCheckpointingSupport checkpointingSupport;
-    // Package-private so a test can run a hibernation pass instead of waiting for the interval.
+    // Package-private so a test can run an idle scan instead of waiting for the interval.
     @Nullable WorkflowEngineHibernationSupport hibernation;
 
     /**
@@ -173,9 +173,9 @@ public class WorkflowEngine implements
      * cancellation service. The support owns the bookkeeping; this engine only hands it events, cancellations and
      * executions at a few hooks.
      *
-     * @param scheduler    schedules the passes and the deadlines of hibernated workflows
+     * @param scheduler    schedules the idle scans and the deadlines of hibernated workflows
      * @param clock        the clock the scheduler measures deadlines with
-     * @param interval     the time between 2 passes, and the longest wait before a failed wake is tried again
+     * @param interval     the time between 2 idle scans, and the longest wait before a failed wake is tried again
      * @param wakeExecutor runs the wakes of hibernated workflows, like the workflows of this engine
      */
     @Internal

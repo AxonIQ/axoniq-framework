@@ -29,7 +29,7 @@ import io.axoniq.framework.workflow.runtime.execution.EventSourcedWorkflowState;
 import io.axoniq.framework.workflow.runtime.execution.PayloadPropertyWorkflowIdProvider;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowCancellationService;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowEngine;
-import io.axoniq.framework.workflow.runtime.execution.WorkflowEngineHibernationPasses;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowEngineHibernationAccess;
 import io.axoniq.framework.workflow.runtime.execution.payload.GlobalOnlyPayloadReducer;
 import io.axoniq.framework.workflow.runtime.execution.payload.LocalOnlyPayloadReducer;
 import io.axoniq.framework.workflow.runtime.util.MetadataUtils;
@@ -82,7 +82,7 @@ import static org.awaitility.Awaitility.await;
 
 /**
  * Tests, on a real configuration with an in-memory event store, that a workflow waiting only for an event or a deadline
- * leaves memory on a hibernation pass, and that the awaited event, its deadline, a cancellation or a segment claim
+ * leaves memory on an idle scan, and that the awaited event, its deadline, a cancellation or a segment claim
  * restores it from the event store.
  *
  * @author Stefan Dragisic
@@ -224,18 +224,18 @@ class WorkflowConfigurerHibernationTest {
         }
 
         @Test
-        void receivesEveryAwaitedEventWhileHibernationPassesRun() throws InterruptedException {
-            // given: workflows waiting for their order to be paid, and passes running without a pause
+        void receivesEveryAwaitedEventWhileIdleScansRun() throws InterruptedException {
+            // given: workflows waiting for their order to be paid, and idle scans running without a pause
             var configuration = start(true);
             var orderIds = IntStream.range(0, 20).mapToObj(i -> "order-" + i).toList();
             var workflowIds = orderIds.stream()
                                       .map(orderId -> startWorkflow(configuration, "wait", orderId, WAIT_STEP))
                                       .toList();
             var engine = engine(configuration);
-            var passesRunning = new AtomicBoolean(true);
-            var passes = Thread.ofVirtual().start(() -> {
-                while (passesRunning.get()) {
-                    WorkflowEngineHibernationPasses.runPass(engine);
+            var idleScansRunning = new AtomicBoolean(true);
+            var idleScans = Thread.ofVirtual().start(() -> {
+                while (idleScansRunning.get()) {
+                    WorkflowEngineHibernationAccess.runIdleScan(engine);
                     LockSupport.parkNanos(Duration.ofMillis(1).toNanos());
                 }
             });
@@ -249,8 +249,8 @@ class WorkflowConfigurerHibernationTest {
                                                                       workflowId,
                                                                       WorkflowStatus.COMPLETED));
             } finally {
-                passesRunning.set(false);
-                passes.join(Duration.ofSeconds(5));
+                idleScansRunning.set(false);
+                idleScans.join(Duration.ofSeconds(5));
             }
         }
 
@@ -319,7 +319,7 @@ class WorkflowConfigurerHibernationTest {
             var workflowId = startWorkflow(configuration, "waitThenWait", "order-1", WAIT_STEP);
             assertThat(storageEngine.awaitHeldStart()).isTrue();
 
-            // when: passes run while the second wait primitive waits for its STARTED event
+            // when: idle scans run while the second wait primitive waits for its STARTED event
             awaitStaysInMemory(configuration, workflowId);
             storageEngine.releaseHeldStart();
 
@@ -336,13 +336,13 @@ class WorkflowConfigurerHibernationTest {
             var configuration = start(true);
             var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
             var engine = engine(configuration);
-            IntStream.range(0, SEGMENT_COUNT).forEach(segmentId -> WorkflowEngineHibernationPasses.startReleaseOf(
+            IntStream.range(0, SEGMENT_COUNT).forEach(segmentId -> WorkflowEngineHibernationAccess.startReleaseOf(
                     engine, new Segment(segmentId, SEGMENT_COUNT - 1)
             ));
 
             // when / then: it is not hibernated on a node that no longer holds its segment
             awaitStaysInMemory(configuration, workflowId);
-            assertThat(WorkflowEngineHibernationPasses.isHibernated(engine, workflowId)).isFalse();
+            assertThat(WorkflowEngineHibernationAccess.isHibernated(engine, workflowId)).isFalse();
         }
 
         @Test
@@ -370,7 +370,7 @@ class WorkflowConfigurerHibernationTest {
             // when: a new node starts on the same stores
             var restarted = start(true);
 
-            // then: its claim loads the workflow into memory, and a pass sends it out again
+            // then: its claim loads the workflow into memory, and an idle scan sends it out again
             awaitRestoredAndHibernated(restarted, workflowId);
         }
 
@@ -475,10 +475,10 @@ class WorkflowConfigurerHibernationTest {
             var engine = engine(configuration);
 
             // when
-            WorkflowEngineHibernationPasses.startReleaseOf(engine, new Segment(0, 3));
+            WorkflowEngineHibernationAccess.startReleaseOf(engine, new Segment(0, 3));
 
             // then: it stays hibernated, and its event, which segment 2 delivers, completes it
-            assertThat(WorkflowEngineHibernationPasses.isHibernated(engine, workflowId)).isTrue();
+            assertThat(WorkflowEngineHibernationAccess.isHibernated(engine, workflowId)).isTrue();
             publish(configuration, "paid", workflowId, "");
             awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED);
         }
@@ -498,10 +498,10 @@ class WorkflowConfigurerHibernationTest {
             var engine = engine(configuration);
 
             // when
-            WorkflowEngineHibernationPasses.startReleaseOf(engine, Segment.ROOT_SEGMENT);
+            WorkflowEngineHibernationAccess.startReleaseOf(engine, Segment.ROOT_SEGMENT);
 
             // then: it does not stay hibernated on a node that no longer holds its segment
-            assertThat(WorkflowEngineHibernationPasses.isHibernated(engine, workflowId)).isFalse();
+            assertThat(WorkflowEngineHibernationAccess.isHibernated(engine, workflowId)).isFalse();
         }
 
         /**
@@ -526,7 +526,7 @@ class WorkflowConfigurerHibernationTest {
         private void awaitCompletedAndNotHibernated(AxonConfiguration configuration, List<String> workflowIds) {
             workflowIds.forEach(workflowId -> awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED));
             var engine = engine(configuration);
-            assertThat(workflowIds).noneMatch(workflowId -> WorkflowEngineHibernationPasses.isHibernated(
+            assertThat(workflowIds).noneMatch(workflowId -> WorkflowEngineHibernationAccess.isHibernated(
                     engine, workflowId
             ));
         }
@@ -829,24 +829,24 @@ class WorkflowConfigurerHibernationTest {
     }
 
     /**
-     * Runs hibernation passes until the workflow left memory. A pass that finds the workflow before it is safe, for
-     * example before it received its own STARTED event, is dropped, so a later pass hibernates it.
+     * Runs idle scans until the workflow left memory. An idle scan that finds the workflow before it is safe, for
+     * example before it received its own STARTED event, is dropped, so a later idle scan hibernates it.
      */
     private void awaitHibernated(AxonConfiguration configuration, String workflowId) {
         var engine = engine(configuration);
         await().atMost(5, TimeUnit.SECONDS).pollInterval(Duration.ofMillis(50)).until(() -> {
-            WorkflowEngineHibernationPasses.runPass(engine);
+            WorkflowEngineHibernationAccess.runIdleScan(engine);
             return !inMemory(configuration, workflowId);
         });
     }
 
     /**
-     * Runs hibernation passes for a second, and fails as soon as the workflow left memory.
+     * Runs idle scans for a second, and fails as soon as the workflow left memory.
      */
     private static void awaitStaysInMemory(AxonConfiguration configuration, String workflowId) {
         var engine = engine(configuration);
         await().during(Duration.ofSeconds(1)).atMost(3, TimeUnit.SECONDS).until(() -> {
-            WorkflowEngineHibernationPasses.runPass(engine);
+            WorkflowEngineHibernationAccess.runIdleScan(engine);
             return inMemory(configuration, workflowId);
         });
     }
@@ -862,7 +862,7 @@ class WorkflowConfigurerHibernationTest {
     }
 
     /**
-     * Waits until the claim of the workflow's segment loaded it into memory, then runs hibernation passes until it
+     * Waits until the claim of the workflow's segment loaded it into memory, then runs idle scans until it
      * hibernated again.
      */
     private void awaitRestoredAndHibernated(AxonConfiguration configuration, String workflowId) {
@@ -870,7 +870,7 @@ class WorkflowConfigurerHibernationTest {
                .pollInterval(Duration.ofMillis(10))
                .until(() -> inMemory(configuration, workflowId));
         awaitHibernated(configuration, workflowId);
-        assertThat(WorkflowEngineHibernationPasses.isHibernated(engine(configuration), workflowId)).isTrue();
+        assertThat(WorkflowEngineHibernationAccess.isHibernated(engine(configuration), workflowId)).isTrue();
     }
 
     /**
