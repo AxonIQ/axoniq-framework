@@ -28,6 +28,8 @@ import org.axonframework.eventsourcing.eventstore.StreamSpliterator;
 import org.axonframework.eventsourcing.eventstore.TaggedEventMessage;
 import org.axonframework.eventsourcing.eventstore.TerminalEventMessage;
 import org.axonframework.eventsourcing.snapshot.api.Snapshot;
+import org.axonframework.eventsourcing.snapshot.api.SnapshotMatch;
+import org.axonframework.eventsourcing.snapshot.api.SnapshotQuery;
 import org.axonframework.eventsourcing.snapshot.store.SnapshotStore;
 import org.axonframework.messaging.core.Context;
 import org.axonframework.messaging.core.DelayedMessageStream;
@@ -97,12 +99,12 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
      * An optional snapshot can be contained in the first batch if read with {@link SourcingStrategy.Snapshot}.
      * If the snapshot is present, the events following it are from the position given by the snapshot.
      *
-     * @param snapshot the snapshot found, or {@code null} if none was available (or none was compatible
-     *                 with the requested maximum position)
+     * @param snapshot the snapshot found and the name it was found under, or {@code null} if none was available
+     *                 (or none was compatible with the requested maximum position)
      * @param events   the events returned as part of this batch, cannot be {@code null}, but may be empty
      * @param highestGlobalIndex the highest global index observed in this batch
      */
-    private record Batch(@Nullable Snapshot snapshot, List<FinalizedEvent> events, long highestGlobalIndex) {}
+    private record Batch(@Nullable SnapshotMatch snapshot, List<FinalizedEvent> events, long highestGlobalIndex) {}
 
     /**
      * The parameters needed to bind one criterion's {@link #FILTER_SUB_QUERY} instance, in the
@@ -179,14 +181,18 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
     private static final String RESUME_AT_POSITION =
         """
         WITH snap AS (
-          SELECT NULL::int8 AS snapshot_position, (?::int8) - 1 AS sort_index,
+          SELECT NULL::int8 AS snapshot_position, (?::int8) - 1 AS sort_index, NULL::varchar AS qualified_name,
                  NULL::varchar AS version, NULL::bytea AS payload, NULL::timestamptz AS timestamp, NULL::json AS metadata
         ),
         """;
 
     /**
-     * CTE prefix resolving {@code snap} to the latest snapshot compatible with the given maximum
-     * position, or to a row with no snapshot data if none is found. Exposes the same column shape
+     * CTE prefix resolving {@code snap} to the snapshot found under the given queries that is
+     * compatible with the given maximum position, or to a row with no snapshot data if none is
+     * found. The first query, by rank, with a snapshot of an acceptable version wins, and of its
+     * acceptable snapshots the one with the highest position; its name is exposed as
+     * {@code qualified_name}. The queries are bound by {@link PostgresqlSnapshotStore#bindQueries}.
+     * Exposes the same column shape
      * as {@link #RESUME_AT_POSITION}, so both can be used interchangeably as a prefix to {@link
      * #EVENTS_READ_MULTIPLE}.
      * <p>
@@ -200,22 +206,26 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
      * <p>
      * Used for the initial page of a {@link SourcingStrategy.Snapshot} sourcing condition.
      *
-     * <li>Parameter 1 {@code String}: the qualified name of the entity
-     * <li>Parameter 2 {@code String}: the identifier of the entity
-     * <li>Parameter 3 {@code long}: the maximum snapshot position to accept (use {@code Long.MAX_VALUE} for no maximum)
+     * <li>Parameter 1 {@code int[]}: the rank of each query entry
+     * <li>Parameter 2 {@code String[]}: the qualified name of each query entry
+     * <li>Parameter 3 {@code String[]}: an acceptable version of each query entry, or {@code null} for any
+     * <li>Parameter 4 {@code String}: the identifier of the entity
+     * <li>Parameter 5 {@code long}: the maximum snapshot position to accept (use {@code Long.MAX_VALUE} for no maximum)
      */
     private static final String RESUME_AT_SNAPSHOT =
         """
         WITH snap AS (
           SELECT sn.global_index AS snapshot_position,
                  COALESCE(sn.global_index, 1) - 1 AS sort_index,
-                 sn.version, sn.payload, sn.timestamp, sn.metadata
+                 sn.qualified_name, sn.version, sn.payload, sn.timestamp, sn.metadata
             FROM (VALUES (1)) AS d (x)
             LEFT JOIN (
-              SELECT position_value AS global_index, version, payload, timestamp, metadata
-                FROM snapshots
-                WHERE qualified_name = ? AND identifier = ? AND position_value <= ?
-                ORDER BY position_value DESC
+              SELECT s.position_value AS global_index, s.qualified_name, s.version, s.payload, s.timestamp, s.metadata
+                FROM snapshots s
+                JOIN unnest(?::int4[], ?::varchar[], ?::varchar[]) AS c (rank, qualified_name, version)
+                  ON s.qualified_name = c.qualified_name AND (c.version IS NULL OR s.version = c.version)
+                WHERE s.identifier = ? AND s.position_value <= ?
+                ORDER BY c.rank, s.position_value DESC
                 LIMIT 1
             ) sn ON true
         ),
@@ -247,7 +257,7 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
     private static final String EVENTS_READ_MULTIPLE =
         """
         page AS (
-          SELECT s.sort_index AS global_index, s.timestamp, NULL::varchar AS identifier, NULL::varchar AS type, s.payload, s.metadata, s.version, s.snapshot_position, NULL::varchar AS type_version
+          SELECT s.sort_index AS global_index, s.timestamp, NULL::varchar AS identifier, s.qualified_name AS type, s.payload, s.metadata, s.version, s.snapshot_position, NULL::varchar AS type_version
             FROM snap s
           UNION ALL
           SELECT e.global_index, e.timestamp, e.identifier, e.type, e.payload, e.metadata, NULL AS version, NULL::int8 AS snapshot_position, e.type_version
@@ -601,15 +611,33 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
      */
     public PostgresqlEventStorageEngine(DataSource dataSource, EventConverter converter,
                                         SchemaInitialization schemaInitialization) {
-        this(dataSource, converter, schemaInitialization, EntitlementManager.INSTANCE);
+        this(dataSource, converter, schemaInitialization, SnapshotWriterExecutorFactory.defaultFactory());
+    }
+
+    /**
+     * Constructs a new instance, writing snapshots with the executor service that the given {@code writerFactory}
+     * creates.
+     *
+     * @param dataSource           a data source to connect to PostgreSQL, cannot be {@code null}
+     * @param converter            an event converter for converting the payload to bytes, cannot be {@code null}
+     * @param schemaInitialization how to handle a missing or incomplete schema, cannot be {@code null}
+     * @param writerFactory        creates the executor service that writes the snapshots, cannot be {@code null}
+     * @throws NullPointerException     if any argument is {@code null}
+     * @throws IllegalArgumentException if the executor service runs a task on the thread that submits it
+     */
+    public PostgresqlEventStorageEngine(DataSource dataSource, EventConverter converter,
+                                        SchemaInitialization schemaInitialization,
+                                        SnapshotWriterExecutorFactory writerFactory) {
+        this(dataSource, converter, schemaInitialization, EntitlementManager.INSTANCE, writerFactory);
         EntitlementManager.INSTANCE.registerAddon(PostgresAxoniqAddon.class);
     }
 
     /**
      * Package-private constructor for testing, allowing injection of an alternative {@link EntitlementManager}.
-     * Production code must use {@link #PostgresqlEventStorageEngine(DataSource, EventConverter)} or
-     * {@link #PostgresqlEventStorageEngine(DataSource, EventConverter, SchemaInitialization)}, which use
-     * {@link EntitlementManager#INSTANCE} directly.
+     * Production code must use {@link #PostgresqlEventStorageEngine(DataSource, EventConverter)},
+     * {@link #PostgresqlEventStorageEngine(DataSource, EventConverter, SchemaInitialization)} or
+     * {@link #PostgresqlEventStorageEngine(DataSource, EventConverter, SchemaInitialization,
+     * SnapshotWriterExecutorFactory)}, which use {@link EntitlementManager#INSTANCE} directly.
      *
      * @param dataSource           a data source to connect to PostgreSQL, cannot be {@code null}
      * @param converter            an event converter for converting the payload to bytes, cannot be {@code null}
@@ -619,12 +647,31 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
     @Internal
     PostgresqlEventStorageEngine(DataSource dataSource, EventConverter converter,
                                  SchemaInitialization schemaInitialization, EntitlementManager entitlementManager) {
+        this(dataSource, converter, schemaInitialization, entitlementManager,
+             SnapshotWriterExecutorFactory.defaultFactory());
+    }
+
+    /**
+     * Package-private constructor for testing, allowing injection of an alternative {@link EntitlementManager} and
+     * of the factory for the executor service that writes snapshots.
+     *
+     * @param dataSource           a data source to connect to PostgreSQL, cannot be {@code null}
+     * @param converter            an event converter for converting the payload to bytes, cannot be {@code null}
+     * @param schemaInitialization how to handle a missing or incomplete schema, cannot be {@code null}
+     * @param entitlementManager   the entitlement manager to use, cannot be {@code null}
+     * @param writerFactory        creates the executor service that writes the snapshots, cannot be {@code null}
+     */
+    @Internal
+    PostgresqlEventStorageEngine(DataSource dataSource, EventConverter converter,
+                                 SchemaInitialization schemaInitialization, EntitlementManager entitlementManager,
+                                 SnapshotWriterExecutorFactory writerFactory) {
         this.dataSource = Objects.requireNonNull(dataSource, "dataSource");
         this.converter = Objects.requireNonNull(converter, "converter");
         this.schemaInitialization = Objects.requireNonNull(schemaInitialization, "schemaInitialization");
         this.entitlementManager = Objects.requireNonNull(entitlementManager, "entitlementManager");
         this.transactionalExecutorProvider = new JdbcTransactionalExecutorProvider(dataSource);
-        this.snapshotStore = new PostgresqlSnapshotStore(dataSource, converter, transactionalExecutorProvider);
+        this.snapshotStore = new PostgresqlSnapshotStore(dataSource, converter, transactionalExecutorProvider,
+                                                         writerFactory);
 
         try {
             PostgresqlSchemaInitializer.initialize(dataSource, schemaInitialization);
@@ -640,10 +687,11 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
     void close() {  // for testing purposes, to avoid junk exceptions
         eventMonitor.close();
         finalizer.close();
+        snapshotStore.close();
     }
 
     /*
-     * These two methods are the only ones backed by snapshotStore (PostgresqlSnapshotStore).
+     * These methods are the only ones backed by snapshotStore (PostgresqlSnapshotStore).
      * Sourcing with SourcingStrategy.Snapshot instead reads the snapshots table directly via
      * RESUME_AT_SNAPSHOT, as part of the same query as the tail events - see load(Set, int,
      * SourcingStrategy). That duplication is intentional: it is what makes the single-round-trip
@@ -651,6 +699,25 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
      * mean a separate round trip before the events could be read.
      */
 
+    /**
+     * {@inheritDoc}
+     * <p>
+     * The snapshot is written in the background, on a connection of its own, so this method does not wait for a
+     * connection and the {@code context} is not used.
+     * <p>
+     * Callers should not wait for the returned future, for example by chaining it into a phase of a unit of work. That
+     * would make the unit of work wait until the snapshot is written, which the background writing is there to avoid.
+     * A snapshot is a cache of state that is already committed, so there is nothing to wait for. Use the future to
+     * report a failure at most.
+     * <p>
+     * A snapshot with an unsupported position type is refused by this method. Anything else that goes wrong is
+     * reported through the returned future: it completes exceptionally when writing failed, or with a
+     * {@link java.util.concurrent.RejectedExecutionException} when too many snapshots are waiting to be written. A
+     * snapshot that was rejected or failed is not written, and a snapshot that was stored before is kept, as it is only
+     * replaced when the new one is written.
+     *
+     * @throws IllegalArgumentException if the position of the snapshot is not supported
+     */
     @Override
     public CompletableFuture<Void> store(QualifiedName qualifiedName, Object identifier, Snapshot snapshot,
                                          @Nullable ProcessingContext context) {
@@ -658,6 +725,17 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
     }
 
     @Override
+    public CompletableFuture<@Nullable SnapshotMatch> load(List<SnapshotQuery> queries, Object identifier,
+                                                           @Nullable ProcessingContext context) {
+        return snapshotStore.load(queries, identifier, context);
+    }
+
+    /*
+     * Temporary: Axon Framework keeps this single-name load as a deprecated abstract method until Axoniq Framework
+     * has migrated. It deliberately carries no @Override, so Axon Framework can remove the method first without
+     * breaking this class; remove it afterwards.
+     */
+    @Deprecated(since = "5.5.0", forRemoval = true)
     public CompletableFuture<@Nullable Snapshot> load(QualifiedName qualifiedName, Object identifier,
                                                       @Nullable ProcessingContext context) {
         return snapshotStore.load(qualifiedName, identifier, context);
@@ -830,7 +908,9 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
 
         MessageStream<EventMessage> withSnapshot = initial.snapshot == null
             ? tail
-            : MessageStream.<EventMessage>just(new SnapshotEventMessage(initial.snapshot)).concatWith(tail);
+            : MessageStream.<EventMessage>just(
+                new SnapshotEventMessage(initial.snapshot.qualifiedName(), initial.snapshot.snapshot())
+            ).concatWith(tail);
 
         return withConsistencyMarkerTerminal(withSnapshot, lastGlobalIndex);
     }
@@ -1014,7 +1094,8 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
                 int parameterIndex = 1;
 
                 if (sourcingStrategy instanceof SourcingStrategy.Snapshot s) {
-                    ps.setString(parameterIndex++, s.qualifiedName().fullName());
+                    parameterIndex =
+                        PostgresqlSnapshotStore.bindQueries(connection, ps, parameterIndex, s.queries());
                     ps.setString(parameterIndex++, String.valueOf(s.identifier()));
                 }
 
@@ -1041,7 +1122,7 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
                 try (ResultSet resultSet = ps.executeQuery()) {
                     resultSet.next();  // always present, holds no event data in the plain (non-snapshot) case
 
-                    Snapshot snapshot = toSnapshot(resultSet);
+                    SnapshotMatch snapshot = toSnapshot(resultSet);
                     long lastSeen = resultSet.getLong(10);
                     List<FinalizedEvent> list = new ArrayList<>();
 
@@ -1075,27 +1156,32 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
     }
 
     /**
-     * Reconstructs the {@link Snapshot} from the leading row produced by {@link #EVENTS_READ_MULTIPLE}
-     * when prefixed with {@link #RESUME_AT_SNAPSHOT}, or returns {@code null} if that row carries no
-     * snapshot data (a {@code NULL} payload).
+     * Reconstructs the {@link Snapshot}, together with the name it was found under, from the leading
+     * row produced by {@link #EVENTS_READ_MULTIPLE} when prefixed with {@link #RESUME_AT_SNAPSHOT}, or
+     * returns {@code null} if that row carries no snapshot data (a {@code NULL} payload). The leading
+     * row carries the snapshot's name in its {@code type} column.
      *
      * @param resultSet the result set, positioned at the leading {@code snap} row, cannot be {@code null}
-     * @return the snapshot, or {@code null} if none was found
+     * @return the snapshot and the name it was found under, or {@code null} if none was found
      * @throws SQLException when a JDBC error occurred
      */
-    private static @Nullable Snapshot toSnapshot(ResultSet resultSet) throws SQLException {
+    private static @Nullable SnapshotMatch toSnapshot(ResultSet resultSet) throws SQLException {
         byte[] payload = resultSet.getBytes(5);
 
         if (payload == null) {
             return null;
         }
 
+        QualifiedName qualifiedName = new QualifiedName(resultSet.getString(4));
         long position = resultSet.getLong(8);
         String version = resultSet.getString(7);
         Instant timestamp = resultSet.getTimestamp(2).toInstant();
         Map<String, String> metadata = MetadataSerializer.fromJson(resultSet.getString(6));
 
-        return new Snapshot(new GlobalIndexPosition(position), version, payload, timestamp, metadata);
+        return new SnapshotMatch(
+            qualifiedName,
+            new Snapshot(new GlobalIndexPosition(position), version, payload, timestamp, metadata)
+        );
     }
 
     private static Context trackingTokenContext(FinalizedEvent event) {

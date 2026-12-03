@@ -234,7 +234,9 @@ public class AxonServerEventStorageEngine implements EventStorageEngine, Snapsho
                 sourcingStream.close();
                 result.complete(sourceWithBoundedSnapshot(condition, snapshotStrategy, context));
             } else {
-                result.complete(new SnapshottedSourcingEventMessageStream(sourcingStream, converter));
+                result.complete(new SnapshottedSourcingEventMessageStream(
+                        sourcingStream, snapshotStrategy.qualifiedName(), converter
+                ));
             }
         };
         sourcingStream.onAvailable(sourceWithOrWithoutSnapshotDecider);
@@ -254,7 +256,9 @@ public class AxonServerEventStorageEngine implements EventStorageEngine, Snapsho
         Position maximumPosition = snapshotStrategy.maximumPosition();
         return DelayedMessageStream.create(
                 load(snapshotStrategy.qualifiedName(), snapshotStrategy.identifier(), context)
-                        .thenApply(snapshot -> buildBoundedSnapshotStream(snapshot, condition, maximumPosition))
+                        .thenApply(snapshot -> buildBoundedSnapshotStream(
+                                snapshotStrategy.qualifiedName(), snapshot, condition, maximumPosition
+                        ))
                         .exceptionally(e -> {
                             logger.warn("Snapshot loading failed, falling back to full reconstruction for [{}] "
                                                 + "with identifier [{}].",
@@ -264,13 +268,14 @@ public class AxonServerEventStorageEngine implements EventStorageEngine, Snapsho
         );
     }
 
-    private MessageStream<EventMessage> buildBoundedSnapshotStream(@Nullable Snapshot snapshot,
+    private MessageStream<EventMessage> buildBoundedSnapshotStream(QualifiedName snapshotName,
+                                                                   @Nullable Snapshot snapshot,
                                                                    SourcingCondition condition,
                                                                    @Nullable Position maximumPosition) {
         if (snapshot == null || isAfter(snapshot.position(), maximumPosition)) {
             return sourceEvents(SourcingCondition.conditionFor(Position.START, condition.criteria()));
         }
-        return MessageStream.<EventMessage>just(new SnapshotEventMessage(snapshot))
+        return MessageStream.<EventMessage>just(new SnapshotEventMessage(snapshotName, snapshot))
                             .concatWith(sourceEvents(
                                     SourcingCondition.conditionFor(snapshot.position(), condition.criteria())
                             ));

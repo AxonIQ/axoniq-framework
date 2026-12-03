@@ -79,7 +79,8 @@ public class WorkflowEngine implements
     private final WorkflowEngineCatchUpSupport catchUpSupport = new WorkflowEngineCatchUpSupport();
     private final WorkflowEngineSequencingPolicy segmentedRouting;
     private final UnsafeCheckpointWorkIndex checkpointWorkIndex = new UnsafeCheckpointWorkIndex();
-    private final WaitAssociationIndex waitIndex;
+    // Package-private so a test can check whether a segment loaded its open waits.
+    final WaitAssociationIndex waitIndex;
     // Package-private so a test can shrink it instead of waiting out the production timeout.
     Duration restoreTimeout = DEFAULT_RESTORE_TIMEOUT;
     private WorkflowEngineCheckpointingSupport checkpointingSupport;
@@ -245,12 +246,20 @@ public class WorkflowEngine implements
                                            @Nullable Segment segment,
                                            boolean workflowPublishedEvent,
                                            Set<String> created) {
-        Set<String> workflowIds = new LinkedHashSet<>(waitIndex.match(event, context));
+        Set<String> workflowIds = new LinkedHashSet<>();
+        boolean narrowed = true;
+        try {
+            workflowIds.addAll(waitIndex.match(event, context));
+        } catch (RuntimeException e) {
+            logger.warn("Could not match event [{}] against the open waits; handing it to every workflow this "
+                                + "segment owns.", event.type(), e);
+            narrowed = false;
+        }
         workflowIds.addAll(created);
         if (workflowPublishedEvent) {
             workflowIds.add(MetadataUtils.getWorkflowId(event.metadata()));
         }
-        if (!waitIndex.isLoaded(segment) || !isSegmentCaughtUp(segment)) {
+        if (!narrowed || !waitIndex.isLoaded(segment) || !isSegmentCaughtUp(segment)) {
             // Until the segment has loaded its open waits, and while it works through its startup backlog, the index
             // may miss a wait, so every workflow the segment owns gets the event.
             workflowExecutionRepository.findAll(ownedBy(segment))
@@ -471,26 +480,44 @@ public class WorkflowEngine implements
         waitIndex.segmentClaimed(segment);
         var claim = hibernation == null ? null : hibernation.claiming(segment);
         return loadRunningWorkflows(segment, sourcingContext, executionContext)
+                .orTimeout(restoreTimeout.toMillis(), TimeUnit.MILLISECONDS)
+                .whenComplete((restored, failure) -> logFailedRestore(segment, failure))
                 .thenCompose(restored -> loadWaitAssociations(segment, sourcingContext))
                 .thenRun(() -> {
-                    if (hibernation != null && claim != null) {
+                    // PROBE resolution R1 (claimed after the recovered wait load); R2 adds && waitIndex.isLoaded(segment)
+                    if (hibernation != null && claim != null && (!Boolean.getBoolean("probe.r2") || waitIndex.isLoaded(segment))) {
                         hibernation.claimed(segment, claim);
                     }
                 })
-                .orTimeout(restoreTimeout.toMillis(), TimeUnit.MILLISECONDS)
-                .whenComplete((restored, failure) -> logFailedRestore(segment, failure))
                 .thenRun(() -> startRestoredWorkflowsWhenCaughtUp(segment, claimedFrom));
     }
 
+    /**
+     * Loads the open waits of the claimed segment within the restore timeout. A load that fails or takes longer leaves
+     * the segment unloaded, so it hands each event to every workflow it owns, and the restored workflows still start.
+     * The timeout completes the copy the result would arrive on, so a late result never marks the segment loaded.
+     */
     private CompletableFuture<Void> loadWaitAssociations(Segment segment, ProcessingContext sourcingContext) {
-        return workflowStore.loadWaitAssociations(sourcingContext).thenAccept(waitAssociations -> {
-            var waits = waitAssociations.waitAssociations()
-                                        .stream()
-                                        .filter(wait -> WorkflowSegmentOwnership.ownedBy(segment, wait.workflowId()))
-                                        .toList();
-            waitIndex.segmentLoaded(segment, waits);
-            logger.debug("Loaded {} open wait(s) of segment {}.", waits.size(), segment.getSegmentId());
-        });
+        return workflowStore.loadWaitAssociations(sourcingContext)
+                            .copy()
+                            .orTimeout(restoreTimeout.toMillis(), TimeUnit.MILLISECONDS)
+                            .thenAccept(waitAssociations -> {
+                                var waits = waitAssociations.waitAssociations()
+                                                            .stream()
+                                                            .filter(wait -> WorkflowSegmentOwnership.ownedBy(
+                                                                    segment, wait.workflowId()
+                                                            ))
+                                                            .toList();
+                                waitIndex.segmentLoaded(segment, waits);
+                                logger.debug("Loaded {} open wait(s) of segment {}.",
+                                             waits.size(), segment.getSegmentId());
+                            })
+                            .exceptionally(failure -> {
+                                logger.warn("Could not load the open waits of segment {} within {}; it hands each "
+                                                    + "event to every workflow it owns.",
+                                            segment.getSegmentId(), restoreTimeout, failure);
+                                return null;
+                            });
     }
 
     /**

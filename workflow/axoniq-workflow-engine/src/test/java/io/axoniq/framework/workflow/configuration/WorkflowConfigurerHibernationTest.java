@@ -413,6 +413,45 @@ class WorkflowConfigurerHibernationTest {
             awaitRestoredAndHibernated(restarted, workflowId);
         }
 
+        /** PROBE (merge of PR 799 head with its base after PR 708's open-waits fix): no test of the PR or the base. */
+        @Test
+        void isWokenByTheAwaitedEventAfterAClaimWhoseOpenWaitsFailedToLoad() {
+            // given: a hibernated workflow, and an event store that cannot read the open waits
+            var configuration = start(true);
+            var engine = engine(configuration);
+            var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
+            awaitHibernated(configuration, workflowId);
+            storageEngine.failWaitAssociations = true;
+
+            // when: the segments are claimed again (their open waits fail to load), idle scans run, then the payment
+            releaseAllSegments(configuration);
+            await().atMost(5, TimeUnit.SECONDS).until(() -> storageEngine.failedWaitAssociationLoads.get() > 0);
+            var hibernatedAgain = false;
+            for (int i = 0; i < 30 && !hibernatedAgain; i++) {
+                WorkflowEngineHibernationAccess.runIdleScan(engine);
+                java.util.concurrent.locks.LockSupport.parkNanos(java.time.Duration.ofMillis(100).toNanos());
+                hibernatedAgain = WorkflowEngineHibernationAccess.isHibernated(engine, workflowId);
+            }
+            publish(configuration, "paid", "order-1", "");
+            var completed = false;
+            for (int i = 0; i < 50 && !completed; i++) {
+                java.util.concurrent.locks.LockSupport.parkNanos(java.time.Duration.ofMillis(100).toNanos());
+                try {
+                    completed = durableState(configuration, workflowId).workflowStatus() == WorkflowStatus.COMPLETED;
+                } catch (RuntimeException e) {
+                    // read again
+                }
+            }
+            System.out.println("PROBE mergeOpenWaitsFailed r2=" + Boolean.getBoolean("probe.r2")
+                                       + " failedWaitLoads=" + storageEngine.failedWaitAssociationLoads.get()
+                                       + " hibernatedAfterClaim=" + hibernatedAgain
+                                       + " completedWithin5sOfPaid=" + completed
+                                       + " status=" + durableState(configuration, workflowId).workflowStatus());
+
+            // then
+            assertThat(completed).as("the payment reaches the workflow").isTrue();
+        }
+
         @Test
         void isWokenByTheAwaitedEventAfterTheClaim() {
             // given: the claim restored it, and it hibernated again
@@ -1078,8 +1117,15 @@ class WorkflowConfigurerHibernationTest {
             return delegate.appendEvents(condition, processingContext, events);
         }
 
+        private volatile boolean failWaitAssociations;
+        private final AtomicInteger failedWaitAssociationLoads = new AtomicInteger();
+
         @Override
         public MessageStream<EventMessage> source(SourcingCondition condition, ProcessingContext processingContext) {
+            if (failWaitAssociations && sources(condition, io.axoniq.framework.workflow.runtime.execution.WorkflowEventTags.TAG_VALUE_EVENT_TYPE_WAIT_STEP)) {
+                failedWaitAssociationLoads.incrementAndGet();
+                return MessageStream.failed(new IllegalStateException("PROBE: the open waits cannot be read."));
+            }
             if (failSourcing) {
                 failedSourcings.incrementAndGet();
                 return MessageStream.failed(new IllegalStateException("The event store is unreachable."));
