@@ -465,8 +465,6 @@ public class WorkflowEngine implements
         if (claimedFrom != null) {
             executionContext.putResource(TrackingToken.RESOURCE_KEY, claimedFrom);
         }
-        // A split or a merge replaces segments without releasing them, so a reused segment id catches up anew.
-        catchUpSupport.release(segment);
         // Until its waits are loaded, the segment hands each event to every workflow it owns.
         waitIndex.segmentClaimed(segment);
         var claim = hibernation == null ? null : hibernation.claiming(segment);
@@ -474,7 +472,7 @@ public class WorkflowEngine implements
                 .thenCompose(restored -> loadWaitAssociations(segment, sourcingContext))
                 .thenRun(() -> {
                     if (hibernation != null && claim != null) {
-                        hibernation.claimed(segment, claim);
+                        hibernation.claimed(claim);
                     }
                 })
                 .orTimeout(restoreTimeout.toMillis(), TimeUnit.MILLISECONDS)

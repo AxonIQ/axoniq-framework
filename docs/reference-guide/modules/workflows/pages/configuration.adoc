@@ -265,7 +265,13 @@ Give the waits of hibernating workflows associations, see xref:waiting-for-event
 A wait with a custom predicate and no associations wakes every hibernated workflow that waits for the same event name, because each one is loaded to check the predicate.
 
 Every 30 seconds, the engine asks the workflows in memory to hibernate.
-Set `hibernationInterval` on the module, in milliseconds, to change that.
+To change that, pass a `WorkflowHibernationConfiguration` with another interval:
+
+[source,java]
+----
+include::example$workflows/configuration/ConfigurationExamples.java[tag=hibernation-interval,indent=0]
+----
+
 A wake that failed, for example because the event store was unreachable, is tried again after 1 second, and then after twice as long each time, up to the same interval.
 
 Hibernation trades memory for load time, because every wake replays the history of the workflow.

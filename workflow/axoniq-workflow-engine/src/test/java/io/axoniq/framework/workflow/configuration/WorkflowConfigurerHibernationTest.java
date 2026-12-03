@@ -832,10 +832,10 @@ class WorkflowConfigurerHibernationTest {
                                    .contextFactory(c -> HibernationContext::new);
         if (hibernation) {
             // left out otherwise, so the disabled case runs on the default
-            module.withHibernation();
-        }
-        if (hibernationInterval > 0) {
-            module.hibernationInterval(hibernationInterval);
+            var settings = WorkflowHibernationConfiguration.defaults();
+            module.withHibernation(hibernationInterval > 0
+                                           ? settings.withInterval(Duration.ofMillis(hibernationInterval))
+                                           : settings);
         }
         if (!history) {
             module.withoutHistory();

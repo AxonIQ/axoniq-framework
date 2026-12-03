@@ -266,8 +266,8 @@ public interface WorkflowModule<C extends WorkflowContext> extends Module {
      *         {@link PooledStreamingEventProcessorConfiguration} backing this module's event processor.</li>
      *     <li>{@link #withHistory(ComponentBuilder)} / {@link #withoutHistory()} - enable or disable workflow history
      *         tracking.</li>
-     *     <li>{@link #withHibernation()} / {@link #hibernationInterval(long)} - unload idle workflows from memory while
-     *         they wait, and set how often the engine asks them to.</li>
+     *     <li>{@link #withHibernation()} / {@link #withHibernation(WorkflowHibernationConfiguration)} - unload idle
+     *         workflows from memory while they wait, with the default or the given settings.</li>
      *     <li>{@link #historyProcessorConfiguration(Function)} - customize the
      *         {@link PooledStreamingEventProcessorConfiguration} backing the history projector's own event
      *         processor.</li>
@@ -381,27 +381,26 @@ public interface WorkflowModule<C extends WorkflowContext> extends Module {
          * Give the waits of hibernating workflows associations. A wait with a custom predicate and no associations
          * wakes every hibernated workflow that waits for the same event name, because each one is loaded to check the
          * predicate.
+         * <p>
+         * Uses the {@link WorkflowHibernationConfiguration#defaults() default settings}. Use
+         * {@link #withHibernation(WorkflowHibernationConfiguration)} to change them.
          *
          * @return this phase, for further optional configuration
          * @throws UnsupportedOperationException if this phase does not support hibernation
          */
         default OptionalPhase<C> withHibernation() {
-            throw new UnsupportedOperationException();
+            return withHibernation(WorkflowHibernationConfiguration.defaults());
         }
 
         /**
-         * Sets the time between 2 idle scans of this module, in milliseconds. An idle scan asks every workflow in
-         * memory to hibernate when it is safe to. A wake that failed, for example because the event store was
-         * unreachable, is tried again after 1 second, and then after twice as long each time, up to this time.
-         * <p>
-         * Defaults to 30 seconds. It has no effect unless {@link #withHibernation()} is set.
+         * Enables hibernation of the workflows in this module with the given settings, like {@link #withHibernation()}
+         * does with the default ones.
          *
-         * @param hibernationInterval the time, in milliseconds, between 2 idle scans
+         * @param configuration the hibernation settings of this module
          * @return this phase, for further optional configuration
-         * @throws org.axonframework.common.AxonConfigurationException if {@code hibernationInterval} is not positive
-         * @throws UnsupportedOperationException                       if this phase does not support hibernation
+         * @throws UnsupportedOperationException if this phase does not support hibernation
          */
-        default OptionalPhase<C> hibernationInterval(long hibernationInterval) {
+        default OptionalPhase<C> withHibernation(WorkflowHibernationConfiguration configuration) {
             throw new UnsupportedOperationException();
         }
 

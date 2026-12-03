@@ -9,6 +9,7 @@
 package workflows.configuration;
 
 import io.axoniq.framework.workflow.configuration.WorkflowConfigurer;
+import io.axoniq.framework.workflow.configuration.WorkflowHibernationConfiguration;
 import io.axoniq.framework.workflow.configuration.WorkflowModule;
 import io.axoniq.framework.workflow.dsl.api.EventConditions;
 import io.axoniq.framework.workflow.dsl.api.WorkflowStatus;
@@ -21,6 +22,7 @@ import org.axonframework.messaging.core.correlation.MessageOriginProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.concurrent.Executors;
 
@@ -211,6 +213,15 @@ public class ConfigurationExamples {
                       .definition(d -> d.autodetected(c -> new OrderFulfillmentWorkflow()))
                       .withHibernation();
         // end::hibernation[]
+    }
+
+    public void hibernationInterval() {
+        // tag::hibernation-interval[]
+        WorkflowModule.configure("order-workflows", SimpleWorkflowContext.class)
+                      .definition(d -> d.autodetected(c -> new OrderFulfillmentWorkflow()))
+                      .withHibernation(WorkflowHibernationConfiguration.defaults()
+                                                                       .withInterval(Duration.ofSeconds(10)));
+        // end::hibernation-interval[]
     }
 
     public void correlationBuiltIn(WorkflowConfigurer configurer) {

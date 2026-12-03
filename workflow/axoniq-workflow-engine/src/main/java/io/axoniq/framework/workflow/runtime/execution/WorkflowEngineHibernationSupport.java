@@ -95,9 +95,8 @@ final class WorkflowEngineHibernationSupport {
     // The events that arrived for a hibernated workflow before a wake handed them over. Changed under the lock of the
     // workflow; the keys alone are read without it, to tell whether a segment holds its checkpoint.
     private final Map<String, List<QueuedEvent>> queuedEvents = new ConcurrentHashMap<>();
-    // The claim in progress of each segment and the claimed segments, by segment id.
+    // The claims of segments on this node, by segment id.
     private final Map<Integer, SegmentClaim> claims = new ConcurrentHashMap<>();
-    private final Map<Integer, Segment> claimedSegments = new ConcurrentHashMap<>();
     // Cleared on stop, so no workflow hibernates after the hibernated ones are dropped.
     private volatile boolean running;
     private volatile WorkflowScheduler.@Nullable ScheduledTask nextIdleScan;
@@ -161,7 +160,6 @@ final class WorkflowEngineHibernationSupport {
         }
         drop(Map.copyOf(hibernations));
         claims.clear();
-        claimedSegments.clear();
     }
 
     /**
@@ -250,45 +248,29 @@ final class WorkflowEngineHibernationSupport {
     }
 
     /**
-     * Starts a claim of the given segment. Its workflows hibernate only once the claim is
-     * {@link #claimed(Segment, SegmentClaim) completed}.
-     * <p>
-     * It first forgets the hibernated workflows the segment owns that are still listed under an earlier segment. A
-     * split or a merge replaces segments without releasing them, and the claim restores those workflows anew.
+     * Starts a claim of the given segment. Its workflows hibernate only once the restore of the segment
+     * {@link #claimed(SegmentClaim) completed} the claim.
      *
      * @param segment the segment being claimed
-     * @return the claim, which the claim passes to {@link #claimed(Segment, SegmentClaim)}
+     * @return the claim, which the engine hands to {@link #claimed(SegmentClaim)} once the segment is restored
      */
     SegmentClaim claiming(Segment segment) {
-        try (var ignored = lockFactory.obtainLock(SEGMENT_LOCK)) {
-            // A split or a merge replaced the claimed segments this one overlaps, so none of them owns a workflow now.
-            claimedSegments.values().removeIf(claimed -> claimed.matches(segment.getSegmentId())
-                    || segment.matches(claimed.getSegmentId()));
-        }
-        var leftovers = new HashMap<String, Hibernation>();
-        hibernations.forEach((workflowId, hibernation) -> {
-            if (WorkflowSegmentOwnership.ownedBy(segment, workflowId)) {
-                leftovers.put(workflowId, hibernation);
-            }
-        });
-        drop(leftovers);
-        var claim = new SegmentClaim();
+        var claim = new SegmentClaim(segment);
         claims.put(segment.getSegmentId(), claim);
         return claim;
     }
 
     /**
      * Completes the given claim, so the segment's workflows may hibernate from now on. Does nothing when the segment
-     * was released meanwhile, also when a later claim of the same segment id started since: that later claim
-     * completes the segment itself.
+     * was released meanwhile, also when a later claim of the same segment id started since: that later claim is
+     * completed by its own restore.
      *
-     * @param segment the claimed segment
-     * @param claim   the claim {@link #claiming(Segment)} returned
+     * @param claim the claim {@link #claiming(Segment)} returned
      */
-    void claimed(Segment segment, SegmentClaim claim) {
+    void claimed(SegmentClaim claim) {
         try (var ignored = lockFactory.obtainLock(SEGMENT_LOCK)) {
-            if (claims.remove(segment.getSegmentId(), claim)) {
-                claimedSegments.put(segment.getSegmentId(), segment);
+            if (claims.get(claim.segment.getSegmentId()) == claim) {
+                claim.completed = true;
             }
         }
     }
@@ -302,7 +284,6 @@ final class WorkflowEngineHibernationSupport {
     void release(Segment segment) {
         try (var ignored = lockFactory.obtainLock(SEGMENT_LOCK)) {
             claims.remove(segment.getSegmentId());
-            claimedSegments.remove(segment.getSegmentId());
         }
         // Outside the segment lock: dropping takes the lock of each workflow, which a hibernation holds before it.
         drop(hibernatedWorkflowsFor(segment));
@@ -460,12 +441,9 @@ final class WorkflowEngineHibernationSupport {
                              workflowId, openWaits);
                 return false;
             }
-            var segmented = Segment.fromContext(execution.processingContext()).isPresent();
+            var segment = Segment.fromContext(execution.processingContext()).orElse(null);
             try (var ignoredSegment = lockFactory.obtainLock(SEGMENT_LOCK)) {
-                // The segment in its context may be one that a split or a merge replaced since, so the workflow is
-                // hibernated under the claimed segment that owns it now.
-                var segment = segmented ? claimedSegmentOwning(workflowId) : null;
-                if (segmented && segment == null) {
+                if (segment != null && !isClaimed(segment)) {
                     // Its segment is being released, and the release stops the execution instead, or it is still
                     // being claimed, and a later idle scan hibernates it.
                     return false;
@@ -504,15 +482,11 @@ final class WorkflowEngineHibernationSupport {
     }
 
     /**
-     * Returns the claimed segment that owns the given workflow, or {@code null} when none does. The caller holds the
-     * segment lock.
+     * Whether a completed claim of this node holds the given segment. The caller holds the segment lock.
      */
-    private @Nullable Segment claimedSegmentOwning(String workflowId) {
-        return claimedSegments.values()
-                              .stream()
-                              .filter(claimed -> WorkflowSegmentOwnership.ownedBy(claimed, workflowId))
-                              .findFirst()
-                              .orElse(null);
+    private boolean isClaimed(Segment segment) {
+        var claim = claims.get(segment.getSegmentId());
+        return claim != null && claim.completed && claim.segment.equals(segment);
     }
 
     /**
@@ -801,12 +775,17 @@ final class WorkflowEngineHibernationSupport {
     }
 
     /**
-     * A claim of a segment that is still loading. It is compared by identity, so an earlier claim of a segment,
-     * released meanwhile, never completes a later claim of the same segment id.
+     * A claim of a segment on this node, completed once the restore of the segment finished. It is compared by
+     * identity, so an earlier claim of a segment, released meanwhile, never completes a later claim of the same
+     * segment id. It changes and is read under the segment lock.
      */
     static final class SegmentClaim {
 
-        private SegmentClaim() {
+        private final Segment segment;
+        private boolean completed;
+
+        private SegmentClaim(Segment segment) {
+            this.segment = segment;
         }
     }
 }
