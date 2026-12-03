@@ -308,7 +308,7 @@ class WorkflowHibernationOnAxonServerReviewProbeTest {
             var field = WorkflowEngine.class.getDeclaredField("hibernation");
             field.setAccessible(true);
             var support = field.get(engine);
-            var pass = support.getClass().getDeclaredMethod("pass");
+            var pass = java.util.Arrays.stream(support.getClass().getDeclaredMethods()).filter(m -> m.getParameterCount() == 0 && (m.getName().equals("scanForIdleWorkflows") || m.getName().equals("pass"))).findFirst().orElseThrow();
             pass.setAccessible(true);
             pass.invoke(support);
         } catch (ReflectiveOperationException e) {

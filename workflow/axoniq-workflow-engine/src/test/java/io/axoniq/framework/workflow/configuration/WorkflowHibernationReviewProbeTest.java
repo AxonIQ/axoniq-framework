@@ -215,7 +215,7 @@ class WorkflowHibernationReviewProbeTest {
             var supportField = WorkflowEngine.class.getDeclaredField("hibernation");
             supportField.setAccessible(true);
             var support = supportField.get(engine);
-            var locks = (org.axonframework.common.lock.LockFactory) field(support, "locks");
+            var locks = (org.axonframework.common.lock.LockFactory) fieldAny(support, "lockFactory", "locks");
             @SuppressWarnings("unchecked")
             var hibernations = (Map<String, Object>) field(support, "hibernations");
             var older = hibernations.get(workflowId);
@@ -278,7 +278,22 @@ class WorkflowHibernationReviewProbeTest {
 
             // when: the retry of an earlier parking's failed wake runs
             java.lang.reflect.Method retry;
-            try {
+            var threeArg = java.util.Arrays.stream(support.getClass().getDeclaredMethods())
+                                           .filter(m -> m.getName().equals("retryWake") && m.getParameterCount() == 3)
+                                           .findFirst();
+            if (threeArg.isPresent()) {
+                // head bca365b928: retryWake(String, Hibernation, Throwable); the earlier hibernation is another object
+                var constructor = later.getClass().getDeclaredConstructors()[0];
+                constructor.setAccessible(true);
+                var segmentAccessor = later.getClass().getDeclaredMethod("segment");
+                segmentAccessor.setAccessible(true);
+                var earlierTimer = ((io.axoniq.framework.workflow.runtime.execution.WorkflowScheduler) field(support, "scheduler"))
+                        .schedule(Instant.now().plus(Duration.ofHours(1)));
+                var earlier = constructor.newInstance(segmentAccessor.invoke(later), earlierTimer);
+                retry = threeArg.get();
+                retry.setAccessible(true);
+                retry.invoke(support, workflowId, earlier, new IllegalStateException("probe: earlier wake failed"));
+            } else try {
                 retry = support.getClass().getDeclaredMethod("retryWake", String.class, Object.class);
                 retry.setAccessible(true);
                 retry.invoke(support, workflowId, new Object());
@@ -292,6 +307,17 @@ class WorkflowHibernationReviewProbeTest {
             var timerKept = timerAccessor.invoke(hibernations.get(workflowId)) == timerBefore;
             System.out.println("PROBE retryOfEarlierWake timerKept=" + timerKept);
             assertThat(timerKept).as("the later parking keeps its own deadline timer").isTrue();
+        }
+
+        private static Object fieldAny(Object target, String... names) throws ReflectiveOperationException {
+            for (var name : names) {
+                try {
+                    return field(target, name);
+                } catch (NoSuchFieldException e) {
+                    // try the next name: the field was renamed between heads
+                }
+            }
+            throw new NoSuchFieldException(String.join("/", names));
         }
 
         private static Object field(Object target, String name) throws ReflectiveOperationException {

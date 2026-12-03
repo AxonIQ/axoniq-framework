@@ -368,7 +368,7 @@ class WorkflowHibernationBaseAndHeadReviewProbeTest {
         var engine = engine(configuration);
         await().atMost(5, TimeUnit.SECONDS).pollInterval(Duration.ofMillis(50)).until(() -> {
             Class.forName("io.axoniq.framework.workflow.runtime.execution.WorkflowEngineHibernationAccess")
-                 .getMethod("runPass", WorkflowEngine.class)
+                 .getMethod("runIdleScan", WorkflowEngine.class)
                  .invoke(null, engine);
             return !inMemory(configuration, workflowId);
         });
