@@ -29,7 +29,7 @@ import io.axoniq.framework.workflow.runtime.execution.EventSourcedWorkflowState;
 import io.axoniq.framework.workflow.runtime.execution.PayloadPropertyWorkflowIdProvider;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowCancellationService;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowEngine;
-import io.axoniq.framework.workflow.runtime.execution.WorkflowEngineHibernationPasses;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowEngineHibernationAccess;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowEngineProbeAccess;
 import io.axoniq.framework.workflow.runtime.execution.payload.GlobalOnlyPayloadReducer;
 import io.axoniq.framework.workflow.runtime.execution.payload.LocalOnlyPayloadReducer;
@@ -140,7 +140,7 @@ class WorkflowHibernationReviewProbeTest {
                                   .filter(e -> e.workflowId().equals(workflowId)).findFirst();
             System.out.println("PROBE P1 inMemory=" + execution.isPresent()
                                        + " running=" + execution.map(WorkflowExecution::isRunning).orElse(null)
-                                       + " hibernated=" + WorkflowEngineHibernationPasses.isHibernated(engine, workflowId)
+                                       + " hibernated=" + WorkflowEngineHibernationAccess.isHibernated(engine, workflowId)
                                        + " durableStatus=" + durableState(configuration, workflowId).workflowStatus()
                                        + " sleepStep=" + durableState(configuration, workflowId).getStep(SLEEP_STEP).status());
             assertThat(durableState(configuration, workflowId).workflowStatus())
@@ -182,7 +182,7 @@ class WorkflowHibernationReviewProbeTest {
             scheduler.releaseRetryWake();
             release.join(Duration.ofSeconds(10));
             storageEngine.failSourcing(false);
-            var hibernatedAfterRelease = WorkflowEngineHibernationPasses.isHibernated(engine, workflowId);
+            var hibernatedAfterRelease = WorkflowEngineHibernationAccess.isHibernated(engine, workflowId);
             // the retry fires one interval later
             LockSupport.parkNanos(Duration.ofMillis(4500).toNanos());
             var execution = engine.workflowExecutions().stream()
@@ -190,7 +190,7 @@ class WorkflowHibernationReviewProbeTest {
             System.out.println("PROBE P2 hibernatedAfterRelease=" + hibernatedAfterRelease
                                        + " afterRetry: inMemory=" + execution.isPresent()
                                        + " running=" + execution.map(WorkflowExecution::isRunning).orElse(null)
-                                       + " hibernated=" + WorkflowEngineHibernationPasses.isHibernated(engine, workflowId)
+                                       + " hibernated=" + WorkflowEngineHibernationAccess.isHibernated(engine, workflowId)
                                        + " durableStatus=" + durableState(configuration, workflowId).workflowStatus());
 
             // then
@@ -247,7 +247,7 @@ class WorkflowHibernationReviewProbeTest {
             release.orTimeout(5, TimeUnit.SECONDS).join();
 
             // then
-            var kept = WorkflowEngineHibernationPasses.isHibernated(engine, workflowId);
+            var kept = WorkflowEngineHibernationAccess.isHibernated(engine, workflowId);
             System.out.println("PROBE staleRelease laterRecordKept=" + kept);
             assertThat(kept).as("the later parking's record survives a stale release").isTrue();
         }
@@ -318,12 +318,12 @@ class WorkflowHibernationReviewProbeTest {
                 publish(configuration, "paid", orderIds.getFirst(), "");
                 await().atMost(10, TimeUnit.SECONDS).pollInterval(Duration.ofMillis(20))
                        .until(() -> engine.workflowExecutions().isEmpty()
-                               && !WorkflowEngineHibernationPasses.isHibernated(engine, workflowIds.getFirst())
+                               && !WorkflowEngineHibernationAccess.isHibernated(engine, workflowIds.getFirst())
                                || engine.workflowExecutions().size() >= 9);
                 LockSupport.parkNanos(Duration.ofMillis(500).toNanos());
                 var inMemory = engine.workflowExecutions().size();
                 var stillHibernated = workflowIds.stream()
-                                                 .filter(id -> WorkflowEngineHibernationPasses.isHibernated(engine, id))
+                                                 .filter(id -> WorkflowEngineHibernationAccess.isHibernated(engine, id))
                                                  .count();
                 System.out.println("PROBE P5 kind=" + kind + " hibernatedBefore=10 afterOnePaidEvent: inMemory="
                                            + inMemory + " stillHibernated=" + stillHibernated
@@ -513,7 +513,7 @@ class WorkflowHibernationReviewProbeTest {
     private void awaitHibernated(AxonConfiguration configuration, String workflowId) {
         var engine = engine(configuration);
         await().atMost(5, TimeUnit.SECONDS).pollInterval(Duration.ofMillis(50)).until(() -> {
-            WorkflowEngineHibernationPasses.runPass(engine);
+            WorkflowEngineHibernationAccess.runIdleScan(engine);
             return !inMemory(configuration, workflowId);
         });
     }
@@ -524,7 +524,7 @@ class WorkflowHibernationReviewProbeTest {
     private static void awaitStaysInMemory(AxonConfiguration configuration, String workflowId) {
         var engine = engine(configuration);
         await().during(Duration.ofSeconds(1)).atMost(3, TimeUnit.SECONDS).until(() -> {
-            WorkflowEngineHibernationPasses.runPass(engine);
+            WorkflowEngineHibernationAccess.runIdleScan(engine);
             return inMemory(configuration, workflowId);
         });
     }
@@ -548,7 +548,7 @@ class WorkflowHibernationReviewProbeTest {
                .pollInterval(Duration.ofMillis(10))
                .until(() -> inMemory(configuration, workflowId));
         awaitHibernated(configuration, workflowId);
-        assertThat(WorkflowEngineHibernationPasses.isHibernated(engine(configuration), workflowId)).isTrue();
+        assertThat(WorkflowEngineHibernationAccess.isHibernated(engine(configuration), workflowId)).isTrue();
     }
 
     private void awaitWorkflowStatus(AxonConfiguration configuration, String workflowId, WorkflowStatus status) {

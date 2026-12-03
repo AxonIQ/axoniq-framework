@@ -357,7 +357,7 @@ class WorkflowHibernationBaseAndHeadReviewProbeTest {
 
     private static boolean hibernationAvailable() {
         try {
-            Class.forName("io.axoniq.framework.workflow.runtime.execution.WorkflowEngineHibernationPasses");
+            Class.forName("io.axoniq.framework.workflow.runtime.execution.WorkflowEngineHibernationAccess");
             return true;
         } catch (ClassNotFoundException e) {
             return false;
@@ -367,7 +367,7 @@ class WorkflowHibernationBaseAndHeadReviewProbeTest {
     private void awaitHibernatedViaReflection(AxonConfiguration configuration, String workflowId) {
         var engine = engine(configuration);
         await().atMost(5, TimeUnit.SECONDS).pollInterval(Duration.ofMillis(50)).until(() -> {
-            Class.forName("io.axoniq.framework.workflow.runtime.execution.WorkflowEngineHibernationPasses")
+            Class.forName("io.axoniq.framework.workflow.runtime.execution.WorkflowEngineHibernationAccess")
                  .getMethod("runPass", WorkflowEngine.class)
                  .invoke(null, engine);
             return !inMemory(configuration, workflowId);

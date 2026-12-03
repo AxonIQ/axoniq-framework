@@ -30,7 +30,7 @@ import io.axoniq.framework.workflow.runtime.execution.PayloadPropertyWorkflowIdP
 import io.axoniq.framework.workflow.runtime.execution.WorkflowCancellationService;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowEngine;
 import io.axoniq.framework.workflow.runtime.execution.HibernationProbeBridge;
-import io.axoniq.framework.workflow.runtime.execution.WorkflowEngineHibernationPasses;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowEngineHibernationAccess;
 import io.axoniq.framework.workflow.runtime.execution.payload.GlobalOnlyPayloadReducer;
 import io.axoniq.framework.workflow.runtime.execution.payload.LocalOnlyPayloadReducer;
 import io.axoniq.framework.workflow.runtime.util.MetadataUtils;
@@ -131,7 +131,7 @@ class WorkflowConfigurerHibernationReviewProbeTest {
             var engine = engine(configuration);
             var until = System.nanoTime() + Duration.ofSeconds(20).toNanos();
             while (System.nanoTime() < until) {
-                WorkflowEngineHibernationPasses.runPass(engine);
+                WorkflowEngineHibernationAccess.runIdleScan(engine);
                 LockSupport.parkNanos(Duration.ofMillis(500).toNanos());
             }
 
@@ -206,7 +206,7 @@ class WorkflowConfigurerHibernationReviewProbeTest {
                              + " held but not running %s, hibernated %s",
                      row, recoveredIn, durableState(configuration, workflowId).workflowStatus(),
                      inMemory(configuration, workflowId), HibernationProbeBridge.isHeldButNotRunning(engine, workflowId),
-                     WorkflowEngineHibernationPasses.isHibernated(engine, workflowId));
+                     WorkflowEngineHibernationAccess.isHibernated(engine, workflowId));
             }
             await().atMost(10, TimeUnit.SECONDS).ignoreExceptions().until(() -> {
                 publish(configuration, "paid", "order-1", "");
@@ -334,7 +334,7 @@ class WorkflowConfigurerHibernationReviewProbeTest {
                              + "hibernated %s, context of the held execution [%s], claim releases %s",
                      workflowId, within, durableState(configuration, workflowId).workflowStatus(),
                      HibernationProbeBridge.isHeldButNotRunning(engine, workflowId),
-                     WorkflowEngineHibernationPasses.isHibernated(engine, workflowId),
+                     WorkflowEngineHibernationAccess.isHibernated(engine, workflowId),
                      HibernationProbeBridge.contextOf(engine, workflowId), claimReleases.get());
             }
         }
@@ -361,7 +361,7 @@ class WorkflowConfigurerHibernationReviewProbeTest {
             // then: A no longer keeps the workflows that segment 2 owns hibernated
             var engineA = engine(nodeA);
             assertThat(moved).as("moved %s of %s", moved, workflowIds)
-                             .noneMatch(workflowId -> WorkflowEngineHibernationPasses.isHibernated(engineA,
+                             .noneMatch(workflowId -> WorkflowEngineHibernationAccess.isHibernated(engineA,
                                                                                                     workflowId));
         }
 
@@ -665,7 +665,7 @@ class WorkflowConfigurerHibernationReviewProbeTest {
     private void awaitHibernated(AxonConfiguration configuration, String workflowId) {
         var engine = engine(configuration);
         await().atMost(5, TimeUnit.SECONDS).pollInterval(Duration.ofMillis(50)).until(() -> {
-            WorkflowEngineHibernationPasses.runPass(engine);
+            WorkflowEngineHibernationAccess.runIdleScan(engine);
             return !inMemory(configuration, workflowId);
         });
     }
@@ -676,7 +676,7 @@ class WorkflowConfigurerHibernationReviewProbeTest {
     private static void awaitStaysInMemory(AxonConfiguration configuration, String workflowId) {
         var engine = engine(configuration);
         await().during(Duration.ofSeconds(1)).atMost(3, TimeUnit.SECONDS).until(() -> {
-            WorkflowEngineHibernationPasses.runPass(engine);
+            WorkflowEngineHibernationAccess.runIdleScan(engine);
             return inMemory(configuration, workflowId);
         });
     }
@@ -700,7 +700,7 @@ class WorkflowConfigurerHibernationReviewProbeTest {
                .pollInterval(Duration.ofMillis(10))
                .until(() -> inMemory(configuration, workflowId));
         awaitHibernated(configuration, workflowId);
-        assertThat(WorkflowEngineHibernationPasses.isHibernated(engine(configuration), workflowId)).isTrue();
+        assertThat(WorkflowEngineHibernationAccess.isHibernated(engine(configuration), workflowId)).isTrue();
     }
 
     private void awaitWorkflowStatus(AxonConfiguration configuration, String workflowId, WorkflowStatus status) {
