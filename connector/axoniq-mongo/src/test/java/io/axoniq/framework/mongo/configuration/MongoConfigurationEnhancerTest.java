@@ -129,6 +129,40 @@ class MongoConfigurationEnhancerTest {
             // then
             assertThat(configuration.getComponent(TokenStore.class)).isSameAs(explicitTokenStore);
         }
+
+        @Test
+        void doesNotReplaceAnExplicitlyRegisteredInMemoryTokenStore() {
+            // given
+            TokenStore explicitTokenStore = new InMemoryTokenStore();
+            MessagingConfigurer configurer = MessagingConfigurer.create().componentRegistry(cr -> cr
+                    .registerComponent(MongoTemplate.class, c -> mongoTemplate)
+                    .registerComponent(MongoTransactionalExecutorProvider.class, c -> provider)
+                    .registerComponent(TokenStore.class, c -> explicitTokenStore)
+            );
+
+            // when
+            AxonConfiguration configuration = configurer.build();
+
+            // then
+            assertThat(configuration.getComponent(TokenStore.class)).isSameAs(explicitTokenStore);
+        }
+
+        @Test
+        void doesNotReplaceANamedInMemoryTokenStore() {
+            // given
+            TokenStore replayTokenStore = new InMemoryTokenStore();
+            MessagingConfigurer configurer = MessagingConfigurer.create().componentRegistry(cr -> cr
+                    .registerComponent(MongoTemplate.class, c -> mongoTemplate)
+                    .registerComponent(MongoTransactionalExecutorProvider.class, c -> provider)
+                    .registerComponent(TokenStore.class, "replayTokenStore", c -> replayTokenStore)
+            );
+
+            // when
+            AxonConfiguration configuration = configurer.build();
+
+            // then
+            assertThat(configuration.getComponent(TokenStore.class, "replayTokenStore")).isSameAs(replayTokenStore);
+        }
     }
 
     @Nested
