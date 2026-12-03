@@ -411,6 +411,17 @@ class MongoTokenStoreIT {
         }
 
         @Test
+        void readsAReplayTokenThatAxonFramework4Stored() {
+            // given a processor of Axon Framework 4 that was replaying, as its MongoTokenStore stored it
+            collection.insertOne(Document.parse(
+                    "{\"processorName\": \"replaying\", \"segment\": 0, \"mask\": 0, \"owner\": null, \"timestamp\": 1796305776384, \"token\": {\"$binary\": {\"base64\": \"eyJ0b2tlbkF0UmVzZXQiOnsiQGNsYXNzIjoib3JnLmF4b25mcmFtZXdvcmsuZXZlbnRoYW5kbGluZy5HbG9iYWxTZXF1ZW5jZVRyYWNraW5nVG9rZW4iLCJnbG9iYWxJbmRleCI6OX0sImN1cnJlbnRUb2tlbiI6eyJAY2xhc3MiOiJvcmcuYXhvbmZyYW1ld29yay5ldmVudGhhbmRsaW5nLkdsb2JhbFNlcXVlbmNlVHJhY2tpbmdUb2tlbiIsImdsb2JhbEluZGV4IjozfSwiY29udGV4dCI6bnVsbH0=\", \"subType\": \"00\"}}, \"tokenType\": \"org.axonframework.eventhandling.ReplayToken\"}"
+            ));
+
+            // when / then
+            assertThat(join(nodeA.fetchToken("replaying", 0, context))).isNotNull();
+        }
+
+        @Test
         void fetchingSegmentsWithoutMasksFails() {
             assertThatThrownBy(() -> join(nodeA.fetchSegments(PROCESSOR, context)))
                     .hasRootCauseInstanceOf(NullPointerException.class);
