@@ -326,6 +326,45 @@ class WorkflowHibernationReviewProbeTest {
             return field.get(target);
         }
 
+        /**
+         * Re-review of head bca365b928: the wake's own unit of work fails at commit, the way a transactional unit of
+         * work whose commit fails would. The wake started the workflow and forgot its hibernation before that commit.
+         */
+        @org.junit.jupiter.params.ParameterizedTest
+        @org.junit.jupiter.params.provider.ValueSource(strings = {"event", "deadline"})
+        void wakeWhoseUnitOfWorkFailsAtCommitStillCompletesTheWorkflow(String trigger) {
+            // given
+            hibernationInterval = 1500;
+            var configuration = start(true);
+            var engine = engine(configuration);
+            var kind = trigger.equals("event") ? "wait" : "sleep";
+            var workflowId = startWorkflow(configuration, kind, "order-1", trigger.equals("event") ? WAIT_STEP : SLEEP_STEP);
+            awaitHibernated(configuration, workflowId);
+            failNextWakeCommit.set(true);
+
+            // when
+            if (trigger.equals("event")) {
+                publish(configuration, "paid", "order-1", "");
+            }
+            await().atMost(10, TimeUnit.SECONDS).until(() -> !failNextWakeCommit.get());
+            var completed = false;
+            for (int i = 0; i < 80 && !completed; i++) {
+                LockSupport.parkNanos(Duration.ofMillis(100).toNanos());
+                completed = durableState(configuration, workflowId).workflowStatus() == WorkflowStatus.COMPLETED;
+            }
+
+            // then
+            var execution = engine.workflowExecutions().stream()
+                                  .filter(e -> e.workflowId().equals(workflowId)).findFirst();
+            System.out.println("PROBE wakeCommitFails trigger=" + trigger
+                                       + " completedWithin8s=" + completed
+                                       + " inMemory=" + execution.isPresent()
+                                       + " running=" + execution.map(WorkflowExecution::isRunning).orElse(null)
+                                       + " hibernated=" + WorkflowEngineHibernationAccess.isHibernated(engine, workflowId)
+                                       + " durableStatus=" + durableState(configuration, workflowId).workflowStatus());
+            assertThat(completed).as(trigger + " wake whose unit of work failed at commit").isTrue();
+        }
+
         /** P5: how many hibernated workflows one event wakes, by the kind of wait condition. */
         @org.junit.jupiter.params.ParameterizedTest
         @org.junit.jupiter.params.provider.ValueSource(strings = {"wait", "waitPredicate"})
@@ -509,6 +548,9 @@ class WorkflowHibernationReviewProbeTest {
                 .registerComponent(TokenStore.class, cfg -> tokenStore)
                 .registerComponent(io.axoniq.framework.workflow.runtime.execution.WorkflowScheduler.class,
                                    cfg -> scheduler)
+                .registerDecorator(org.axonframework.common.configuration.DecoratorDefinition
+                        .forType(org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory.class)
+                        .with((cfg, name, delegate) -> new FailingWakeCommitUnitOfWorkFactory(delegate)))
                 .registerModule(module));
         var configuration = configurer.build();
         configurations.add(configuration);
@@ -634,6 +676,32 @@ class WorkflowHibernationReviewProbeTest {
     }
 
     @SuppressWarnings("unchecked")
+    private final AtomicBoolean failNextWakeCommit = new AtomicBoolean();
+
+    /** Fails the commit of the next unit of work of a wake, once, when {@link #failNextWakeCommit} is set. */
+    private final class FailingWakeCommitUnitOfWorkFactory
+            implements org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory {
+
+        private final org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory delegate;
+
+        private FailingWakeCommitUnitOfWorkFactory(org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public org.axonframework.messaging.core.unitofwork.UnitOfWork create(
+                String identifier,
+                java.util.function.Function<org.axonframework.messaging.core.unitofwork.UnitOfWorkConfiguration,
+                        org.axonframework.messaging.core.unitofwork.UnitOfWorkConfiguration> customization) {
+            var unitOfWork = delegate.create(identifier, customization);
+            if (identifier.startsWith("wake-") && failNextWakeCommit.compareAndSet(true, false)) {
+                unitOfWork.onCommit(ctx -> CompletableFuture.failedFuture(
+                        new IllegalStateException("PROBE: the commit of the wake failed")));
+            }
+            return unitOfWork;
+        }
+    }
+
     private static EventSourcedWorkflowState durableState(AxonConfiguration configuration, String workflowId) {
         var repository = (Repository<String, EventSourcedWorkflowState>) configuration
                 .getComponents(Repository.class)
