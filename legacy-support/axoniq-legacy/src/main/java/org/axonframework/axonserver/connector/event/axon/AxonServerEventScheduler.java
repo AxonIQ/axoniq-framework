@@ -61,8 +61,8 @@ import static org.axonframework.common.BuilderUtils.*;
  * Axon Server serves scheduled events for aggregate-based contexts, and for DCB contexts from Axon Server 2026.1.3
  * on, where it appends a fired event without tags. Older versions reject each call for a DCB context.
  * <p>
- * This scheduler accepts calls only between {@link #start()} and {@link #shutdownDispatching()}. Registered as the
- * {@link EventScheduler} component, the configuration calls both in the
+ * This scheduler accepts calls only between {@link #start()} and {@link #shutdownDispatching()}. The
+ * {@link AxonServerEventSchedulerLifecycleConfigurationEnhancer} calls both in the
  * {@link Phase#OUTBOUND_EVENT_CONNECTORS} phase. With Spring Boot, the {@code axoniq-legacy} auto-configuration
  * registers it when Axon Server is used. Without Spring Boot, register it yourself:
  * <pre>{@code
