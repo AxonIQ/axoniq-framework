@@ -25,11 +25,13 @@ import io.axoniq.framework.workflow.runtime.api.manager.WorkflowManager;
 import io.axoniq.framework.workflow.runtime.association.Associations;
 import io.axoniq.framework.workflow.runtime.execution.AbstractWorkflowContext;
 import io.axoniq.framework.workflow.runtime.execution.DefaultEventNameCustomizer;
+import io.axoniq.framework.workflow.runtime.execution.DefaultWorkflowScheduler;
 import io.axoniq.framework.workflow.runtime.execution.EventSourcedWorkflowState;
 import io.axoniq.framework.workflow.runtime.execution.PayloadPropertyWorkflowIdProvider;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowCancellationService;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowEngine;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowEngineHibernationAccess;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowScheduler;
 import io.axoniq.framework.workflow.runtime.execution.payload.GlobalOnlyPayloadReducer;
 import io.axoniq.framework.workflow.runtime.execution.payload.LocalOnlyPayloadReducer;
 import io.axoniq.framework.workflow.runtime.util.MetadataUtils;
@@ -61,6 +63,7 @@ import org.axonframework.modelling.repository.Repository;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.*;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -70,6 +73,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -104,6 +108,8 @@ class WorkflowConfigurerHibernationTest {
     private long hibernationInterval;
     // Whether the next configuration tracks workflow history.
     private boolean history = true;
+    // The scheduler of the next configuration; null keeps the default.
+    private @Nullable GatedScheduler scheduler;
     private final CountDownLatch chargeDone = new CountDownLatch(1);
     private final AtomicInteger flakyChargeAttempts = new AtomicInteger();
 
@@ -113,6 +119,9 @@ class WorkflowConfigurerHibernationTest {
         storageEngine.releaseHeldStart();
         storageEngine.releaseHeldSourcing();
         configurations.forEach(AxonConfiguration::shutdown);
+        if (scheduler != null) {
+            scheduler.shutdown();
+        }
     }
 
     @Nested
@@ -221,6 +230,36 @@ class WorkflowConfigurerHibernationTest {
 
             // then
             awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED);
+        }
+
+        @Test
+        void isForgottenByASegmentReleaseWhileItsFailedWakeIsRetried() throws InterruptedException {
+            // given: a sleep of 2 seconds, and an event store that cannot be read when the deadline expires, so the
+            // wake fails and schedules its retry, which the scheduler holds
+            scheduler = new GatedScheduler();
+            var configuration = start(true);
+            var engine = engine(configuration);
+            var workflowId = startWorkflow(configuration, "sleep", "order-1", SLEEP_STEP);
+            awaitHibernated(configuration, workflowId);
+            scheduler.holdRetryWake();
+            storageEngine.failSourcing(true);
+            assertThat(scheduler.awaitHeldRetryWake()).isTrue();
+
+            // when: a release of the segments waits for the workflow while its retry is scheduled
+            var release = Thread.ofPlatform().start(() -> IntStream.range(0, SEGMENT_COUNT).forEach(
+                    segmentId -> WorkflowEngineHibernationAccess.startReleaseOf(
+                            engine, new Segment(segmentId, SEGMENT_COUNT - 1)
+                    )
+            ));
+            await().atMost(5, TimeUnit.SECONDS).until(() -> Set.of(Thread.State.WAITING,
+                                                                  Thread.State.TIMED_WAITING,
+                                                                  Thread.State.BLOCKED)
+                                                           .contains(release.getState()));
+            scheduler.releaseHeldRetryWake();
+            await().atMost(5, TimeUnit.SECONDS).until(() -> !release.isAlive());
+
+            // then: a node that no longer holds its segment keeps nothing of it
+            assertThat(WorkflowEngineHibernationAccess.isHibernated(engine, workflowId)).isFalse();
         }
 
         @Test
@@ -806,6 +845,10 @@ class WorkflowConfigurerHibernationTest {
                 .registerComponent(EventStorageEngine.class, cfg -> storageEngine)
                 .registerComponent(TokenStore.class, cfg -> tokenStore)
                 .registerModule(module));
+        var gatedScheduler = scheduler;
+        if (gatedScheduler != null) {
+            configurer.componentRegistry(cr -> cr.registerComponent(WorkflowScheduler.class, cfg -> gatedScheduler));
+        }
         var configuration = configurer.build();
         configurations.add(configuration);
         configuration.start();
@@ -1082,6 +1125,51 @@ class WorkflowConfigurerHibernationTest {
         @Override
         public void describeTo(ComponentDescriptor descriptor) {
             descriptor.describeWrapperOf(delegate);
+        }
+    }
+
+    /**
+     * Delegates to a {@link DefaultWorkflowScheduler}. While told to, it holds the next timer that the retry of a
+     * failed wake schedules until released, so the retry keeps the lock of its workflow meanwhile.
+     */
+    private static final class GatedScheduler implements WorkflowScheduler {
+
+        private final ScheduledThreadPoolExecutor timerExecutor = new ScheduledThreadPoolExecutor(1);
+        private final WorkflowScheduler delegate = new DefaultWorkflowScheduler(Clock.systemUTC(), timerExecutor);
+        private final CountDownLatch retryWakeHeld = new CountDownLatch(1);
+        private final CountDownLatch retryWakeReleased = new CountDownLatch(1);
+        private volatile boolean holdRetryWake;
+
+        private void holdRetryWake() {
+            holdRetryWake = true;
+        }
+
+        private boolean awaitHeldRetryWake() throws InterruptedException {
+            return retryWakeHeld.await(10, TimeUnit.SECONDS);
+        }
+
+        private void releaseHeldRetryWake() {
+            retryWakeReleased.countDown();
+        }
+
+        private void shutdown() {
+            releaseHeldRetryWake();
+            timerExecutor.shutdownNow();
+        }
+
+        @Override
+        public ScheduledTask schedule(Instant deadline) {
+            if (holdRetryWake && StackWalker.getInstance().walk(
+                    frames -> frames.anyMatch(frame -> frame.getMethodName().equals("retryWake")))) {
+                holdRetryWake = false;
+                retryWakeHeld.countDown();
+                try {
+                    retryWakeReleased.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            return delegate.schedule(deadline);
         }
     }
 

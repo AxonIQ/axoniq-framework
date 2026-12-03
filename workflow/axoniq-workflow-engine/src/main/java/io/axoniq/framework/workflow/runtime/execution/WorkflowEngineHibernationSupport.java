@@ -226,8 +226,7 @@ final class WorkflowEngineHibernationSupport {
     }
 
     /**
-     * Whether the given workflow is hibernated here, so its waits stay in the {@link WaitAssociationIndex} and a new
-     * start with its id is a duplicate.
+     * Whether the given workflow is hibernated here, so a new start with its id is a duplicate.
      *
      * @param workflowId the identifier of the workflow
      * @return {@code true} when the workflow is hibernated here
@@ -521,7 +520,7 @@ final class WorkflowEngineHibernationSupport {
      */
     private void recordHibernation(String workflowId, @Nullable Segment segment, Instant wakesAt) {
         var timer = scheduler.schedule(wakesAt);
-        addHibernation(workflowId, new Hibernation(segment, timer, null));
+        addHibernation(workflowId, new Hibernation(segment, timer));
         cancellationService.register(workflowId,
                                      new HibernatedWorkflowCancellation(workflowId, this, cancellationService));
         timer.completion().thenCompose(ignored -> wakeAsync(workflowId, restored -> {
@@ -578,12 +577,13 @@ final class WorkflowEngineHibernationSupport {
     /**
      * Wakes a hibernated workflow on a wake thread, for a queued event, its deadline or a cancellation request. A wake
      * that the wake executor rejects, or that fails with more than a {@link RuntimeException}, is logged and
-     * {@link #retryWake(String, Throwable) tried again}, so the workflow never stays hibernated with a timer that
-     * already fired.
+     * {@link #retryWake(String, Hibernation, Throwable) tried again}, so the workflow never stays hibernated with a
+     * timer that already fired.
      *
      * @return a future completing once the wake ran, or was found unnecessary
      */
     private CompletableFuture<Void> wakeAsync(String workflowId, Consumer<WorkflowExecution> beforeStart) {
+        var hibernation = hibernations.get(workflowId);
         CompletableFuture<Void> wake;
         try {
             wake = CompletableFuture.runAsync(() -> wakeDetached(workflowId, beforeStart), wakeExecutor);
@@ -591,8 +591,8 @@ final class WorkflowEngineHibernationSupport {
             wake = CompletableFuture.failedFuture(e);
         }
         return wake.whenComplete((ignored, failure) -> {
-            if (failure != null) {
-                retryWake(workflowId, failure);
+            if (failure != null && hibernation != null) {
+                retryWake(workflowId, hibernation, failure);
             }
         });
     }
@@ -628,7 +628,7 @@ final class WorkflowEngineHibernationSupport {
                              .orTimeout(restoreTimeout.get().toMillis(), TimeUnit.MILLISECONDS)
                              .join();
         } catch (RuntimeException e) {
-            retryWake(workflowId, e);
+            retryWake(workflowId, hibernation, e);
         }
     }
 
@@ -662,29 +662,27 @@ final class WorkflowEngineHibernationSupport {
     }
 
     /**
-     * Replaces the timer of a hibernated workflow whose wake failed with one that wakes it again, unless it was woken
-     * or dropped meanwhile. The first retry comes after 1 second, and each next one after twice the wait before it, up
-     * to one hibernation interval. A short outage of the event store then delays the workflow by seconds, while a long
-     * one costs at most 1 load per interval.
+     * Replaces the timer of the given hibernation, whose wake failed, with one that wakes the workflow again. Does
+     * nothing when that hibernation ended meanwhile: the workflow woke, was dropped, or hibernated again with a timer
+     * of its own. The first retry comes after 1 second, and each next one after twice the wait before it, up to one
+     * hibernation interval. A short outage of the event store then delays the workflow by seconds, while a long one
+     * costs at most 1 load per interval.
      */
-    private void retryWake(String workflowId, Throwable failure) {
+    private void retryWake(String workflowId, Hibernation failed, Throwable failure) {
         if (!running) {
             return;
         }
         try (var ignored = lockFactory.obtainLock(workflowId)) {
-            var current = hibernations.get(workflowId);
-            if (current == null) {
+            if (hibernations.get(workflowId) != failed) {
                 return;
             }
-            var delay = current.retryDelay() == null ? FIRST_RETRY_DELAY : current.retryDelay().multipliedBy(2);
+            var delay = failed.retryDelay() == null ? FIRST_RETRY_DELAY : failed.retryDelay().multipliedBy(2);
             if (delay.compareTo(interval) > 0) {
                 delay = interval;
             }
             logger.warn("Could not wake hibernated workflow [{}]. Trying again in {}.", workflowId, delay, failure);
-            var retry = scheduler.schedule(clock.instant().plus(delay));
-            current.wakeTimer().cancel();
-            hibernations.put(workflowId, new Hibernation(current.segment(), retry, delay));
-            retry.completion().thenCompose(retried -> wakeAsync(workflowId, restored -> {
+            failed.retryAfter(delay, scheduler.schedule(clock.instant().plus(delay)));
+            failed.wakeTimer().completion().thenCompose(retried -> wakeAsync(workflowId, restored -> {
             }));
         }
     }
@@ -746,15 +744,51 @@ final class WorkflowEngineHibernationSupport {
     }
 
     /**
-     * The hibernation of a workflow that left memory at a safe point.
-     *
-     * @param segment    the segment that owns it, or {@code null} outside a segmented processor
-     * @param wakeTimer  the timer that wakes it at its nearest deadline, or for the retry of a failed wake
-     * @param retryDelay the wait before the retry of its last failed wake, or {@code null} when no wake failed yet
+     * The hibernation of a workflow that left memory at a safe point. It is compared by identity and keeps it until
+     * the workflow wakes or is dropped: the retry of a failed wake only replaces its timer, and a later hibernation of
+     * the same workflow is another one. So a drop or a retry that read it earlier still tells it apart from a later
+     * one. Its timer and retry delay change under the lock of the workflow, and are read under that lock.
      */
-    private record Hibernation(@Nullable Segment segment,
-                               WorkflowScheduler.ScheduledTask wakeTimer,
-                               @Nullable Duration retryDelay) {
+    private static final class Hibernation {
+
+        private final @Nullable Segment segment;
+        private WorkflowScheduler.ScheduledTask wakeTimer;
+        private @Nullable Duration retryDelay;
+
+        /**
+         * Creates the hibernation of a workflow.
+         *
+         * @param segment   the segment that owns the workflow, or {@code null} outside a segmented processor
+         * @param wakeTimer the timer that wakes the workflow at its nearest deadline
+         */
+        private Hibernation(@Nullable Segment segment, WorkflowScheduler.ScheduledTask wakeTimer) {
+            this.segment = segment;
+            this.wakeTimer = wakeTimer;
+        }
+
+        private @Nullable Segment segment() {
+            return segment;
+        }
+
+        private WorkflowScheduler.ScheduledTask wakeTimer() {
+            return wakeTimer;
+        }
+
+        /**
+         * Returns the wait before the retry of the last failed wake, or {@code null} when no wake failed yet.
+         */
+        private @Nullable Duration retryDelay() {
+            return retryDelay;
+        }
+
+        /**
+         * Replaces the timer with the given one of a retry, which comes after the given delay.
+         */
+        private void retryAfter(Duration delay, WorkflowScheduler.ScheduledTask retryTimer) {
+            wakeTimer.cancel();
+            wakeTimer = retryTimer;
+            retryDelay = delay;
+        }
     }
 
     /**

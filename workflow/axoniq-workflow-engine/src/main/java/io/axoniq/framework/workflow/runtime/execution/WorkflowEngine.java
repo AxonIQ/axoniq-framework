@@ -495,13 +495,12 @@ public class WorkflowEngine implements
 
     /**
      * Whether the waits of the given workflow belong in the {@link WaitAssociationIndex}: it runs in this engine and
-     * has not reached a terminal status, or it is hibernated here.
+     * has not reached a terminal status.
      */
     private boolean tracksWaitsOf(String workflowId) {
-        return (hibernation != null && hibernation.isHibernated(workflowId))
-                || workflowExecutionRepository.findById(workflowId)
-                                              .filter(execution -> !execution.state().workflowStatus().isTerminal())
-                                              .isPresent();
+        return workflowExecutionRepository.findById(workflowId)
+                                          .filter(execution -> !execution.state().workflowStatus().isTerminal())
+                                          .isPresent();
     }
 
     /**
