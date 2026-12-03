@@ -228,7 +228,8 @@ final class WorkflowEngineHibernationSupport {
     }
 
     /**
-     * Whether the given workflow is hibernated here, so its waits stay in the {@link WaitAssociationIndex}.
+     * Whether the given workflow is hibernated here, so its waits stay in the {@link WaitAssociationIndex} and a new
+     * start with its id is a duplicate.
      *
      * @param workflowId the identifier of the workflow
      * @return {@code true} when the workflow is hibernated here
@@ -249,18 +250,6 @@ final class WorkflowEngineHibernationSupport {
         return queuedEvents.keySet()
                            .stream()
                            .anyMatch(workflowId -> WorkflowSegmentOwnership.ownedBy(segment, workflowId));
-    }
-
-    /**
-     * Whether a start for the given workflow id is a duplicate of a live workflow, hibernated or in memory. The
-     * execution is read once more after the hibernated workflows: a wake adds the execution before it forgets the
-     * hibernated workflow, so a workflow woken meanwhile is still seen.
-     *
-     * @param workflowId the identifier the start would create
-     * @return {@code true} when the start is a duplicate and must be ignored
-     */
-    boolean isDuplicateStart(String workflowId) {
-        return hibernations.containsKey(workflowId) || repository.findById(workflowId).isPresent();
     }
 
     /**

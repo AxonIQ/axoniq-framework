@@ -318,7 +318,7 @@ public class WorkflowEngine implements
             if (workflowId == null) {
                 return;
             }
-            if (hibernation != null && hibernation.isDuplicateStart(workflowId)) {
+            if (isDuplicateOfHibernated(workflowId)) {
                 logger.warn("A workflow with id '{}' is already running; ignoring the new start request. Workflow ids "
                                     + "MUST be unique, so the start is treated as a duplicate.", workflowId);
                 return;
@@ -342,6 +342,18 @@ public class WorkflowEngine implements
             }
         });
         return created;
+    }
+
+    /**
+     * Whether a start for the given workflow id is a duplicate of a hibernated workflow. A duplicate of a workflow in
+     * memory is already rejected by {@link NewWorkflowInstanceRouting#resolveWorkflowIdForNewInstance}. The repository
+     * is read once more after the hibernated workflows: a wake adds the execution before it forgets the hibernated
+     * workflow, so a workflow woken meanwhile is still seen.
+     */
+    private boolean isDuplicateOfHibernated(String workflowId) {
+        return hibernation != null
+                && (hibernation.isHibernated(workflowId)
+                || workflowExecutionRepository.findById(workflowId).isPresent());
     }
 
     @Override
