@@ -260,7 +260,7 @@
             <plugin>
                 <groupId>org.codehaus.mojo</groupId>
                 <artifactId>flatten-maven-plugin</artifactId>
-                <version>1.9.0</version>
+                <version>1.10.0</version>
                 <configuration>
                     <updatePomFile>true</updatePomFile>
                     <flattenMode>resolveCiFriendliesOnly</flattenMode>
@@ -495,7 +495,7 @@
                 <dependency>
                     <groupId>com.github.kagkarlsson</groupId>
                     <artifactId>db-scheduler</artifactId>
-                    <version>17.0.0</version>
+                    <version>17.2.0</version>
                 </dependency>
                 <dependency>
                     <groupId>org.hibernate.orm</groupId>
