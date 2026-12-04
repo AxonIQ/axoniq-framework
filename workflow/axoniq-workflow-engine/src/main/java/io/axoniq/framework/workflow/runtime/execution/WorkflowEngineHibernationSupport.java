@@ -9,7 +9,6 @@ package io.axoniq.framework.workflow.runtime.execution;
 
 import io.axoniq.framework.workflow.dsl.api.StepWaitInfo;
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowExecution;
-import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowExecution.CheckpointWorkStateListener;
 import org.axonframework.common.lock.LockFactory;
 import org.axonframework.common.lock.PessimisticLockFactory;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
@@ -45,11 +44,14 @@ import java.util.function.Supplier;
  * deadline leaves memory, and is restored from the event store when that event arrives or that deadline expires.
  * <p>
  * Residency follows the execution repository: a workflow is in memory while the {@link WorkflowExecutionRepository}
- * holds its execution. A lock per
- * workflow id, from a {@link PessimisticLockFactory}, keeps hibernation, event delivery, cancellation and wakes of one
- * workflow apart, so an event or a cancellation either reaches the execution in memory or finds the workflow
- * hibernated, never neither. The execution itself only reports whether it is at a safe point, through its
+ * holds its execution. A lock per workflow id, from a {@link PessimisticLockFactory}, keeps hibernation, event delivery
+ * and wakes of one workflow apart, so an event either reaches the execution in memory or finds the workflow hibernated,
+ * never neither. The execution itself only reports whether it is at a safe point, through its
  * {@link WorkflowExecutionHibernationSupport}.
+ * <p>
+ * A cancellation takes no lock. Hibernation registers a stand-in {@link WorkflowCancellation} in place of the
+ * execution's, which closes the execution's: a request that still reaches it fails, and a repeated request reaches the
+ * stand-in.
  * <p>
  * Every hibernation interval, an idle scan asks the running executions in memory to hibernate. A hibernated workflow keeps a
  * timer for its nearest deadline and a stand-in {@link WorkflowCancellation}, and its wait association rows stay in the
@@ -312,43 +314,6 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
     }
 
     /**
-     * Decorates the cancellation of the given execution, so a request runs against the execution only while it is in
-     * memory. A request that arrives after the execution hibernated goes to the registration that replaced it: the
-     * stand-in of the hibernated workflow, or the cancellation of the restored execution.
-     *
-     * @param execution    the execution the cancellation belongs to
-     * @param cancellation the cancellation of the execution
-     * @return the cancellation to register for the workflow
-     */
-    @Override
-    public WorkflowCancellation decorate(WorkflowExecution execution, WorkflowCancellation cancellation) {
-        return new HibernationAwareWorkflowCancellation(execution, cancellation, this, cancellationService);
-    }
-
-    /**
-     * Runs the given request under the lock of the execution's workflow while the given execution is the one in
-     * memory, so it cannot hibernate meanwhile. Also runs it when the workflow left the engine without hibernating,
-     * because it ended or its segment was released.
-     *
-     * @param execution the execution the request is for
-     * @param request   the request to run against the execution
-     * @param <T>       the result type of the request
-     * @return the result of the request, or {@code null} when the workflow hibernated or another execution replaced
-     * the given one, so the request belongs to the registration that replaced it
-     */
-    <T> @Nullable CompletableFuture<T> runWhileInMemory(WorkflowExecution execution,
-                                                         Supplier<CompletableFuture<T>> request) {
-        var workflowId = execution.workflowId();
-        try (var ignored = lockFactory.obtainLock(workflowId)) {
-            var inMemory = repository.findById(workflowId).orElse(null);
-            if (inMemory == execution || (inMemory == null && !hibernations.containsKey(workflowId))) {
-                return request.get();
-            }
-        }
-        return null;
-    }
-
-    /**
      * Wakes the given hibernated workflow and runs the given request once the restored execution is ready for it: as
      * a task of the execution, queued before its body starts. When another wake restored the workflow first, the
      * request is queued on that execution, and when the workflow ended elsewhere, it runs at once.
@@ -388,34 +353,6 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
         return result;
     }
 
-    /**
-     * Decorates a checkpoint listener of the given execution, so only the execution in memory reports its checkpoint
-     * work. An execution that hibernated keeps unwinding for a moment, and must not mark the workflow safe or unsafe
-     * on behalf of the restored one.
-     *
-     * @param execution the execution the listener belongs to
-     * @param listener  the listener of the checkpoint work index
-     * @return the listener to register on the execution
-     */
-    @Override
-    public CheckpointWorkStateListener decorate(WorkflowExecution execution, CheckpointWorkStateListener listener) {
-        return new CheckpointWorkStateListener() {
-            @Override
-            public void onMarkedUnsafe() {
-                if (isInMemory(execution)) {
-                    listener.onMarkedUnsafe();
-                }
-            }
-
-            @Override
-            public void onMarkedSafe() {
-                if (isInMemory(execution)) {
-                    listener.onMarkedSafe();
-                }
-            }
-        };
-    }
-
     private void scheduleNextIdleScan() {
         if (!running) {
             return;
@@ -443,8 +380,8 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
 
     /**
      * Records the given execution as hibernated and removes it from memory, when it is at a safe point. Runs on the
-     * workflow thread, under the lock of the workflow, so no event or cancellation can reach the execution between the
-     * safe point check and its removal.
+     * workflow thread, under the lock of the workflow, so no event can reach the execution between the safe point
+     * check and its removal.
      *
      * @return {@code false}, keeping the workflow in memory, when it is not at a safe point, or when one of its waits
      * has no readable timeout, because nothing could wake that wait again
@@ -475,7 +412,7 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
                 recordHibernation(workflowId, segment, deadline.get());
             }
             repository.remove(workflowId);
-            checkpointWorkIndex.markSafe(workflowId);
+            checkpointWorkIndex.unregister(workflowId);
             logger.debug("Workflow [{}] hibernated until an awaited event or its deadline at {}.",
                          workflowId, deadline.get());
             return true;

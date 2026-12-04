@@ -11,6 +11,7 @@ import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowExecut
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowExecution.CheckpointWorkStateListener;
 import org.axonframework.common.annotation.Internal;
 
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
@@ -25,6 +26,7 @@ import java.util.function.Consumer;
 @Internal final class UnsafeCheckpointWorkIndex {
 
     private final Set<String> unsafeWorkflowIds = ConcurrentHashMap.newKeySet();
+    private final Map<String, CheckpointWorkStateListener> listeners = new ConcurrentHashMap<>();
 
     boolean hasUnsafeCheckpointWork() {
         return !unsafeWorkflowIds.isEmpty();
@@ -44,26 +46,47 @@ import java.util.function.Consumer;
 
     /**
      * Registers a workflow as a source of checkpoint-work state transitions.
+     * <p>
+     * Only the latest registration of a workflow reports. An execution that left the engine, or was replaced by
+     * another execution of the same workflow, may still report while it stops, and those reports are ignored.
      *
      * @param workflowId        identifier of the workflow whose checkpoint-work state is indexed
      * @param listenerRegistrar operation that installs the state listener on the workflow execution
      */
     void register(String workflowId,
                   Consumer<CheckpointWorkStateListener> listenerRegistrar) {
-        listenerRegistrar.accept(new CheckpointWorkStateListener() {
+        var listener = new CheckpointWorkStateListener() {
             @Override
             public void onMarkedUnsafe() {
-                markUnsafe(workflowId);
+                if (listeners.get(workflowId) == this) {
+                    markUnsafe(workflowId);
+                }
             }
 
             @Override
             public void onMarkedSafe() {
-                markSafe(workflowId);
+                if (listeners.get(workflowId) == this) {
+                    markSafe(workflowId);
+                }
             }
-        });
+        };
+        listeners.put(workflowId, listener);
+        listenerRegistrar.accept(listener);
+    }
+
+    /**
+     * Stops indexing the given workflow, because its execution left the engine. Later reports of that execution are
+     * ignored.
+     *
+     * @param workflowId identifier of the workflow whose execution left the engine
+     */
+    void unregister(String workflowId) {
+        listeners.remove(workflowId);
+        markSafe(workflowId);
     }
 
     void clear() {
+        listeners.clear();
         unsafeWorkflowIds.clear();
     }
 }

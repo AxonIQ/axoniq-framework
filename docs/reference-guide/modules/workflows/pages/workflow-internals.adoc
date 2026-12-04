@@ -48,7 +48,10 @@ The workflow wakes up when one of these happens:
 * a step or workflow cancellation is requested for it.
 
 The engine then loads the workflow from the event store and replays its history to the point where it waited.
-A lock per workflow keeps a wake, an event and a cancellation of the same workflow apart, so none of them gets lost while the workflow leaves memory.
+A lock per workflow keeps a wake and an event of the same workflow apart, so no event gets lost while the workflow leaves memory.
+
+A cancellation request that reaches the workflow at the moment it leaves memory fails with a `CancellationException`.
+Request the cancellation again: the repeated request wakes the workflow.
 
 === Restarts and segment claims
 
@@ -59,5 +62,4 @@ A workflow does not hibernate while its segment is being released.
 The next claim of the segment, on any node, replays every unfinished workflow of the segment, also the ones that were hibernated.
 The next idle scan sends the idle ones out of memory again, at the same wait.
 
-A segment split or merge replaces segments without releasing them.
-The claim of a new segment first forgets the hibernated workflows it owns that were kept for the old segment, and then restores them.
+A segment split or merge releases the segment first, so it forgets the hibernated workflows of that segment like any other release.

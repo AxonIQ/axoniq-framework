@@ -722,7 +722,7 @@ public class WorkflowEngine implements
         var terminal = owned.and(execution -> execution.state().workflowStatus().isTerminal());
         var terminalExecutions = workflowExecutionRepository.findAll(terminal);
         workflowExecutionRepository.removeAll(terminal);
-        terminalExecutions.forEach(execution -> checkpointWorkIndex.markSafe(execution.workflowId()));
+        terminalExecutions.forEach(execution -> checkpointWorkIndex.unregister(execution.workflowId()));
         var executionsToStart = workflowExecutionRepository.findAll(owned.and(execution -> !execution.isRunning()));
         if (executionsToStart.isEmpty()) {
             logger.debug("No restored workflow executions require startup {}.", phase);
@@ -767,11 +767,7 @@ public class WorkflowEngine implements
 
     private void registerCancellation(WorkflowExecution execution) {
         if (execution instanceof WorkflowCancellationProvider provider) {
-            var cancellation = provider.workflowCancellation();
-            workflowCancellationService.register(
-                    execution.workflowId(),
-                    hibernationSupport.decorate(execution, cancellation)
-            );
+            workflowCancellationService.register(execution.workflowId(), provider.workflowCancellation());
         } else {
             throw new IllegalStateException(
                     "Provided workflow execution {} does not implement WorkflowCancellationProvider, but the cancellation was registered.".formatted(
@@ -784,12 +780,7 @@ public class WorkflowEngine implements
      * enabled.
      */
     private void registerCheckpointWork(WorkflowExecution execution) {
-        checkpointWorkIndex.register(
-                execution.workflowId(),
-                listener -> execution.registerCheckpointWorkStateListener(
-                        hibernationSupport.decorate(execution, listener)
-                )
-        );
+        checkpointWorkIndex.register(execution.workflowId(), execution::registerCheckpointWorkStateListener);
         hibernationSupport.allow(execution);
     }
 
@@ -799,7 +790,7 @@ public class WorkflowEngine implements
     private void removeExecution(String workflowId) {
         workflowExecutionRepository.remove(workflowId);
         workflowCancellationService.unregister(workflowId);
-        checkpointWorkIndex.markSafe(workflowId);
+        checkpointWorkIndex.unregister(workflowId);
     }
 
     /**

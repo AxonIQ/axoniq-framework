@@ -76,7 +76,7 @@ class WorkflowCancellationServiceTest {
     }
 
     @Test
-    void unregisterAndClearAbortUnconsumedWorkflowCancellationRequests() {
+    void unregisterAndClearCloseTheirCancellationCoordinators() {
         var service = new WorkflowCancellationService();
         var firstCancellation = mock(WorkflowCancellation.Request.class);
         var secondCancellation = mock(WorkflowCancellation.Request.class);
@@ -86,8 +86,8 @@ class WorkflowCancellationServiceTest {
         service.unregister("first");
         service.clear();
 
-        verify(firstCancellation).abortPendingWorkflowCancellation(any(CancellationException.class));
-        verify(secondCancellation).abortPendingWorkflowCancellation(any(CancellationException.class));
+        verify(firstCancellation).close(any(CancellationException.class));
+        verify(secondCancellation).close(any(CancellationException.class));
     }
 
     @Test

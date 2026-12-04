@@ -36,22 +36,26 @@ public final class WorkflowCancellationService implements DescribableComponent {
 
     private final ConcurrentHashMap<String, WorkflowCancellation> cancellations = new ConcurrentHashMap<>();
 
-    private static void abortPendingWorkflowCancellation(@Nullable WorkflowCancellation cancellation,
-                                                         String reason) {
+    private static void close(@Nullable WorkflowCancellation cancellation, String reason) {
         if (cancellation instanceof WorkflowCancellation.Request request) {
-            request.abortPendingWorkflowCancellation(new CancellationException(reason));
+            request.close(new CancellationException(reason));
         }
     }
 
     /**
-     * Registers the cancellation coordinator for a live workflow.
+     * Registers the cancellation coordinator for a live workflow. A coordinator it replaces is closed, so a request
+     * that still reaches the replaced one fails instead of waiting for an execution that left. The caller may request
+     * the cancellation again, which reaches the given coordinator.
      *
      * @param workflowId   identifier of the live workflow
      * @param cancellation cancellation coordinator to register
      */
     void register(String workflowId, WorkflowCancellation cancellation) {
-        cancellations.put(Objects.requireNonNull(workflowId, "Workflow id is mandatory"),
-                          Objects.requireNonNull(cancellation, "Workflow cancellation is mandatory"));
+        var replaced = cancellations.put(Objects.requireNonNull(workflowId, "Workflow id is mandatory"),
+                                         Objects.requireNonNull(cancellation, "Workflow cancellation is mandatory"));
+        if (replaced != cancellation) {
+            close(replaced, "Workflow execution was replaced before cancellation was performed; request it again");
+        }
     }
 
     /**
@@ -61,15 +65,14 @@ public final class WorkflowCancellationService implements DescribableComponent {
      */
     void unregister(String workflowId) {
         var cancellation = cancellations.remove(Objects.requireNonNull(workflowId, "Workflow id is mandatory"));
-        abortPendingWorkflowCancellation(cancellation,
-                                         "Workflow execution completed before cancellation was performed");
+        close(cancellation, "Workflow execution completed before cancellation was performed");
     }
 
     /**
      * Removes every registered workflow cancellation coordinator.
      */
     void clear() {
-        cancellations.values().forEach(cancellation -> abortPendingWorkflowCancellation(
+        cancellations.values().forEach(cancellation -> close(
                 cancellation, "Workflow engine shut down before cancellation was performed"));
         cancellations.clear();
     }

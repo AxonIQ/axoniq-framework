@@ -8,7 +8,6 @@
 package io.axoniq.framework.workflow.runtime.execution;
 
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowExecution;
-import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowExecution.CheckpointWorkStateListener;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowEngineHibernationSupport.SegmentClaim;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.eventhandling.EventMessage;
@@ -17,8 +16,8 @@ import org.axonframework.messaging.eventhandling.processing.streaming.segmenting
 import java.util.Objects;
 
 /**
- * The hooks a {@link WorkflowEngine} hands its events, executions, cancellations, checkpoint listeners and segment
- * claims to, so hibernation stays out of the engine itself.
+ * The hooks a {@link WorkflowEngine} hands its events, executions and segment claims to, so hibernation stays out of
+ * the engine itself.
  * <p>
  * The engine uses a {@link WorkflowEngineHibernationSupport} when the hibernation setting of the workflow module is
  * enabled, and {@link #disabled(WorkflowExecutionRepository)} otherwise, which keeps every workflow in memory. So the
@@ -108,26 +107,8 @@ sealed interface WorkflowEngineHibernation
     void release(Segment segment);
 
     /**
-     * Decorates the cancellation of the given execution before the engine registers it.
-     *
-     * @param execution    the execution the cancellation belongs to
-     * @param cancellation the cancellation of the execution
-     * @return the cancellation to register for the workflow
-     */
-    WorkflowCancellation decorate(WorkflowExecution execution, WorkflowCancellation cancellation);
-
-    /**
-     * Decorates a checkpoint listener of the given execution before the engine registers it.
-     *
-     * @param execution the execution the listener belongs to
-     * @param listener  the listener of the checkpoint work index
-     * @return the listener to register on the execution
-     */
-    CheckpointWorkStateListener decorate(WorkflowExecution execution, CheckpointWorkStateListener listener);
-
-    /**
-     * The hooks of an engine without hibernation. Delivers each event to the execution in memory and leaves
-     * cancellations and checkpoint listeners as they are.
+     * The hooks of an engine without hibernation. Delivers each event to the execution in memory and does nothing
+     * else.
      *
      * @param repository the repository of the engine's executions
      */
@@ -182,16 +163,6 @@ sealed interface WorkflowEngineHibernation
 
         @Override
         public void release(Segment segment) {
-        }
-
-        @Override
-        public WorkflowCancellation decorate(WorkflowExecution execution, WorkflowCancellation cancellation) {
-            return cancellation;
-        }
-
-        @Override
-        public CheckpointWorkStateListener decorate(WorkflowExecution execution, CheckpointWorkStateListener listener) {
-            return listener;
         }
     }
 }
