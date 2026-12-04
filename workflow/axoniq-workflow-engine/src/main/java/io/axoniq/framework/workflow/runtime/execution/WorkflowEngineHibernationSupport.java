@@ -69,7 +69,7 @@ import java.util.function.Supplier;
  * @author Stefan Dragisic
  * @since 5.5.0
  */
-final class WorkflowEngineHibernationSupport {
+final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernation {
 
     private static final Logger logger = LoggerFactory.getLogger(WorkflowEngineHibernationSupport.class);
     // The lock that keeps a hibernation and the completion of a claim apart from a release of the same segment. Taken
@@ -144,7 +144,8 @@ final class WorkflowEngineHibernationSupport {
     /**
      * Starts the idle scans.
      */
-    void start() {
+    @Override
+    public void start() {
         running = true;
         scheduleNextIdleScan();
     }
@@ -152,7 +153,8 @@ final class WorkflowEngineHibernationSupport {
     /**
      * Stops the idle scans and forgets every hibernated workflow. An idle scan that is running finishes.
      */
-    void stop() {
+    @Override
+    public void stop() {
         running = false;
         var scan = nextIdleScan;
         if (scan != null) {
@@ -182,7 +184,8 @@ final class WorkflowEngineHibernationSupport {
      *
      * @param execution the execution that may hibernate from now on
      */
-    void allow(WorkflowExecution execution) {
+    @Override
+    public void allow(WorkflowExecution execution) {
         if (execution instanceof WorkflowHibernationProvider provider) {
             provider.workflowHibernation().enable(this::hibernate);
         }
@@ -201,7 +204,8 @@ final class WorkflowEngineHibernationSupport {
      * @return {@code false} when the workflow is neither in memory nor hibernated here, so it belongs to another
      * engine, which is expected in multi-module setups
      */
-    boolean deliver(String workflowId, EventMessage event, ProcessingContext context) {
+    @Override
+    public boolean deliver(String workflowId, EventMessage event, ProcessingContext context) {
         boolean firstQueued;
         try (var ignored = lockFactory.obtainLock(workflowId)) {
             var execution = repository.findById(workflowId);
@@ -234,6 +238,20 @@ final class WorkflowEngineHibernationSupport {
     }
 
     /**
+     * Whether a start for the given workflow id is a duplicate of a hibernated workflow. A duplicate of a workflow in
+     * memory is already rejected by {@link NewWorkflowInstanceRouting#resolveWorkflowIdForNewInstance}. The repository
+     * is read once more after the hibernated workflows: a wake adds the execution before it forgets the hibernated
+     * workflow, so a workflow woken meanwhile is still seen.
+     *
+     * @param workflowId the identifier of the workflow to start
+     * @return {@code true} when the workflow is hibernated here, or was woken meanwhile
+     */
+    @Override
+    public boolean isDuplicateOfHibernated(String workflowId) {
+        return isHibernated(workflowId) || repository.findById(workflowId).isPresent();
+    }
+
+    /**
      * Whether the given segment must keep its stored token where it is, because a hibernated workflow it owns has
      * queued events that no wake handed over yet. A crash or a release then replays those events instead of skipping
      * them.
@@ -241,7 +259,8 @@ final class WorkflowEngineHibernationSupport {
      * @param segment the segment whose checkpoint is asked for
      * @return {@code true} when a workflow the segment owns has queued events
      */
-    boolean holdsCheckpoint(Segment segment) {
+    @Override
+    public boolean holdsCheckpoint(Segment segment) {
         return queuedEvents.keySet()
                            .stream()
                            .anyMatch(workflowId -> WorkflowSegmentOwnership.ownedBy(segment, workflowId));
@@ -254,7 +273,8 @@ final class WorkflowEngineHibernationSupport {
      * @param segment the segment being claimed
      * @return the claim, which the engine hands to {@link #claimed(SegmentClaim)} once the segment is restored
      */
-    SegmentClaim claiming(Segment segment) {
+    @Override
+    public SegmentClaim claiming(Segment segment) {
         var claim = new SegmentClaim(segment);
         claims.put(segment.getSegmentId(), claim);
         return claim;
@@ -267,7 +287,8 @@ final class WorkflowEngineHibernationSupport {
      *
      * @param claim the claim {@link #claiming(Segment)} returned
      */
-    void claimed(SegmentClaim claim) {
+    @Override
+    public void claimed(SegmentClaim claim) {
         try (var ignored = lockFactory.obtainLock(SEGMENT_LOCK)) {
             if (claims.get(claim.segment.getSegmentId()) == claim) {
                 claim.completed = true;
@@ -281,7 +302,8 @@ final class WorkflowEngineHibernationSupport {
      *
      * @param segment the released segment
      */
-    void release(Segment segment) {
+    @Override
+    public void release(Segment segment) {
         try (var ignored = lockFactory.obtainLock(SEGMENT_LOCK)) {
             claims.remove(segment.getSegmentId());
         }
@@ -298,7 +320,8 @@ final class WorkflowEngineHibernationSupport {
      * @param cancellation the cancellation of the execution
      * @return the cancellation to register for the workflow
      */
-    WorkflowCancellation decorate(WorkflowExecution execution, WorkflowCancellation cancellation) {
+    @Override
+    public WorkflowCancellation decorate(WorkflowExecution execution, WorkflowCancellation cancellation) {
         return new HibernationAwareWorkflowCancellation(execution, cancellation, this, cancellationService);
     }
 
@@ -374,7 +397,8 @@ final class WorkflowEngineHibernationSupport {
      * @param listener  the listener of the checkpoint work index
      * @return the listener to register on the execution
      */
-    CheckpointWorkStateListener decorate(WorkflowExecution execution, CheckpointWorkStateListener listener) {
+    @Override
+    public CheckpointWorkStateListener decorate(WorkflowExecution execution, CheckpointWorkStateListener listener) {
         return new CheckpointWorkStateListener() {
             @Override
             public void onMarkedUnsafe() {
@@ -425,13 +449,13 @@ final class WorkflowEngineHibernationSupport {
      * @return {@code false}, keeping the workflow in memory, when it is not at a safe point, or when one of its waits
      * has no readable timeout, because nothing could wake that wait again
      */
-    private boolean hibernate(WorkflowExecution execution, Supplier<Set<String>> safePoint) {
+    private boolean hibernate(WorkflowExecution execution, Supplier<Set<String>> openWaitsAtSafePoint) {
         var workflowId = execution.workflowId();
         try (var ignored = lockFactory.obtainLock(workflowId)) {
             if (!running || !isInMemory(execution)) {
                 return false;
             }
-            var openWaits = safePoint.get();
+            var openWaits = openWaitsAtSafePoint.get();
             if (openWaits.isEmpty()) {
                 return false;
             }
@@ -784,7 +808,7 @@ final class WorkflowEngineHibernationSupport {
         private final Segment segment;
         private boolean completed;
 
-        private SegmentClaim(Segment segment) {
+        SegmentClaim(Segment segment) {
             this.segment = segment;
         }
     }

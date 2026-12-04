@@ -9,8 +9,6 @@ package io.axoniq.framework.workflow.runtime.execution;
 
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
 
-import java.util.Objects;
-
 /**
  * Lets a test outside this package run an idle scan of a {@link WorkflowEngine} now, instead of waiting for the
  * hibernation interval.
@@ -28,9 +26,8 @@ public final class WorkflowEngineHibernationAccess {
      * @param engine the engine whose workflows in memory are asked to hibernate
      */
     public static void runIdleScan(WorkflowEngine engine) {
-        var hibernation = engine.hibernation;
-        if (hibernation != null) {
-            hibernation.scanForIdleWorkflows();
+        if (engine.hibernationSupport instanceof WorkflowEngineHibernationSupport support) {
+            support.scanForIdleWorkflows();
         }
     }
 
@@ -57,6 +54,9 @@ public final class WorkflowEngineHibernationAccess {
     }
 
     private static WorkflowEngineHibernationSupport hibernationOf(WorkflowEngine engine) {
-        return Objects.requireNonNull(engine.hibernation, "Hibernation is not enabled for this engine.");
+        if (engine.hibernationSupport instanceof WorkflowEngineHibernationSupport support) {
+            return support;
+        }
+        throw new IllegalStateException("Hibernation is not enabled for this engine.");
     }
 }

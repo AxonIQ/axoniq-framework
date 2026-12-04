@@ -84,7 +84,7 @@ public class WorkflowEngine implements
     Duration restoreTimeout = DEFAULT_RESTORE_TIMEOUT;
     private WorkflowEngineCheckpointingSupport checkpointingSupport;
     // Package-private so a test can run an idle scan instead of waiting for the interval.
-    @Nullable WorkflowEngineHibernationSupport hibernation;
+    WorkflowEngineHibernation hibernationSupport;
 
     /**
      * Creates a new workflow engine. Be sure to follow-up construction of a {@code WorkflowEngine} with an invocation
@@ -123,6 +123,7 @@ public class WorkflowEngine implements
         this.workflowStore = requireNonNull(workflowStore, "The WorkflowStore must not be null.");
         this.unitOfWorkFactory = requireNonNull(unitOfWorkFactory, "The UnitOfWorkFactory must not be null.");
         this.waitIndex = new WaitAssociationIndex(this::tracksWaitsOf);
+        this.hibernationSupport = WorkflowEngineHibernation.disabled(workflowExecutionRepository);
         this.segmentedRouting = new WorkflowEngineSequencingPolicy(workflowConfigurationRegistry);
         EntitlementManager.INSTANCE.registerAddon(WorkflowAxoniqAddon.class);
     }
@@ -183,7 +184,7 @@ public class WorkflowEngine implements
                                   Clock clock,
                                   Duration interval,
                                   Executor wakeExecutor) {
-        this.hibernation = new WorkflowEngineHibernationSupport(
+        this.hibernationSupport = new WorkflowEngineHibernationSupport(
                 scheduler, clock, workflowExecutionRepository, workflowCancellationService, checkpointWorkIndex,
                 unitOfWorkFactory, () -> restoreTimeout, this::loadWorkflow, interval, wakeExecutor
         );
@@ -215,7 +216,7 @@ public class WorkflowEngine implements
             // always find them.
             waitIndex.evolve(event);
             // Skip events whose workflowId isn't owned by this engine (expected in multi-module setups).
-            if (!deliver(workflowId, event, context)) {
+            if (!hibernationSupport.deliver(workflowId, event, context)) {
                 logger.debug("Ignoring event [{}] for workflowId [{}] - no matching execution in this engine.",
                              event.type(), workflowId);
                 activateSegmentWhenCaughtUp(segment, currentToken);
@@ -258,24 +259,9 @@ public class WorkflowEngine implements
         }
         for (var workflowId : workflowIds) {
             if (WorkflowSegmentOwnership.ownedBy(segment, workflowId)) {
-                deliver(workflowId, event, context);
+                hibernationSupport.deliver(workflowId, event, context);
             }
         }
-    }
-
-    /**
-     * Delivers the event to the execution of the given workflow, or hands it to the hibernation support, which also
-     * finds a hibernated workflow.
-     *
-     * @return {@code false} when this engine runs no such workflow, which is expected in multi-module setups
-     */
-    private boolean deliver(String workflowId, EventMessage event, ProcessingContext context) {
-        if (hibernation != null) {
-            return hibernation.deliver(workflowId, event, context);
-        }
-        var executionOpt = workflowExecutionRepository.findById(workflowId);
-        executionOpt.ifPresent(execution -> execution.onEvent(event, context));
-        return executionOpt.isPresent();
     }
 
     private Set<String> checkAndCreateNewInstance(EventMessage eventMessage,
@@ -318,7 +304,7 @@ public class WorkflowEngine implements
             if (workflowId == null) {
                 return;
             }
-            if (isDuplicateOfHibernated(workflowId)) {
+            if (hibernationSupport.isDuplicateOfHibernated(workflowId)) {
                 logger.warn("A workflow with id '{}' is already running; ignoring the new start request. Workflow ids "
                                     + "MUST be unique, so the start is treated as a duplicate.", workflowId);
                 return;
@@ -344,18 +330,6 @@ public class WorkflowEngine implements
         return created;
     }
 
-    /**
-     * Whether a start for the given workflow id is a duplicate of a hibernated workflow. A duplicate of a workflow in
-     * memory is already rejected by {@link NewWorkflowInstanceRouting#resolveWorkflowIdForNewInstance}. The repository
-     * is read once more after the hibernated workflows: a wake adds the execution before it forgets the hibernated
-     * workflow, so a workflow woken meanwhile is still seen.
-     */
-    private boolean isDuplicateOfHibernated(String workflowId) {
-        return hibernation != null
-                && (hibernation.isHibernated(workflowId)
-                || workflowExecutionRepository.findById(workflowId).isPresent());
-    }
-
     @Override
     public boolean hasUnsafeCheckpointWork(Segment segment) {
         return unsafeExecutionsOf(segment).anyMatch(WorkflowExecution::isRunning);
@@ -364,7 +338,7 @@ public class WorkflowEngine implements
     @Override
     public boolean holdsCheckpoint(Segment segment) {
         return unsafeExecutionsOf(segment).anyMatch(execution -> !execution.isRunning())
-                || (hibernation != null && hibernation.holdsCheckpoint(segment));
+                || hibernationSupport.holdsCheckpoint(segment);
     }
 
     /**
@@ -423,9 +397,7 @@ public class WorkflowEngine implements
      */
     public CompletableFuture<Void> start(@Nullable TrackingToken latestToken) {
         catchUpSupport.initialize(latestToken);
-        if (hibernation != null) {
-            hibernation.start();
-        }
+        hibernationSupport.start();
         workflowConfigurationRegistry.warnAboutSameVersionDuplicates();
         return CompletableFuture.completedFuture(null);
     }
@@ -467,14 +439,10 @@ public class WorkflowEngine implements
         }
         // Until its waits are loaded, the segment hands each event to every workflow it owns.
         waitIndex.segmentClaimed(segment);
-        var claim = hibernation == null ? null : hibernation.claiming(segment);
+        var claim = hibernationSupport.claiming(segment);
         return loadRunningWorkflows(segment, sourcingContext, executionContext)
                 .thenCompose(restored -> loadWaitAssociations(segment, sourcingContext))
-                .thenRun(() -> {
-                    if (hibernation != null && claim != null) {
-                        hibernation.claimed(claim);
-                    }
-                })
+                .thenRun(() -> hibernationSupport.claimed(claim))
                 .orTimeout(restoreTimeout.toMillis(), TimeUnit.MILLISECONDS)
                 .whenComplete((restored, failure) -> logFailedRestore(segment, failure))
                 .thenRun(() -> startRestoredWorkflowsWhenCaughtUp(segment, claimedFrom));
@@ -512,9 +480,7 @@ public class WorkflowEngine implements
      */
     public CompletableFuture<Void> releaseWorkflowsFor(Segment segment) {
         waitIndex.segmentReleased(segment);
-        if (hibernation != null) {
-            hibernation.release(segment);
-        }
+        hibernationSupport.release(segment);
         // Also without executions in memory: the next claim of the segment must catch up and start its restored ones.
         catchUpSupport.release(segment);
         var released = workflowExecutionRepository.findAll(ownedBy(segment));
@@ -804,7 +770,7 @@ public class WorkflowEngine implements
             var cancellation = provider.workflowCancellation();
             workflowCancellationService.register(
                     execution.workflowId(),
-                    hibernation == null ? cancellation : hibernation.decorate(execution, cancellation)
+                    hibernationSupport.decorate(execution, cancellation)
             );
         } else {
             throw new IllegalStateException(
@@ -818,16 +784,13 @@ public class WorkflowEngine implements
      * enabled.
      */
     private void registerCheckpointWork(WorkflowExecution execution) {
-        var support = hibernation;
-        if (support == null) {
-            checkpointWorkIndex.register(execution.workflowId(), execution::registerCheckpointWorkStateListener);
-            return;
-        }
         checkpointWorkIndex.register(
                 execution.workflowId(),
-                listener -> execution.registerCheckpointWorkStateListener(support.decorate(execution, listener))
+                listener -> execution.registerCheckpointWorkStateListener(
+                        hibernationSupport.decorate(execution, listener)
+                )
         );
-        support.allow(execution);
+        hibernationSupport.allow(execution);
     }
 
     /**
@@ -853,9 +816,7 @@ public class WorkflowEngine implements
      * requests no checkpoint.
      */
     public void shutdown() {
-        if (hibernation != null) {
-            hibernation.stop();
-        }
+        hibernationSupport.stop();
         var executions = workflowExecutionRepository.findAll();
         logger.info("Shutting down WorkflowEngine: interrupting running steps of {} workflow instance(s).",
                     executions.size());

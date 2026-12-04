@@ -148,10 +148,11 @@ final class WorkflowExecutionHibernationSupport {
          * Called on the workflow thread. The handler checks the safe point itself, while it holds off incoming events
          * and cancellations, so none of them can reach the execution between the check and its removal.
          *
-         * @param execution the execution asking to hibernate
-         * @param safePoint the step names of the open waits when the execution is at a safe point, empty otherwise
+         * @param execution            the execution asking to hibernate
+         * @param openWaitsAtSafePoint the step names of the open waits when the execution is at a safe point, empty
+         *                             otherwise
          * @return {@code true} when the workflow is recorded as hibernated, {@code false} to keep it in memory
          */
-        boolean hibernate(WorkflowExecution execution, Supplier<Set<String>> safePoint);
+        boolean hibernate(WorkflowExecution execution, Supplier<Set<String>> openWaitsAtSafePoint);
     }
 }
