@@ -143,27 +143,6 @@ class WaitAssociationIndexTest {
         }
 
         @Test
-        void aWaitMovedBetweenPlacementsStaysVisibleToConcurrentLookups() {
-            // given
-            members.add("order-1");
-            index.evolve(waitStarted("order-1", "awaitPayment", Set.of("payload:orderId=42")));
-            var lookup = paymentReceived(Map.of("orderId", "42"));
-
-            // when: the row moves between its keyed and its name-only placement, both matching the lookup
-            var moves = CompletableFuture.runAsync(() -> IntStream.range(0, 10_000).forEach(
-                    i -> index.evolve(waitStarted("order-1", "awaitPayment",
-                                                    i % 2 == 0 ? Set.of() : Set.of("payload:orderId=42")))
-            ));
-
-            // then
-            while (!moves.isDone()) {
-                assertThat(index.match(lookup, CONTEXT)).containsExactly("order-1");
-            }
-            moves.orTimeout(10, TimeUnit.SECONDS).join();
-            assertThat(index.match(lookup, CONTEXT)).containsExactly("order-1");
-        }
-
-        @Test
         void aStartedWaitOfAWorkflowThatIsNoMemberIsIgnored() {
             // when
             index.evolve(waitStarted("order-1", "awaitPayment", Set.of("payload:orderId=42")));

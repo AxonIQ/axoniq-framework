@@ -230,7 +230,7 @@ include::example$workflows/configuration/ConfigurationExamples.java[tag=snapshot
 ----
 <.> The policy for the list of running workflows. There is one list, so there is one snapshot of it.
 <.> The policy for the workflow state. Each workflow instance has a snapshot of its own, stored under its workflow id.
-<.> The policy for the list of open waits, see xref:workflow-internals.adoc#event-routing[Event routing]. There is one list, so there is one snapshot of it.
+<.> The policy for the list of open waits. There is one list, so there is one snapshot of it.
 
 All three policies default to a snapshot after 50 sourced events.
 The setting applies to every `WorkflowModule` of the application, because all modules share these entities.
@@ -259,6 +259,8 @@ Workflows that need different settings go into separate workflow modules.
 
 A workflow hibernates only while it waits for events or deadlines, never while an `execute` step runs.
 It wakes up when an event it waits for arrives, when the nearest timeout of its waits expires, or when a cancellation is requested for it.
+A cancellation that reaches a workflow at the moment it hibernates fails with a `CancellationException`.
+Request it again, and the workflow wakes up for it.
 Hibernating writes no events.
 
 Give the waits of hibernating workflows associations, see xref:waiting-for-events.adoc#_association_dsl[Association DSL].
@@ -281,8 +283,6 @@ After a restart, or when a node claims a segment, the engine replays every unfin
 
 Hibernation relies on the workflow body being deterministic, like every replay does.
 The engine stops a hibernating body the way it stops the workflows of a released segment, so a body that catches exceptions around a step result must rethrow the `StepInterruptedException`.
-
-See xref:workflow-internals.adoc#hibernation[Hibernation internals] for how the engine decides when a workflow hibernates, and how it wakes and restores hibernated workflows.
 
 [[spring-boot]]
 == Spring Boot
@@ -359,8 +359,9 @@ See <<running-on-several-nodes,Running on several nodes>> for the token store, f
 == Performance tuning
 
 The engine processor handles each segment on one thread at a time.
-After every batch it waits until every workflow of the segment is at a safe point, and only then stores its position.
-Throughput therefore grows with the number of segments processed in parallel, and with fewer of these waits.
+It stores the position of a segment once every workflow of that segment is at a safe point.
+It keeps handling events while the workflows get there, so a workflow that waits for a later event does not hold up its segment.
+Throughput therefore grows with the number of segments processed in parallel.
 The event store usually sets the limit, so change one setting at a time and measure.
 
 === Segments and threads
@@ -383,13 +384,13 @@ Size the connection pool above the thread count, with room for those steps, so t
 === Batch size
 
 The batch size sets how many events the processor handles before it commits and checkpoints.
-A larger batch means fewer commits and fewer waits for a safe point.
-Each wait can take longer, because a batch touches more workflows.
+A larger batch means fewer commits and fewer checkpoints.
+Each checkpoint can take longer to reach a safe point, because a batch touches more workflows.
 
 === Checkpoint interval
 
 The engine requests a checkpoint after every event it handles.
-A positive checkpoint interval forwards at most one request per segment within that interval, so the processor waits less often under load.
+A positive checkpoint interval forwards at most one request per segment within that interval, so the workflows are asked to reach a safe point less often under load.
 The stored position then lags by at most the events of one interval, and those events are processed again after a crash.
 The interval is in milliseconds. It defaults to `0`, which forwards every request.
 
@@ -493,7 +494,6 @@ Engine-published workflow events are also written with event-store tags.
 
 These tags are intended for event-sourced read models such as "currently running workflow executions" and "currently
 waiting steps".
-The engine reads the same tags to route events to waiting workflows, see xref:workflow-internals.adoc#event-routing[Event routing].
 
 === Correlation data propagation
 
