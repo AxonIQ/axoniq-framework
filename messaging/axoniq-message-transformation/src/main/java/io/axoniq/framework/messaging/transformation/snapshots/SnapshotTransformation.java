@@ -37,7 +37,9 @@ import static java.util.Objects.requireNonNull;
  *     untouched.</li>
  * </ul>
  * Transformations are registered with a {@link SnapshotTransformerChain}, which joins them where one leads to the
- * identity another starts from, so a snapshot can be transformed across several of them:
+ * identity another starts from, so a snapshot can be transformed across several of them. Several transformations may
+ * also start from the same identity, such as when the state of one entity is split over several entities; as
+ * snapshots are looked up by the entity's identifier, those entities use the identifier of the one they split from:
  * <pre>{@code
  * SnapshotTransformation toVersion2 = SnapshotTransformation
  *         .from(VersionedType.of("account", "1.0.0"))
@@ -148,6 +150,20 @@ public sealed interface SnapshotTransformation permits SnapshotTransformation.De
          */
         public MapStep to(String targetVersion) {
             return new MapStep(source, false, null, withVersion(source, targetVersion));
+        }
+
+        /**
+         * Continues by mapping to an arbitrary identity, changing name and version together, such as when the state of
+         * one entity is split over several entities.
+         *
+         * @param target the identity to produce, cannot be {@code null}
+         * @return the mapping step, never {@code null}
+         * @throws NullPointerException     if {@code target} is {@code null}
+         * @throws IllegalArgumentException if {@code target} is the source itself
+         * @since 5.5.0
+         */
+        public MapStep to(VersionedType target) {
+            return new MapStep(source, false, null, renameTarget(source, target));
         }
     }
 
