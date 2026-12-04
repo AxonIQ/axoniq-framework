@@ -1,0 +1,752 @@
+/*
+ * Copyright (c) 2010-2026. Axoniq B.V.
+ *
+ * Licensed under the Axoniq Terms of Service (the "Terms"). You may not
+ * use this file except in compliance with the Terms, available at
+ * https://www.axoniq.io/legal/terms-of-service
+ */
+package io.axoniq.framework.workflow.runtime.execution;
+
+import io.axoniq.framework.workflow.dsl.api.StepWaitInfo;
+import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowExecution;
+import org.axonframework.common.lock.LockFactory;
+import org.axonframework.common.lock.PessimisticLockFactory;
+import org.axonframework.messaging.core.unitofwork.ProcessingContext;
+import org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory;
+import org.axonframework.messaging.eventhandling.EventMessage;
+import org.axonframework.messaging.eventhandling.conversion.EventConverter;
+import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+
+/**
+ * Hibernates the idle workflows of a {@link WorkflowEngine}: a workflow that only waits for an external event or a
+ * deadline leaves memory, and is restored from the event store when that event arrives or that deadline expires.
+ * <p>
+ * Residency follows the execution repository: a workflow is in memory while the {@link WorkflowExecutionRepository}
+ * holds its execution. A lock per workflow id, from a {@link PessimisticLockFactory}, keeps hibernation, event delivery
+ * and wakes of one workflow apart, so an event either reaches the execution in memory or finds the workflow hibernated,
+ * never neither. The execution itself only reports whether it is at a safe point, through its
+ * {@link WorkflowExecutionHibernationSupport}.
+ * <p>
+ * A cancellation takes no lock. Hibernation registers a stand-in {@link WorkflowCancellation} in place of the
+ * execution's, which closes the execution's: a request that still reaches it fails, and a repeated request reaches the
+ * stand-in.
+ * <p>
+ * Every hibernation interval, an idle scan asks the running executions in memory to hibernate. A hibernated workflow keeps a
+ * timer for its nearest deadline and a stand-in {@link WorkflowCancellation}, and its wait association rows stay in the
+ * index.
+ * <p>
+ * An event for a hibernated workflow never waits for the event store. It is queued for the workflow, and a wake on a
+ * wake thread restores the workflow and hands it the queued events in order. Until then the segment holds its
+ * checkpoint, so a crash or a release replays the queued events instead of skipping them.
+ * <p>
+ * The release of a segment, also when the application stops, forgets its hibernated workflows. The next claim of the
+ * segment, on any node, restores every running workflow of the segment, and the next idle scan sends the idle ones out of
+ * memory again.
+ * <p>
+ * The {@link WorkflowEngine} creates it when the hibernation setting of the workflow module is enabled, starts it with
+ * the engine and stops it on shutdown.
+ *
+ * @author Stefan Dragisic
+ * @since 5.5.0
+ */
+final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernation {
+
+    private static final Logger logger = LoggerFactory.getLogger(WorkflowEngineHibernationSupport.class);
+    // The lock that keeps a hibernation and the completion of a claim apart from a release of the same segment. Taken
+    // after the lock of a workflow, never before it.
+    private static final String SEGMENT_LOCK = "segment-lock";
+    // The wait before the first retry of a failed wake. Each next retry waits twice as long, up to the interval.
+    private static final Duration FIRST_RETRY_DELAY = Duration.ofSeconds(1);
+
+    private final WorkflowScheduler scheduler;
+    private final Clock clock;
+    private final WorkflowExecutionRepository repository;
+    private final WorkflowCancellationService cancellationService;
+    private final UnsafeCheckpointWorkIndex checkpointWorkIndex;
+    private final UnitOfWorkFactory unitOfWorkFactory;
+    private final Supplier<Duration> restoreTimeout;
+    private final WorkflowLoader loader;
+    private final Duration interval;
+    private final Executor wakeExecutor;
+    private final LockFactory lockFactory = PessimisticLockFactory.usingDefaults();
+    private final Map<String, Hibernation> hibernations = new ConcurrentHashMap<>();
+    // The hibernated workflows of each segment by segment id, so a segment's are found directly.
+    private final Map<Integer, Set<String>> hibernatedBySegment = new ConcurrentHashMap<>();
+    // The events that arrived for a hibernated workflow before a wake handed them over. Changed under the lock of the
+    // workflow; the keys alone are read without it, to tell whether a segment holds its checkpoint.
+    private final Map<String, List<QueuedEvent>> queuedEvents = new ConcurrentHashMap<>();
+    // The claims of segments on this node, by segment id.
+    private final Map<Integer, SegmentClaim> claims = new ConcurrentHashMap<>();
+    // Cleared on stop, so no workflow hibernates after the hibernated ones are dropped.
+    private volatile boolean running;
+    private volatile WorkflowScheduler.@Nullable ScheduledTask nextIdleScan;
+
+    /**
+     * Creates the hibernation support of an engine.
+     *
+     * @param scheduler           schedules the idle scans and the deadlines of hibernated workflows
+     * @param clock               the clock the scheduler measures deadlines with
+     * @param repository          the repository of the engine's executions, which holds a workflow's execution
+     *                            while it is in memory
+     * @param cancellationService the cancellation registrations of the live workflows
+     * @param checkpointWorkIndex the workflows with unsafe checkpoint work
+     * @param unitOfWorkFactory   creates the unit of work of a wake outside event handling
+     * @param restoreTimeout      the time a wake may take to load a workflow
+     * @param loader              reads a hibernated workflow back from the event store
+     * @param interval            the time between 2 idle scans, and the longest wait before a failed wake is tried again
+     * @param wakeExecutor        runs the wakes, which load from the store, so they never run on the timer thread or
+     *                            the event processor thread
+     */
+    WorkflowEngineHibernationSupport(WorkflowScheduler scheduler,
+                                     Clock clock,
+                                     WorkflowExecutionRepository repository,
+                                     WorkflowCancellationService cancellationService,
+                                     UnsafeCheckpointWorkIndex checkpointWorkIndex,
+                                     UnitOfWorkFactory unitOfWorkFactory,
+                                     Supplier<Duration> restoreTimeout,
+                                     WorkflowLoader loader,
+                                     Duration interval,
+                                     Executor wakeExecutor) {
+        this.scheduler = Objects.requireNonNull(scheduler, "The WorkflowScheduler must not be null.");
+        this.clock = Objects.requireNonNull(clock, "The Clock must not be null.");
+        this.repository = Objects.requireNonNull(repository, "The WorkflowExecutionRepository must not be null.");
+        this.cancellationService = Objects.requireNonNull(cancellationService,
+                                                          "The WorkflowCancellationService must not be null.");
+        this.checkpointWorkIndex = Objects.requireNonNull(checkpointWorkIndex,
+                                                          "The UnsafeCheckpointWorkIndex must not be null.");
+        this.unitOfWorkFactory = Objects.requireNonNull(unitOfWorkFactory, "The UnitOfWorkFactory must not be null.");
+        this.restoreTimeout = Objects.requireNonNull(restoreTimeout, "The restore timeout must not be null.");
+        this.loader = Objects.requireNonNull(loader, "The WorkflowLoader must not be null.");
+        this.interval = Objects.requireNonNull(interval, "The interval must not be null.");
+        this.wakeExecutor = Objects.requireNonNull(wakeExecutor, "The wake Executor must not be null.");
+    }
+
+    /**
+     * Starts the idle scans.
+     */
+    @Override
+    public void start() {
+        running = true;
+        scheduleNextIdleScan();
+    }
+
+    /**
+     * Stops the idle scans and forgets every hibernated workflow. An idle scan that is running finishes.
+     */
+    @Override
+    public void stop() {
+        running = false;
+        var scan = nextIdleScan;
+        if (scan != null) {
+            scan.cancel();
+        }
+        drop(Map.copyOf(hibernations));
+        claims.clear();
+    }
+
+    /**
+     * Asks every running execution in memory to hibernate at its next safe point.
+     */
+    void scanForIdleWorkflows() {
+        for (var execution : repository.findAll()) {
+            try {
+                if (execution instanceof WorkflowHibernationProvider provider) {
+                    provider.workflowHibernation().request();
+                }
+            } catch (RuntimeException e) {
+                logger.warn("Could not ask workflow [{}] to hibernate.", execution.workflowId(), e);
+            }
+        }
+    }
+
+    /**
+     * Enables hibernation for the given execution, which the engine just added to the repository.
+     *
+     * @param execution the execution that may hibernate from now on
+     */
+    @Override
+    public void allow(WorkflowExecution execution) {
+        if (execution instanceof WorkflowHibernationProvider provider) {
+            provider.workflowHibernation().enable(this::hibernate);
+        }
+    }
+
+    /**
+     * Delivers the event to the given workflow: to its execution in memory, or, when it is hibernated, to the events
+     * queued for it, which a wake hands to the restored workflow in order.
+     * <p>
+     * Never waits for the event store, so the event handler neither blocks nor fails on a wake. The first queued event
+     * starts a wake, and the segment holds its checkpoint until that wake hands the queued events over.
+     *
+     * @param workflowId the identifier of the workflow the event is for
+     * @param event      the event to deliver
+     * @param context    the context of the event, handed to the workflow with the event
+     * @return {@code false} when the workflow is neither in memory nor hibernated here, so it belongs to another
+     * engine, which is expected in multi-module setups
+     */
+    @Override
+    public boolean deliver(String workflowId, EventMessage event, ProcessingContext context) {
+        boolean firstQueued;
+        try (var ignored = lockFactory.obtainLock(workflowId)) {
+            var execution = repository.findById(workflowId);
+            if (execution.isPresent()) {
+                execution.get().onEvent(event, context);
+                return true;
+            }
+            if (!hibernations.containsKey(workflowId)) {
+                return false;
+            }
+            var queued = queuedEvents.computeIfAbsent(workflowId, id -> new ArrayList<>());
+            queued.add(new QueuedEvent(event, context));
+            firstQueued = queued.size() == 1;
+        }
+        if (firstQueued) {
+            wakeAsync(workflowId, restored -> {
+            });
+        }
+        return true;
+    }
+
+    /**
+     * Whether the given workflow is hibernated here, so a new start with its id is a duplicate.
+     *
+     * @param workflowId the identifier of the workflow
+     * @return {@code true} when the workflow is hibernated here
+     */
+    boolean isHibernated(String workflowId) {
+        return hibernations.containsKey(workflowId);
+    }
+
+    /**
+     * Whether a start for the given workflow id is a duplicate of a hibernated workflow. A duplicate of a workflow in
+     * memory is already rejected by {@link NewWorkflowInstanceRouting#resolveWorkflowIdForNewInstance}. The repository
+     * is read once more after the hibernated workflows: a wake adds the execution before it forgets the hibernated
+     * workflow, so a workflow woken meanwhile is still seen.
+     *
+     * @param workflowId the identifier of the workflow to start
+     * @return {@code true} when the workflow is hibernated here, or was woken meanwhile
+     */
+    @Override
+    public boolean isDuplicateOfHibernated(String workflowId) {
+        return isHibernated(workflowId) || repository.findById(workflowId).isPresent();
+    }
+
+    /**
+     * Whether the given segment must keep its stored token where it is, because a hibernated workflow it owns has
+     * queued events that no wake handed over yet. A crash or a release then replays those events instead of skipping
+     * them.
+     *
+     * @param segment the segment whose checkpoint is asked for
+     * @return {@code true} when a workflow the segment owns has queued events
+     */
+    @Override
+    public boolean holdsCheckpoint(Segment segment) {
+        return queuedEvents.keySet()
+                           .stream()
+                           .anyMatch(workflowId -> WorkflowSegmentOwnership.ownedBy(segment, workflowId));
+    }
+
+    /**
+     * Starts a claim of the given segment. Its workflows hibernate only once the restore of the segment
+     * {@link #claimed(SegmentClaim) completed} the claim.
+     *
+     * @param segment the segment being claimed
+     * @return the claim, which the engine hands to {@link #claimed(SegmentClaim)} once the segment is restored
+     */
+    @Override
+    public SegmentClaim claiming(Segment segment) {
+        var claim = new SegmentClaim(segment);
+        claims.put(segment.getSegmentId(), claim);
+        return claim;
+    }
+
+    /**
+     * Completes the given claim, so the segment's workflows may hibernate from now on. Does nothing when the segment
+     * was released meanwhile, also when a later claim of the same segment id started since: that later claim is
+     * completed by its own restore.
+     *
+     * @param claim the claim {@link #claiming(Segment)} returned
+     */
+    @Override
+    public void claimed(SegmentClaim claim) {
+        try (var ignored = lockFactory.obtainLock(SEGMENT_LOCK)) {
+            if (claims.get(claim.segment.getSegmentId()) == claim) {
+                claim.completed = true;
+            }
+        }
+    }
+
+    /**
+     * Forgets the hibernated workflows of the given released segment, so none of them wakes on this node. The next
+     * claim of the segment, on any node, restores them.
+     *
+     * @param segment the released segment
+     */
+    @Override
+    public void release(Segment segment) {
+        try (var ignored = lockFactory.obtainLock(SEGMENT_LOCK)) {
+            claims.remove(segment.getSegmentId());
+        }
+        // Outside the segment lock: dropping takes the lock of each workflow, which a hibernation holds before it.
+        drop(hibernatedWorkflowsFor(segment));
+    }
+
+    /**
+     * Wakes the given hibernated workflow and runs the given request once the restored execution is ready for it: as
+     * a task of the execution, queued before its body starts. When another wake restored the workflow first, the
+     * request is queued on that execution, and when the workflow ended elsewhere, it runs at once.
+     *
+     * @param workflowId the identifier of the hibernated workflow
+     * @param request    the request to run once the workflow is ready
+     * @param <T>        the result type of the request
+     * @return the result of the request, failed when the workflow could not be woken
+     */
+    <T> CompletableFuture<T> wakeThen(String workflowId, Supplier<CompletableFuture<T>> request) {
+        var ready = new CompletableFuture<Void>();
+        // Attached before the wake, so the request runs in the task that completes ready.
+        var result = ready.thenCompose(ignored -> request.get());
+        var queued = new AtomicBoolean();
+        wakeAsync(workflowId, restored -> {
+            queued.set(true);
+            restored.appendTask(ignored -> ready.complete(null));
+        }).whenComplete((ignored, failure) -> {
+            if (queued.get()) {
+                return;
+            }
+            if (failure != null) {
+                ready.completeExceptionally(failure);
+            } else if (hibernations.containsKey(workflowId)) {
+                ready.completeExceptionally(new IllegalStateException(
+                        "Workflow '" + workflowId + "' could not be woken from hibernation"
+                ));
+            } else {
+                // Another wake restored it first, so queue the request there too, or it ended elsewhere and the
+                // cancellation service answers for it.
+                repository.findById(workflowId).ifPresentOrElse(
+                        restored -> restored.appendTask(task -> ready.complete(null)),
+                        () -> ready.complete(null)
+                );
+            }
+        });
+        return result;
+    }
+
+    private void scheduleNextIdleScan() {
+        if (!running) {
+            return;
+        }
+        WorkflowScheduler.ScheduledTask scan;
+        try {
+            scan = scheduler.schedule(clock.instant().plus(interval));
+        } catch (RuntimeException e) {
+            logger.error("Idle scans stopped: the next idle scan could not be scheduled.", e);
+            return;
+        }
+        nextIdleScan = scan;
+        scan.completion().whenComplete((ignored, cancelled) -> {
+            // Only stop() cancels the timer of an idle scan, so a cancelled one runs no scan and schedules no next one.
+            if (cancelled != null) {
+                return;
+            }
+            try {
+                scanForIdleWorkflows();
+            } finally {
+                scheduleNextIdleScan();
+            }
+        });
+    }
+
+    /**
+     * Records the given execution as hibernated and removes it from memory, when it is at a safe point. Runs on the
+     * workflow thread, under the lock of the workflow, so no event can reach the execution between the safe point
+     * check and its removal.
+     *
+     * @return {@code false}, keeping the workflow in memory, when it is not at a safe point, or when one of its waits
+     * has no readable timeout, because nothing could wake that wait again
+     */
+    private boolean hibernate(WorkflowExecution execution, Supplier<Set<String>> openWaitsAtSafePoint) {
+        var workflowId = execution.workflowId();
+        try (var ignored = lockFactory.obtainLock(workflowId)) {
+            if (!running || !isInMemory(execution)) {
+                return false;
+            }
+            var openWaits = openWaitsAtSafePoint.get();
+            if (openWaits.isEmpty()) {
+                return false;
+            }
+            var deadline = nearestDeadline(execution, openWaits);
+            if (deadline.isEmpty()) {
+                logger.debug("Not hibernating workflow [{}]: not each of its waits {} has a readable timeout.",
+                             workflowId, openWaits);
+                return false;
+            }
+            var segment = Segment.fromContext(execution.processingContext()).orElse(null);
+            try (var ignoredSegment = lockFactory.obtainLock(SEGMENT_LOCK)) {
+                if (segment != null && !isClaimed(segment)) {
+                    // Its segment is being released, and the release stops the execution instead, or it is still
+                    // being claimed, and a later idle scan hibernates it.
+                    return false;
+                }
+                recordHibernation(workflowId, segment, deadline.get());
+            }
+            repository.remove(workflowId);
+            checkpointWorkIndex.unregister(workflowId);
+            logger.debug("Workflow [{}] hibernated until an awaited event or its deadline at {}.",
+                         workflowId, deadline.get());
+            return true;
+        }
+    }
+
+    /**
+     * Returns the nearest timeout of the given open waits. Each timeout is read the way {@link WaitForDelegate} reads
+     * it: the result of the wait's STARTED step, converted to the {@link StepWaitInfo} the wait published.
+     *
+     * @return the nearest timeout, or empty when one of the waits has no readable timeout
+     */
+    private static Optional<Instant> nearestDeadline(WorkflowExecution execution, Set<String> openWaits) {
+        var converter = execution.processingContext().component(EventConverter.class);
+        var state = execution.state();
+        Instant nearest = null;
+        for (var stepName : openWaits) {
+            var step = state.getStep(stepName);
+            var info = step == null || converter == null ? null : converter.convert(step.result(), StepWaitInfo.class);
+            if (info == null || info.timeoutTime() == null) {
+                return Optional.empty();
+            }
+            if (nearest == null || info.timeoutTime().isBefore(nearest)) {
+                nearest = info.timeoutTime();
+            }
+        }
+        return Optional.ofNullable(nearest);
+    }
+
+    /**
+     * Whether a completed claim of this node holds the given segment. The caller holds the segment lock.
+     */
+    private boolean isClaimed(Segment segment) {
+        var claim = claims.get(segment.getSegmentId());
+        return claim != null && claim.completed && claim.segment.equals(segment);
+    }
+
+    /**
+     * Keeps the given workflow out of memory until an awaited event, its deadline or a cancellation wakes it.
+     */
+    private void recordHibernation(String workflowId, @Nullable Segment segment, Instant wakesAt) {
+        var timer = scheduler.schedule(wakesAt);
+        addHibernation(workflowId, new Hibernation(segment, timer));
+        cancellationService.register(workflowId,
+                                     new HibernatedWorkflowCancellation(workflowId, this, cancellationService));
+        timer.completion().thenCompose(ignored -> wakeAsync(workflowId, restored -> {
+        }));
+    }
+
+    /**
+     * Adds the hibernation of the given workflow, also to the hibernated workflows of its segment. The caller holds
+     * the lock of the workflow.
+     */
+    private void addHibernation(String workflowId, Hibernation hibernation) {
+        hibernations.put(workflowId, hibernation);
+        var segment = hibernation.segment();
+        if (segment != null) {
+            hibernatedBySegment.computeIfAbsent(segment.getSegmentId(), segmentId -> ConcurrentHashMap.newKeySet())
+                               .add(workflowId);
+        }
+    }
+
+    /**
+     * Returns the hibernations of the workflows that hibernated in the given segment.
+     */
+    private Map<String, Hibernation> hibernatedWorkflowsFor(Segment segment) {
+        var ofSegment = new HashMap<String, Hibernation>();
+        for (var workflowId : hibernatedBySegment.getOrDefault(segment.getSegmentId(), Set.of())) {
+            var hibernation = hibernations.get(workflowId);
+            if (hibernation != null && hibernation.segment() != null
+                    && hibernation.segment().getSegmentId() == segment.getSegmentId()) {
+                ofSegment.put(workflowId, hibernation);
+            }
+        }
+        return ofSegment;
+    }
+
+    /**
+     * Forgets the given hibernated workflows, their queued events and their deadlines. Their durable state is
+     * untouched: the next claim of their segment restores them, and replays the queued events, because the segment
+     * held its checkpoint for them.
+     * <p>
+     * A wake that is still loading one of them finds it gone, and discards what it loaded.
+     */
+    private void drop(Map<String, Hibernation> dropped) {
+        dropped.forEach((workflowId, hibernation) -> {
+            try (var ignored = lockFactory.obtainLock(workflowId)) {
+                if (removeHibernation(workflowId, hibernation)) {
+                    queuedEvents.remove(workflowId);
+                    hibernation.wakeTimer().cancel();
+                    cancellationService.unregister(workflowId);
+                }
+            }
+        });
+    }
+
+    /**
+     * Wakes a hibernated workflow on a wake thread, for a queued event, its deadline or a cancellation request. A wake
+     * that the wake executor rejects, or that fails with more than a {@link RuntimeException}, is logged and
+     * {@link #retryWake(String, Hibernation, Throwable) tried again}, so the workflow never stays hibernated with a
+     * timer that already fired.
+     *
+     * @return a future completing once the wake ran, or was found unnecessary
+     */
+    private CompletableFuture<Void> wakeAsync(String workflowId, Consumer<WorkflowExecution> beforeStart) {
+        var hibernation = hibernations.get(workflowId);
+        CompletableFuture<Void> wake;
+        try {
+            wake = CompletableFuture.runAsync(() -> wakeDetached(workflowId, beforeStart), wakeExecutor);
+        } catch (RejectedExecutionException e) {
+            wake = CompletableFuture.failedFuture(e);
+        }
+        return wake.whenComplete((ignored, failure) -> {
+            if (failure != null && hibernation != null) {
+                retryWake(workflowId, hibernation, failure);
+            }
+        });
+    }
+
+    /**
+     * Wakes a hibernated workflow on the calling wake thread. The restored execution runs on a unit of work of its own,
+     * the way a claimed segment's executions do. It loads outside the lock of the workflow, so an event that arrives
+     * meanwhile is queued instead of waiting. It waits for the load, so a failed wake schedules its retry on this
+     * thread rather than on the thread that times the load out.
+     */
+    private void wakeDetached(String workflowId, Consumer<WorkflowExecution> beforeStart) {
+        var hibernation = hibernations.get(workflowId);
+        if (hibernation == null) {
+            return;
+        }
+        try {
+            unitOfWorkFactory.create("wake-" + workflowId)
+                             .executeWithResult(executionContext -> {
+                                 var segment = hibernation.segment();
+                                 if (segment != null) {
+                                     executionContext.putResource(Segment.RESOURCE_KEY, segment);
+                                 }
+                                 var loaded = loader.load(workflowId, executionContext, segment);
+                                 try (var ignored = lockFactory.obtainLock(workflowId)) {
+                                     // Only the hibernation this wake loaded: one dropped meanwhile left this node,
+                                     // and one that replaced it may be newer than what was loaded.
+                                     if (hibernations.get(workflowId) == hibernation) {
+                                         wake(workflowId, hibernation, loaded, beforeStart);
+                                     }
+                                 }
+                                 return CompletableFuture.completedFuture(null);
+                             })
+                             .orTimeout(restoreTimeout.get().toMillis(), TimeUnit.MILLISECONDS)
+                             .join();
+        } catch (RuntimeException e) {
+            retryWake(workflowId, hibernation, e);
+        }
+    }
+
+    /**
+     * Starts a loaded hibernated workflow, and hands it the events queued for it. The caller holds the lock of the
+     * workflow, so no event is queued while the queued ones are handed over.
+     * <p>
+     * The queued events and then the given action run on the restored execution before its body starts, so the body
+     * cannot hibernate again before it sees what woke it.
+     */
+    private void wake(String workflowId,
+                      Hibernation hibernation,
+                      LoadedWorkflow loaded,
+                      Consumer<WorkflowExecution> beforeStart) {
+        var queued = queuedEvents.getOrDefault(workflowId, List.of());
+        Consumer<WorkflowExecution> handOver = restored -> {
+            queued.forEach(event -> restored.onEvent(event.message(), event.context()));
+            beforeStart.accept(restored);
+        };
+        var resident = repository.findById(workflowId);
+        if (resident.isPresent()) {
+            // A later claim of its segment already loaded it, so the events and the request go to that execution.
+            handOver.accept(resident.get());
+        } else {
+            loaded.start(handOver);
+        }
+        queuedEvents.remove(workflowId);
+        removeHibernation(workflowId, hibernation);
+        hibernation.wakeTimer().cancel();
+        logger.debug("Workflow [{}] woken from hibernation.", workflowId);
+    }
+
+    /**
+     * Replaces the timer of the given hibernation, whose wake failed, with one that wakes the workflow again. Does
+     * nothing when that hibernation ended meanwhile: the workflow woke, was dropped, or hibernated again with a timer
+     * of its own. The first retry comes after 1 second, and each next one after twice the wait before it, up to one
+     * hibernation interval. A short outage of the event store then delays the workflow by seconds, while a long one
+     * costs at most 1 load per interval.
+     */
+    private void retryWake(String workflowId, Hibernation failed, Throwable failure) {
+        if (!running) {
+            return;
+        }
+        try (var ignored = lockFactory.obtainLock(workflowId)) {
+            if (hibernations.get(workflowId) != failed) {
+                return;
+            }
+            var delay = failed.retryDelay() == null ? FIRST_RETRY_DELAY : failed.retryDelay().multipliedBy(2);
+            if (delay.compareTo(interval) > 0) {
+                delay = interval;
+            }
+            logger.warn("Could not wake hibernated workflow [{}]. Trying again in {}.", workflowId, delay, failure);
+            failed.retryAfter(delay, scheduler.schedule(clock.instant().plus(delay)));
+            failed.wakeTimer().completion().thenCompose(retried -> wakeAsync(workflowId, restored -> {
+            }));
+        }
+    }
+
+    /**
+     * Removes the given hibernation of the given workflow, unless another one replaced it. The caller holds the lock
+     * of the workflow.
+     *
+     * @return {@code true} when the given hibernation was removed
+     */
+    private boolean removeHibernation(String workflowId, Hibernation hibernation) {
+        if (!hibernations.remove(workflowId, hibernation)) {
+            return false;
+        }
+        var segment = hibernation.segment();
+        var ofSegment = segment == null ? null : hibernatedBySegment.get(segment.getSegmentId());
+        if (ofSegment != null) {
+            ofSegment.remove(workflowId);
+        }
+        return true;
+    }
+
+    private boolean isInMemory(WorkflowExecution execution) {
+        return repository.findById(execution.workflowId()).orElse(null) == execution;
+    }
+
+    /**
+     * Loads a hibernated workflow back from the event store, on behalf of this support, the way a
+     * {@link org.axonframework.modelling.repository.SimpleRepositoryEntityLoader} loads an entity for a repository.
+     */
+    @FunctionalInterface
+    interface WorkflowLoader {
+
+        /**
+         * Reads the workflow from the event store, without adding it to the engine. Runs outside the lock of the
+         * workflow, so it may take as long as the event store needs.
+         *
+         * @param workflowId       the identifier of the hibernated workflow
+         * @param executionContext the context the restored execution runs on
+         * @param segment          the segment that owns the workflow, or {@code null} outside a segmented processor
+         * @return the loaded workflow, which the wake starts under the lock of the workflow
+         */
+        LoadedWorkflow load(String workflowId, ProcessingContext executionContext, @Nullable Segment segment);
+    }
+
+    /**
+     * A hibernated workflow read from the event store, ready to be added to the engine.
+     */
+    @FunctionalInterface
+    interface LoadedWorkflow {
+
+        /**
+         * Adds the workflow to the engine and starts it, after handing the execution to the given action. A workflow
+         * that another node ended while it hibernated is forgotten instead.
+         *
+         * @param beforeStart receives the execution before its body starts
+         */
+        void start(Consumer<WorkflowExecution> beforeStart);
+    }
+
+    /**
+     * The hibernation of a workflow that left memory at a safe point. It is compared by identity and keeps it until
+     * the workflow wakes or is dropped: the retry of a failed wake only replaces its timer, and a later hibernation of
+     * the same workflow is another one. So a drop or a retry that read it earlier still tells it apart from a later
+     * one. Its timer and retry delay change under the lock of the workflow, and are read under that lock.
+     */
+    private static final class Hibernation {
+
+        private final @Nullable Segment segment;
+        private WorkflowScheduler.ScheduledTask wakeTimer;
+        private @Nullable Duration retryDelay;
+
+        /**
+         * Creates the hibernation of a workflow.
+         *
+         * @param segment   the segment that owns the workflow, or {@code null} outside a segmented processor
+         * @param wakeTimer the timer that wakes the workflow at its nearest deadline
+         */
+        private Hibernation(@Nullable Segment segment, WorkflowScheduler.ScheduledTask wakeTimer) {
+            this.segment = segment;
+            this.wakeTimer = wakeTimer;
+        }
+
+        private @Nullable Segment segment() {
+            return segment;
+        }
+
+        private WorkflowScheduler.ScheduledTask wakeTimer() {
+            return wakeTimer;
+        }
+
+        /**
+         * Returns the wait before the retry of the last failed wake, or {@code null} when no wake failed yet.
+         */
+        private @Nullable Duration retryDelay() {
+            return retryDelay;
+        }
+
+        /**
+         * Replaces the timer with the given one of a retry, which comes after the given delay.
+         */
+        private void retryAfter(Duration delay, WorkflowScheduler.ScheduledTask retryTimer) {
+            wakeTimer.cancel();
+            wakeTimer = retryTimer;
+            retryDelay = delay;
+        }
+    }
+
+    /**
+     * An event that arrived for a hibernated workflow, waiting for a wake to hand it over.
+     *
+     * @param message the event
+     * @param context the context the event was handled in
+     */
+    private record QueuedEvent(EventMessage message, ProcessingContext context) {
+    }
+
+    /**
+     * A claim of a segment on this node, completed once the restore of the segment finished. It is compared by
+     * identity, so an earlier claim of a segment, released meanwhile, never completes a later claim of the same
+     * segment id. It changes and is read under the segment lock.
+     */
+    static final class SegmentClaim {
+
+        private final Segment segment;
+        private boolean completed;
+
+        SegmentClaim(Segment segment) {
+            this.segment = segment;
+        }
+    }
+}
