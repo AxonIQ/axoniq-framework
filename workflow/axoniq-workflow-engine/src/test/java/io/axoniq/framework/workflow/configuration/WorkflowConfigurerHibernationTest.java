@@ -338,6 +338,28 @@ class WorkflowConfigurerHibernationTest {
         }
 
         @Test
+        void isCancelledByIdThroughTheWorkflowManagerWhileAHibernatedWorkflowCannotBeRead() {
+            // given: a workflow in memory, and a hibernated one, while the event store cannot be read
+            var configuration = start(true);
+            var inMemory = startWorkflow(configuration, "anyMatchWaitAndExecute", "order-1", EXECUTE_STEP);
+            var hibernated = startWorkflow(configuration, "wait", "order-2", WAIT_STEP);
+            awaitHibernated(configuration, hibernated);
+            assertThat(inMemory(configuration, inMemory)).isTrue();
+            storageEngine.failSourcing(true);
+
+            // when
+            var request = find(configuration, WorkflowManager.class).orElseThrow()
+                                                                   .findMany(WorkflowStateQuery.byWorkflowId(inMemory))
+                                                                   .requestWorkflowCancellation(null)
+                                                                   .orTimeout(10, TimeUnit.SECONDS);
+
+            // then: the query names only the workflow in memory, so the hibernated one is not read
+            assertThatCode(request::join).doesNotThrowAnyException();
+            storageEngine.failSourcing(false);
+            awaitWorkflowStatus(configuration, inMemory, WorkflowStatus.CANCELLED);
+        }
+
+        @Test
         void staysInMemoryWhileAnExecuteStepWaitsToRetry() {
             // given: an execute step whose first attempt fails, and which retries after 2 seconds
             var configuration = start(true);

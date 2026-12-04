@@ -33,6 +33,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Flow;
 import java.util.concurrent.SubmissionPublisher;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
@@ -158,14 +159,17 @@ public class SimpleWorkflowManager implements WorkflowManager {
     /**
      * Resolves the live workflows matching a query: the executions in memory, plus the workflows registered for
      * cancellation that are not in memory, sourced from the {@link WorkflowStore}. A workflow that runs on another node
-     * is not registered here, so it never matches.
+     * is not registered here, so it never matches. When the query names workflow ids, only those are sourced, so an
+     * unrelated workflow that cannot be read does not fail the query.
      */
     private CompletableFuture<List<WorkflowState>> matchingLive(WorkflowStateQuery query) {
         return executionRepository.findAll(query).thenCompose(executions -> {
             var byId = new LinkedHashMap<String, WorkflowState>();
             executions.forEach(execution -> byId.putIfAbsent(execution.state().workflowId(), execution.state()));
+            var named = explicitWorkflowIds(query).collect(Collectors.toSet());
             var notInMemory = cancellationService.registeredWorkflowIds()
                                                  .stream()
+                                                 .filter(workflowId -> named.isEmpty() || named.contains(workflowId))
                                                  .filter(workflowId -> executionRepository.findById(workflowId)
                                                                                           .isEmpty())
                                                  .toList();
