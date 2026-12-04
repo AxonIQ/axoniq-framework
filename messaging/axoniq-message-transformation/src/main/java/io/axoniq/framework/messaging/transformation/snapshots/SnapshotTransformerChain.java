@@ -59,15 +59,16 @@ import static java.util.Objects.requireNonNull;
 public final class SnapshotTransformerChain implements DescribableComponent {
 
     private final List<SnapshotTransformation> transformations;
-    private final Map<VersionedType, SnapshotTransformationStep> stepsBySource;
-    private final Map<VersionedType, SnapshotTransformationStep> aggregateBasedStepsBySource;
+    private final Map<VersionedType, List<SnapshotTransformationStep>> stepsBySource;
+    private final Map<VersionedType, List<SnapshotTransformationStep>> aggregateBasedStepsBySource;
     private final Map<VersionedType, List<SnapshotTransformationStep>> stepsByTarget;
     private final Map<VersionedType, WidenedLookup> widenedLookups = new ConcurrentHashMap<>();
+    private final Map<PathKey, List<SnapshotTransformationStep>> paths = new ConcurrentHashMap<>();
 
     private SnapshotTransformerChain(Builder builder) {
         this.transformations = List.copyOf(builder.transformations);
-        this.stepsBySource = Map.copyOf(builder.stepsBySource);
-        this.aggregateBasedStepsBySource = Map.copyOf(builder.aggregateBasedStepsBySource);
+        this.stepsBySource = copyOf(builder.stepsBySource);
+        this.aggregateBasedStepsBySource = copyOf(builder.aggregateBasedStepsBySource);
 
         Map<VersionedType, List<SnapshotTransformationStep>> byTarget = new HashMap<>();
 
@@ -107,15 +108,18 @@ public final class SnapshotTransformerChain implements DescribableComponent {
                                VersionedType toType,
                                GeneralConverter generalConverter,
                                @Nullable ProcessingContext context) {
-        Map<VersionedType, SnapshotTransformationStep> bySource =
-                aggregateBased ? aggregateBasedStepsBySource : stepsBySource;
-        SnapshotTransformationStep step = bySource.get(fromType);
-        Object transformed = state;
-        Converter converter = step instanceof MappingSnapshotTransformation<?, ?> mapping && mapping.converter() != null
-                ? mapping.converter()
-                : generalConverter;
+        List<SnapshotTransformationStep> path =
+                paths.computeIfAbsent(new PathKey(fromType, aggregateBased, toType), this::findPath);
 
-        while (step != null) {
+        if (path.isEmpty()) {
+            return null;
+        }
+
+        Object transformed = state;
+        Converter converter = path.getFirst() instanceof MappingSnapshotTransformation<?, ?> mapping
+                && mapping.converter() != null ? mapping.converter() : generalConverter;
+
+        for (SnapshotTransformationStep step : path) {
             transformed = switch (step) {
                 case MappingSnapshotTransformation<?, ?> mapping -> mapping.apply(transformed, converter, context);
                 case RenameSnapshotTransformation rename -> rename.apply(transformed);
@@ -125,14 +129,46 @@ public final class SnapshotTransformerChain implements DescribableComponent {
                 return null;
             }
 
-            VersionedType stepTarget = step.target();
-
-            if (stepTarget.equals(toType)) {
-                return transformed;
-            }
-
-            step = stepsBySource.get(stepTarget);
             converter = generalConverter;
+        }
+
+        return transformed;
+    }
+
+    /*
+     * Returns the steps leading from the key's source to its target, or an empty list when none do. The chain rejects
+     * transformations offering more than one such path when it is built, so the first one found is the only one.
+     */
+    private List<SnapshotTransformationStep> findPath(PathKey key) {
+        Map<VersionedType, List<SnapshotTransformationStep>> firstSteps =
+                key.aggregateBased() ? aggregateBasedStepsBySource : stepsBySource;
+
+        for (SnapshotTransformationStep first : firstSteps.getOrDefault(key.fromType(), List.of())) {
+            List<SnapshotTransformationStep> rest = pathBetween(first.target(), key.toType());
+
+            if (rest != null) {
+                rest.addFirst(first);
+
+                return List.copyOf(rest);
+            }
+        }
+
+        return List.of();
+    }
+
+    private @Nullable List<SnapshotTransformationStep> pathBetween(VersionedType from, VersionedType to) {
+        if (from.equals(to)) {
+            return new ArrayList<>();
+        }
+
+        for (SnapshotTransformationStep step : stepsBySource.getOrDefault(from, List.of())) {
+            List<SnapshotTransformationStep> rest = pathBetween(step.target(), to);
+
+            if (rest != null) {
+                rest.addFirst(step);
+
+                return rest;
+            }
         }
 
         return null;
@@ -204,6 +240,16 @@ public final class SnapshotTransformerChain implements DescribableComponent {
         return step instanceof MappingSnapshotTransformation<?, ?> mapping && mapping.aggregateBased();
     }
 
+    private static Map<VersionedType, List<SnapshotTransformationStep>> copyOf(
+            Map<VersionedType, List<SnapshotTransformationStep>> stepsBySource
+    ) {
+        Map<VersionedType, List<SnapshotTransformationStep>> copy = new HashMap<>();
+
+        stepsBySource.forEach((source, steps) -> copy.put(source, List.copyOf(steps)));
+
+        return Map.copyOf(copy);
+    }
+
     @Override
     public void describeTo(ComponentDescriptor descriptor) {
         descriptor.describeProperty("transformations", transformations);
@@ -221,6 +267,9 @@ public final class SnapshotTransformerChain implements DescribableComponent {
     record WidenedLookup(List<SnapshotQuery> queries, @Nullable SnapshotQuery aggregateBasedQuery) {
     }
 
+    private record PathKey(VersionedType fromType, boolean aggregateBased, VersionedType toType) {
+    }
+
     /**
      * Builder registering the {@link SnapshotTransformation transformations} of a {@link SnapshotTransformerChain}.
      */
@@ -228,8 +277,9 @@ public final class SnapshotTransformerChain implements DescribableComponent {
 
         private final List<SnapshotTransformation> transformations = new ArrayList<>();
         private final Set<SnapshotTransformationStep> steps = Collections.newSetFromMap(new LinkedHashMap<>());
-        private final Map<VersionedType, SnapshotTransformationStep> stepsBySource = new HashMap<>();
-        private final Map<VersionedType, SnapshotTransformationStep> aggregateBasedStepsBySource = new HashMap<>();
+        private final Map<VersionedType, List<SnapshotTransformationStep>> stepsBySource = new HashMap<>();
+        private final Map<VersionedType, List<SnapshotTransformationStep>> aggregateBasedStepsBySource =
+                new HashMap<>();
 
         private Builder() {
         }
@@ -237,12 +287,13 @@ public final class SnapshotTransformerChain implements DescribableComponent {
         /**
          * Registers the given {@code transformation}. Registering the same transformation more than once has no
          * further effect.
+         * <p>
+         * Several transformations may start from the same identity, transforming its snapshots into different
+         * identities, such as when the state of one entity is split over several.
          *
          * @param transformation the transformation to register, cannot be {@code null}
          * @return this builder, for chaining
-         * @throws NullPointerException        if {@code transformation} is {@code null}
-         * @throws ChainConfigurationException if the transformation transforms snapshots from an identity another
-         *                                     registered transformation already transforms from
+         * @throws NullPointerException if {@code transformation} is {@code null}
          */
         public Builder register(SnapshotTransformation transformation) {
             requireNonNull(transformation, "transformation may not be null");
@@ -260,13 +311,16 @@ public final class SnapshotTransformerChain implements DescribableComponent {
          * Builds the chain.
          *
          * @return the chain, never {@code null}
-         * @throws ChainConfigurationException if the registered transformations form a cycle, if any identity can be
-         *                                     transformed from Axon Framework 4 snapshots of more than one payload
-         *                                     type, or if the payload type and revision of such a snapshot coincide
-         *                                     with an identity a snapshot of the same type may be stored at
+         * @throws ChainConfigurationException if the registered transformations form a cycle, if a snapshot can be
+         *                                     transformed from one identity into another along more than one path, if
+         *                                     any identity can be transformed from Axon Framework 4 snapshots of more
+         *                                     than one payload type, or if the payload type and revision of such a
+         *                                     snapshot coincide with an identity a snapshot of the same type may be
+         *                                     stored at
          */
         public SnapshotTransformerChain build() {
             rejectCycles();
+            rejectSeveralPaths();
 
             SnapshotTransformerChain chain = new SnapshotTransformerChain(this);
 
@@ -287,32 +341,98 @@ public final class SnapshotTransformerChain implements DescribableComponent {
                 return;
             }
 
-            Map<VersionedType, SnapshotTransformationStep> bySource =
+            Map<VersionedType, List<SnapshotTransformationStep>> bySource =
                     isAggregateBased(step) ? aggregateBasedStepsBySource : stepsBySource;
-            SnapshotTransformationStep existing = bySource.putIfAbsent(step.source(), step);
 
-            if (existing != null) {
-                throw new ChainConfigurationException(
-                        "Snapshots stored as " + step.source() + " can only be transformed by one transformation, "
-                                + "but are transformed by both [" + existing + "] and [" + step + "]"
-                );
-            }
+            bySource.computeIfAbsent(step.source(), source -> new ArrayList<>()).add(step);
         }
 
         private void rejectCycles() {
-            for (VersionedType start : stepsBySource.keySet()) {
-                Set<VersionedType> seen = new HashSet<>(Set.of(start));
+            Set<VersionedType> done = new HashSet<>();
 
-                for (SnapshotTransformationStep step = stepsBySource.get(start);
-                     step != null;
-                     step = stepsBySource.get(step.target())) {
-                    if (!seen.add(step.target())) {
-                        throw new ChainConfigurationException(
-                                "The registered snapshot transformations form a cycle through " + step.target()
-                        );
-                    }
-                }
+            for (VersionedType start : stepsBySource.keySet()) {
+                rejectCycleFrom(start, new LinkedHashSet<>(), done);
             }
+        }
+
+        private void rejectCycleFrom(VersionedType identity, Set<VersionedType> onPath, Set<VersionedType> done) {
+            if (done.contains(identity)) {
+                return;
+            }
+
+            if (!onPath.add(identity)) {
+                throw new ChainConfigurationException(
+                        "The registered snapshot transformations form a cycle through " + identity
+                );
+            }
+
+            for (SnapshotTransformationStep step : stepsBySource.getOrDefault(identity, List.of())) {
+                rejectCycleFrom(step.target(), onPath, done);
+            }
+
+            onPath.remove(identity);
+            done.add(identity);
+        }
+
+        /*
+         * Rejects transformations along which a snapshot found at one identity reaches another along more than one
+         * path, as the outcome would depend on which path is taken. Relies on the transformations being free of
+         * cycles.
+         */
+        private void rejectSeveralPaths() {
+            Map<VersionedType, Map<VersionedType, Integer>> countsByIdentity = new HashMap<>();
+
+            for (VersionedType source : stepsBySource.keySet()) {
+                rejectSeveralPaths(source, pathCounts(source, countsByIdentity));
+            }
+
+            for (Map.Entry<VersionedType, List<SnapshotTransformationStep>> entry
+                    : aggregateBasedStepsBySource.entrySet()) {
+                Map<VersionedType, Integer> counts = new HashMap<>();
+
+                for (SnapshotTransformationStep step : entry.getValue()) {
+                    counts.merge(step.target(), 1, Integer::sum);
+                    pathCounts(step.target(), countsByIdentity).forEach(
+                            (target, count) -> counts.merge(target, count, Integer::sum)
+                    );
+                }
+
+                rejectSeveralPaths(entry.getKey(), counts);
+            }
+        }
+
+        private static void rejectSeveralPaths(VersionedType source, Map<VersionedType, Integer> counts) {
+            counts.forEach((target, count) -> {
+                if (count > 1) {
+                    throw new ChainConfigurationException(
+                            "Snapshots stored as " + source + " can be transformed into " + target
+                                    + " along more than one path"
+                    );
+                }
+            });
+        }
+
+        /*
+         * Returns, for every identity reachable from the given one, the number of paths leading there.
+         */
+        private Map<VersionedType, Integer> pathCounts(VersionedType identity,
+                                                       Map<VersionedType, Map<VersionedType, Integer>> memo) {
+            Map<VersionedType, Integer> known = memo.get(identity);
+
+            if (known != null) {
+                return known;
+            }
+
+            Map<VersionedType, Integer> counts = new HashMap<>();
+
+            for (SnapshotTransformationStep step : stepsBySource.getOrDefault(identity, List.of())) {
+                counts.merge(step.target(), 1, Integer::sum);
+                pathCounts(step.target(), memo).forEach((target, count) -> counts.merge(target, count, Integer::sum));
+            }
+
+            memo.put(identity, counts);
+
+            return counts;
         }
     }
 }
