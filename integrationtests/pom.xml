@@ -37,5 +37,7 @@
         <module>legacy</module>
         <module>multitenancy</module>
         <module>workflow</module>
+        <module>workflow-postgres-probe</module>
+        <module>workflow-axonserver-probe</module>
     </modules>
 </project>
