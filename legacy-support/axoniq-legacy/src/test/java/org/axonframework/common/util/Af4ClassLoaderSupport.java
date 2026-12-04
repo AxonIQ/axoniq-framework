@@ -153,5 +153,21 @@ public final class Af4ClassLoaderSupport {
                 return loadedClass;
             }
         }
+
+        /**
+         * Finds Axon Framework 4's resources first, as its classes, so that a library reading the bytecode of an Axon
+         * Framework 4 class, such as JobRunr analyzing a job lambda, reads that class rather than the Axon Framework 5
+         * class of the same name.
+         */
+        @Override
+        public URL getResource(String name) {
+            if (name.startsWith("org/axonframework/")) {
+                URL resource = findResource(name);
+                if (resource != null) {
+                    return resource;
+                }
+            }
+            return super.getResource(name);
+        }
     }
 }

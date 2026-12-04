@@ -40,12 +40,15 @@ import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.autoconfigure.data.jpa.JpaRepositoriesAutoConfiguration;
 import org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import java.lang.reflect.Type;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import javax.sql.DataSource;
 
@@ -179,8 +182,8 @@ class LegacyDeadlineManagerAutoConfigurationTest {
             testContext.withUserConfiguration(DbSchedulerContext.class, NamedDeadlineTaskContext.class)
                        .run(context -> {
                            assertThat(context).hasNotFailed();
-                           assertThat(context.getBeansOfType(Task.class)).containsOnlyKeys("deadlineDetailsTask")
-                                                                         .containsValue(NamedDeadlineTaskContext.TASK);
+                           assertThat(deadlineTasks(context)).containsOnlyKeys("deadlineDetailsTask")
+                                                             .containsValue(NamedDeadlineTaskContext.TASK);
                        });
         }
 
@@ -194,7 +197,7 @@ class LegacyDeadlineManagerAutoConfigurationTest {
             testContext.withUserConfiguration(DbSchedulerContext.class, QualifiedDeadlineTaskContext.class)
                        .run(context -> {
                            assertThat(context).hasNotFailed();
-                           assertThat(context.getBeansOfType(Task.class)).containsOnlyKeys("customDeadlineTask");
+                           assertThat(deadlineTasks(context)).containsOnlyKeys("customDeadlineTask");
                        });
         }
     }
@@ -208,7 +211,10 @@ class LegacyDeadlineManagerAutoConfigurationTest {
          */
         @Test
         void theAutoConfiguredDeadlineManagerShutsDownTheJobSchedulerOnce() {
+            // the JobRunr event scheduler shuts down the same JobScheduler, as in Axon Framework 4
             testContext.withUserConfiguration(SpiedJobSchedulerContext.class)
+                       .withPropertyValues("spring.autoconfigure.exclude="
+                                                   + LegacyJobRunrEventSchedulerAutoConfiguration.class.getName())
                        .run(context -> {
                            // given
                            assertThat(context).hasSingleBean(JobRunrDeadlineManager.class);
@@ -221,6 +227,20 @@ class LegacyDeadlineManagerAutoConfigurationTest {
                            verify(jobScheduler, times(1)).shutdown();
                        });
         }
+    }
+
+    /**
+     * Returns the {@link Task} beans executing deadlines, leaving out the task of the event scheduler that is registered
+     * next to them.
+     */
+    private static Map<String, Task<?>> deadlineTasks(ApplicationContext context) {
+        Map<String, Task<?>> tasks = new HashMap<>();
+        context.getBeansOfType(Task.class).forEach((name, task) -> {
+            if ("AxonDeadline".equals(task.getName())) {
+                tasks.put(name, task);
+            }
+        });
+        return tasks;
     }
 
     @Configuration
