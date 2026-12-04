@@ -67,7 +67,8 @@ public record WaitAssociation(String workflowId,
      * that cannot be read yields a wait association without an {@link #eventName()}, which matches every routed event.
      *
      * @param startedWaitEvent a wait-step STARTED event, carrying {@code workflowId} and {@code stepName} metadata
-     * @return the wait association of the started wait
+     * @return the wait association of the started wait, with a {@code null} event name when the payload names no
+     * awaited event or cannot be read; such a wait association matches every routed event
      */
     public static WaitAssociation fromStartedEvent(EventMessage startedWaitEvent) {
         var metadata = startedWaitEvent.metadata();
@@ -91,16 +92,5 @@ public record WaitAssociation(String workflowId,
                          stepName, workflowId, e);
         }
         return new WaitAssociation(workflowId, stepName, null, Set.of());
-    }
-
-    /**
-     * Returns whether this wait association matches every routed event, because its STARTED payload could not be read.
-     * <p>
-     * Matching every event keeps such a wait from missing the event it waits for.
-     *
-     * @return {@code true} when this wait association has no {@link #eventName()}
-     */
-    public boolean isWildcard() {
-        return eventName == null;
     }
 }

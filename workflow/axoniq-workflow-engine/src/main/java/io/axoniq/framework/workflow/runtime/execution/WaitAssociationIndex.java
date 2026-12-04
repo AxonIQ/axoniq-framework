@@ -28,7 +28,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiPredicate;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
@@ -62,13 +61,11 @@ final class WaitAssociationIndex {
     // A changed open wait is added under its new placement before it leaves its old one.
     private final ConcurrentHashMap<Placement, Set<WaitAssociationKey>> openWaitKeysByPlacement =
             new ConcurrentHashMap<>();
-    // The association paths that open waits of an event name are placed by. Never shrinks: a definition uses only a
-    // few paths.
-    private final ConcurrentHashMap<QualifiedName, Set<KeyPath>> keyPaths = new ConcurrentHashMap<>();
+    // The event properties that open waits of an event name are placed by. Never shrinks: a definition awaits only a
+    // few properties.
+    private final ConcurrentHashMap<QualifiedName, Set<AwaitedEventProperty>> awaitedPropertiesByEventName =
+            new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Set<WaitAssociationKey>> openWaitKeysByWorkflow = new ConcurrentHashMap<>();
-    // Counts open waits whose placement changed. A lookup that runs during such a change may miss the wait, so it
-    // tries again.
-    private final AtomicLong placementChanges = new AtomicLong();
     private final ConcurrentHashMap<Integer, ClaimedSegment> claimedSegments = new ConcurrentHashMap<>();
 
     /**
@@ -123,7 +120,7 @@ final class WaitAssociationIndex {
         claimedSegments.clear();
         openWaits.clear();
         openWaitKeysByPlacement.clear();
-        keyPaths.clear();
+        awaitedPropertiesByEventName.clear();
         openWaitKeysByWorkflow.clear();
     }
 
@@ -165,7 +162,7 @@ final class WaitAssociationIndex {
     }
 
     /**
-     * Returns the workflows that may be waiting for the given event. Reads the event's value at each association path
+     * Returns the workflows that may be waiting for the given event. Reads the event's value of each awaited property
      * that open waits of its name are placed by, and checks only the open waits found by those values, by the name
      * alone, or without a name.
      *
@@ -176,24 +173,12 @@ final class WaitAssociationIndex {
      *                          delivery
      */
     Set<String> match(EventMessage event, ProcessingContext context) {
-        for (int attempt = 0; attempt < 3; attempt++) {
-            long placementChangesBefore = placementChanges.get();
-            var matches = lookup(event, context);
-            if (placementChanges.get() == placementChangesBefore) {
-                return matches;
-            }
-        }
-        // Placements keep changing: check every open wait, which a placement change cannot hide.
-        return findMatching(openWaits.keySet(), event, context);
-    }
-
-    private Set<String> lookup(EventMessage event, ProcessingContext context) {
         var matches = new HashSet<String>();
         var eventName = event.type().qualifiedName();
-        for (var path : keyPaths.getOrDefault(eventName, Set.of())) {
-            var value = path.read(event, context);
+        for (var property : awaitedPropertiesByEventName.getOrDefault(eventName, Set.of())) {
+            var value = property.read(event, context);
             if (value != null) {
-                var placement = new Placement.ByValue(eventName, path, String.valueOf(value));
+                var placement = new Placement.ByAssociation(eventName, property, String.valueOf(value));
                 matches.addAll(findMatching(openWaitKeysByPlacement.get(placement), event, context));
             }
         }
@@ -237,14 +222,15 @@ final class WaitAssociationIndex {
         }
         var key = new WaitAssociationKey(wait.workflowId(), wait.stepName());
         var openWait = new IndexedWait(wait.eventName(), List.copyOf(checks), placementOf(wait, checkable));
-        if (openWait.placement() instanceof Placement.ByValue byValue) {
-            keyPaths.computeIfAbsent(byValue.eventName(), name -> ConcurrentHashMap.newKeySet()).add(byValue.path());
+        if (openWait.placement() instanceof Placement.ByAssociation byAssociation) {
+            awaitedPropertiesByEventName.computeIfAbsent(byAssociation.eventName(),
+                                                         name -> ConcurrentHashMap.newKeySet())
+                                        .add(byAssociation.property());
         }
         openWaitKeysByWorkflow.compute(key.workflowId(), (ignored, keys) -> addTo(keys, key));
         openWaitKeysByPlacement.compute(openWait.placement(), (ignored, keys) -> addTo(keys, key));
         var previous = openWaits.put(key, openWait);
         if (previous != null && !previous.placement().equals(openWait.placement())) {
-            placementChanges.incrementAndGet();
             openWaitKeysByPlacement.computeIfPresent(previous.placement(), (ignored, keys) -> removeFrom(keys, key));
         }
     }
@@ -260,9 +246,9 @@ final class WaitAssociationIndex {
         }
         return checkable.stream()
                         .min(Comparator.comparing(SerializedAssociation::serialize))
-                        .<Placement>map(association -> new Placement.ByValue(
+                        .<Placement>map(association -> new Placement.ByAssociation(
                                 eventName,
-                                new KeyPath(association.qualifier(), association.path()),
+                                new AwaitedEventProperty(association.qualifier(), association.path()),
                                 association.value()
                         ))
                         .orElse(new Placement.ByEventName(eventName));
@@ -315,9 +301,9 @@ final class WaitAssociationIndex {
     }
 
     /**
-     * Where an association reads its value: a plain payload or metadata path.
+     * The event property an open wait awaits a value of: a plain payload or metadata path.
      */
-    private record KeyPath(String qualifier, String path) {
+    private record AwaitedEventProperty(String qualifier, String path) {
 
         @Nullable Object read(EventMessage event, ProcessingContext context) {
             var retriever = PayloadPropertyValueRetriever.QUALIFIER.equals(qualifier)
@@ -338,11 +324,12 @@ final class WaitAssociationIndex {
         Placement ANY_EVENT = new AnyEvent();
 
         /**
-         * An open wait with an {@code =} association, found by the event's value at that association's path. The value
-         * is text, because {@code =} compares the text of the event's value, so a lookup by it finds exactly the open
-         * waits that association accepts.
+         * An open wait with an {@code =} association, found by the event's value of that association's property. The
+         * value is text, because {@code =} compares the text of the event's value, so a lookup by it finds exactly the
+         * open waits that association accepts.
          */
-        record ByValue(QualifiedName eventName, KeyPath path, String value) implements Placement {
+        record ByAssociation(QualifiedName eventName, AwaitedEventProperty property, String value)
+                implements Placement {
 
         }
 
@@ -354,7 +341,8 @@ final class WaitAssociationIndex {
         }
 
         /**
-         * An open wait whose STARTED payload could not be read, found for every event.
+         * An open wait without an event name, because its STARTED payload names no event or cannot be read. Found for
+         * every event.
          */
         record AnyEvent() implements Placement {
 

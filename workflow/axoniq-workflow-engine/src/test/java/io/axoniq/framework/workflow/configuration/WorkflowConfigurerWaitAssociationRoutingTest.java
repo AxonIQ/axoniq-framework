@@ -134,6 +134,22 @@ class WorkflowConfigurerWaitAssociationRoutingTest {
     }
 
     @Test
+    void aPaidEventWithAnUnreadablePayloadKeepsEverySegmentClaimed() {
+        // given
+        var configuration = start(Duration.ofSeconds(5));
+        startWaitingWorkflow(configuration, "order-1");
+        var processor = engineProcessor(configuration);
+
+        // when: the open waits cannot read an order id from a payload that is not an object
+        publishPayload(configuration, "paid", "not-an-object");
+
+        // then: paid reaches every segment, and a segment whose handler throws on it is released
+        await().during(Duration.ofSeconds(3))
+               .atMost(4, TimeUnit.SECONDS)
+               .until(() -> processor.processingStatus().size() == SEGMENT_COUNT);
+    }
+
+    @Test
     void aPaidEventScheduledBeforeTheOwningSegmentHandlesTheWaitStillWakesTheWorkflow() {
         // given: the segments hold back the wait STARTED events, as busy segments would. They also hold back the
         // workflow STARTED events until each workflow published one: a workflow runs its body only once its segment
@@ -337,7 +353,11 @@ class WorkflowConfigurerWaitAssociationRoutingTest {
     }
 
     private static String publish(AxonConfiguration configuration, String eventName, String orderId) {
-        var event = new GenericEventMessage(new MessageType(eventName), Map.of("orderId", orderId));
+        return publishPayload(configuration, eventName, Map.of("orderId", orderId));
+    }
+
+    private static String publishPayload(AxonConfiguration configuration, String eventName, Object payload) {
+        var event = new GenericEventMessage(new MessageType(eventName), payload);
         configuration.getComponent(UnitOfWorkFactory.class)
                      .create("publish-" + eventName)
                      .executeWithResult(ctx -> configuration.getComponent(EventStore.class)

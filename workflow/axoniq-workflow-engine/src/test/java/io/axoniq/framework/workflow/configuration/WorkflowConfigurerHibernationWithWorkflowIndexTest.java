@@ -10,7 +10,7 @@ package io.axoniq.framework.workflow.configuration;
 import io.axoniq.framework.workflow.dsl.api.WorkflowStatus;
 import io.axoniq.framework.workflow.index.inmemory.InMemoryWorkflowIndex;
 import io.axoniq.framework.workflow.runtime.execution.WaitAssociation;
-import io.axoniq.framework.workflow.runtime.execution.WorkflowEngineHibernationPasses;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowEngineHibernationAccess;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndex;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChanges;
@@ -293,7 +293,7 @@ class WorkflowConfigurerHibernationWithWorkflowIndexTest extends WorkflowConfigu
         await().atMost(5, TimeUnit.SECONDS)
                .pollInterval(Duration.ofMillis(10))
                .failFast("The claim loaded the workflow into memory.", () -> inMemory(configuration, workflowId))
-               .until(() -> WorkflowEngineHibernationPasses.isHibernated(engine(configuration), workflowId));
+               .until(() -> WorkflowEngineHibernationAccess.isHibernated(engine(configuration), workflowId));
     }
 
     private void awaitRowsOfWaitingWorkflow(String workflowId) {

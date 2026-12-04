@@ -134,15 +134,16 @@ public class SimpleWorkflowManager implements WorkflowManager {
      * it exists and still matches the query.
      */
     private CompletableFuture<List<WorkflowState>> matching(WorkflowStateQuery query) {
-        return matching(query, candidates -> CompletableFuture.completedFuture(workflowId -> true));
+        return matching(query, Set.of(), candidates -> CompletableFuture.completedFuture(workflowId -> true));
     }
 
     /**
-     * Resolves the states matching a query, like {@link #matching(WorkflowStateQuery)}, sourcing only the candidates
-     * the filter accepts that the given function returns for them.
+     * Resolves the states matching a query, like {@link #matching(WorkflowStateQuery)}, with the given extra
+     * candidates, sourcing only the candidates the filter accepts that the given function returns for them.
      */
     private CompletableFuture<List<WorkflowState>> matching(
             WorkflowStateQuery query,
+            Set<String> extraCandidates,
             Function<List<String>, CompletableFuture<Predicate<String>>> sourceable
     ) {
         return executionRepository.findAll(query)
@@ -152,6 +153,7 @@ public class SimpleWorkflowManager implements WorkflowManager {
                                       var candidates = new LinkedHashSet<String>();
                                       history.stream().map(WorkflowHistory::workflowId).forEach(candidates::add);
                                       explicitWorkflowIds(query).forEach(candidates::add);
+                                      candidates.addAll(extraCandidates);
                                       candidates.removeAll(byId.keySet());
                                       return new Merge(byId, List.copyOf(candidates));
                                   })
@@ -186,32 +188,40 @@ public class SimpleWorkflowManager implements WorkflowManager {
     }
 
     /**
-     * Resolves the live workflows matching a query: the executions in memory, plus the other
-     * {@link RunningWorkflows running workflows}, sourced from the {@link WorkflowStore}.
+     * Resolves the live workflows matching a query: the executions in memory, plus the workflows registered for
+     * cancellation that are not in memory, plus the other {@link RunningWorkflows running workflows} among the
+     * candidates. Every one that is not in memory is sourced from the {@link WorkflowStore}.
      */
     private CompletableFuture<List<WorkflowState>> matchingLive(WorkflowStateQuery query) {
-        return matching(query, this::running);
+        var registered = cancellationService.registeredWorkflowIds();
+        return matching(query, registered, candidates -> running(candidates, registered));
     }
 
     /**
-     * Returns a filter for the running workflows among the given candidates, read from the index when it can tell, and
-     * from the sourced {@link RunningWorkflows} otherwise.
+     * Returns a filter for the running workflows among the given candidates. A workflow registered for cancellation
+     * runs on this node. For the others, the filter reads the index when it can tell, and the sourced
+     * {@link RunningWorkflows} otherwise.
      */
-    private CompletableFuture<Predicate<String>> running(List<String> candidates) {
-        if (candidates.isEmpty()) {
-            return CompletableFuture.completedFuture(workflowId -> false);
+    private CompletableFuture<Predicate<String>> running(List<String> candidates, Set<String> registered) {
+        var unknown = candidates.stream().filter(workflowId -> !registered.contains(workflowId)).toList();
+        if (unknown.isEmpty()) {
+            return CompletableFuture.completedFuture(registered::contains);
         }
         return unitOfWorkFactory.create("workflow-manager-running-workflows").executeWithResult(context -> {
             var fromIndex = index == null
                     ? CompletableFuture.completedFuture(Optional.<Set<String>>empty())
-                    : index.running(candidates, context);
+                    : index.running(unknown, context);
             return fromIndex.thenCompose(running -> {
                 if (running.isPresent()) {
-                    Predicate<String> filter = running.get()::contains;
+                    Set<String> fromRows = running.get();
+                    Predicate<String> filter = workflowId -> registered.contains(workflowId)
+                            || fromRows.contains(workflowId);
                     return CompletableFuture.completedFuture(filter);
                 }
-                return workflowStore.loadRunningWorkflows(context)
-                                    .thenApply(sourced -> (Predicate<String>) sourced::contains);
+                return workflowStore.loadRunningWorkflows(context).thenApply(
+                        sourced -> (Predicate<String>) workflowId -> registered.contains(workflowId)
+                                || sourced.contains(workflowId)
+                );
             });
         });
     }
@@ -372,7 +382,8 @@ public class SimpleWorkflowManager implements WorkflowManager {
                     ));
                 }
                 return CompletableFuture.allOf(operations.toArray(CompletableFuture[]::new))
-                                        .thenApply(ignored -> !operations.isEmpty());
+                                        .thenApply(ignored -> operations.stream()
+                                                                        .anyMatch(CompletableFuture::resultNow));
             });
         }
 

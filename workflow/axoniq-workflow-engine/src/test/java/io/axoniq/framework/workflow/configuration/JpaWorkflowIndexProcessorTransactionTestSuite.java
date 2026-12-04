@@ -22,7 +22,7 @@ import io.axoniq.framework.workflow.runtime.execution.DefaultEventNameCustomizer
 import io.axoniq.framework.workflow.runtime.execution.EventSourcedWorkflowState;
 import io.axoniq.framework.workflow.runtime.execution.WaitAssociation;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowEngine;
-import io.axoniq.framework.workflow.runtime.execution.WorkflowEngineHibernationPasses;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowEngineHibernationAccess;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowStarted;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChanges;
@@ -209,7 +209,7 @@ abstract class JpaWorkflowIndexProcessorTransactionTestSuite {
             var stopped = start();
             var workflowId = startWaitingWorkflow(stopped, "order-1");
             await().atMost(10, TimeUnit.SECONDS).pollInterval(Duration.ofMillis(50)).until(() -> {
-                WorkflowEngineHibernationPasses.runPass(engine(stopped));
+                WorkflowEngineHibernationAccess.runIdleScan(engine(stopped));
                 return !workflowsInMemory(stopped).contains(workflowId);
             });
             stopped.shutdown();
@@ -223,7 +223,7 @@ abstract class JpaWorkflowIndexProcessorTransactionTestSuite {
                    .pollInterval(Duration.ofMillis(10))
                    .failFast("The claim loaded the workflow into memory.",
                              () -> workflowsInMemory(restarted).contains(workflowId))
-                   .until(() -> WorkflowEngineHibernationPasses.isHibernated(engine(restarted), workflowId));
+                   .until(() -> WorkflowEngineHibernationAccess.isHibernated(engine(restarted), workflowId));
         }
     }
 

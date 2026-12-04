@@ -25,11 +25,13 @@ import io.axoniq.framework.workflow.runtime.api.manager.WorkflowManager;
 import io.axoniq.framework.workflow.runtime.association.Associations;
 import io.axoniq.framework.workflow.runtime.execution.AbstractWorkflowContext;
 import io.axoniq.framework.workflow.runtime.execution.DefaultEventNameCustomizer;
+import io.axoniq.framework.workflow.runtime.execution.DefaultWorkflowScheduler;
 import io.axoniq.framework.workflow.runtime.execution.EventSourcedWorkflowState;
 import io.axoniq.framework.workflow.runtime.execution.PayloadPropertyWorkflowIdProvider;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowCancellationService;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowEngine;
-import io.axoniq.framework.workflow.runtime.execution.WorkflowEngineHibernationPasses;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowEngineHibernationAccess;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowScheduler;
 import io.axoniq.framework.workflow.runtime.execution.payload.GlobalOnlyPayloadReducer;
 import io.axoniq.framework.workflow.runtime.execution.payload.LocalOnlyPayloadReducer;
 import io.axoniq.framework.workflow.runtime.util.MetadataUtils;
@@ -61,6 +63,7 @@ import org.axonframework.modelling.repository.Repository;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.*;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -70,6 +73,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -82,7 +86,7 @@ import static org.awaitility.Awaitility.await;
 
 /**
  * Tests, on a real configuration with an in-memory event store, that a workflow waiting only for an event or a deadline
- * leaves memory on a hibernation pass, and that the awaited event, its deadline, a cancellation or a segment claim
+ * leaves memory on an idle scan, and that the awaited event, its deadline, a cancellation or a segment claim
  * restores it from the event store.
  *
  * @author Stefan Dragisic
@@ -102,6 +106,10 @@ class WorkflowConfigurerHibernationTest {
     private final List<AxonConfiguration> configurations = new ArrayList<>();
     // The hibernation interval of the next configuration, in milliseconds; 0 keeps the default.
     private long hibernationInterval;
+    // Whether the next configuration tracks workflow history.
+    private boolean history = true;
+    // The scheduler of the next configuration; null keeps the default.
+    private @Nullable GatedScheduler scheduler;
     private final CountDownLatch chargeDone = new CountDownLatch(1);
     private final AtomicInteger flakyChargeAttempts = new AtomicInteger();
 
@@ -111,6 +119,9 @@ class WorkflowConfigurerHibernationTest {
         storageEngine.releaseHeldStart();
         storageEngine.releaseHeldSourcing();
         configurations.forEach(AxonConfiguration::shutdown);
+        if (scheduler != null) {
+            scheduler.shutdown();
+        }
     }
 
     @Nested
@@ -183,6 +194,27 @@ class WorkflowConfigurerHibernationTest {
         }
 
         @Test
+        void isCancelledThroughTheWorkflowManagerByAStatusQueryWithoutHistory() {
+            // given: a hibernated workflow, and no workflow history
+            history = false;
+            var configuration = start(true);
+            var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
+            awaitHibernated(configuration, workflowId);
+
+            // when
+            find(configuration, WorkflowManager.class).orElseThrow()
+                                                      .findMany(WorkflowStateQuery.byWorkflowStatus(
+                                                              WorkflowStatus.STARTED
+                                                      ))
+                                                      .requestWorkflowCancellation(null)
+                                                      .orTimeout(10, TimeUnit.SECONDS)
+                                                      .join();
+
+            // then
+            awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.CANCELLED);
+        }
+
+        @Test
         void isWokenAgainWhenTheWakeAtItsDeadlineFails() {
             // given: a sleep of 2 seconds, an event store that cannot be read when the deadline expires, and a
             // hibernation interval of half a second, after which a failed wake is tried again
@@ -201,18 +233,48 @@ class WorkflowConfigurerHibernationTest {
         }
 
         @Test
-        void receivesEveryAwaitedEventWhileHibernationPassesRun() throws InterruptedException {
-            // given: workflows waiting for their order to be paid, and passes running without a pause
+        void isForgottenByASegmentReleaseWhileItsFailedWakeIsRetried() throws InterruptedException {
+            // given: a sleep of 2 seconds, and an event store that cannot be read when the deadline expires, so the
+            // wake fails and schedules its retry, which the scheduler holds
+            scheduler = new GatedScheduler();
+            var configuration = start(true);
+            var engine = engine(configuration);
+            var workflowId = startWorkflow(configuration, "sleep", "order-1", SLEEP_STEP);
+            awaitHibernated(configuration, workflowId);
+            scheduler.holdRetryWake();
+            storageEngine.failSourcing(true);
+            assertThat(scheduler.awaitHeldRetryWake()).isTrue();
+
+            // when: a release of the segments waits for the workflow while its retry is scheduled
+            var release = Thread.ofPlatform().start(() -> IntStream.range(0, SEGMENT_COUNT).forEach(
+                    segmentId -> WorkflowEngineHibernationAccess.startReleaseOf(
+                            engine, new Segment(segmentId, SEGMENT_COUNT - 1)
+                    )
+            ));
+            await().atMost(5, TimeUnit.SECONDS).until(() -> Set.of(Thread.State.WAITING,
+                                                                  Thread.State.TIMED_WAITING,
+                                                                  Thread.State.BLOCKED)
+                                                           .contains(release.getState()));
+            scheduler.releaseHeldRetryWake();
+            await().atMost(5, TimeUnit.SECONDS).until(() -> !release.isAlive());
+
+            // then: a node that no longer holds its segment keeps nothing of it
+            assertThat(WorkflowEngineHibernationAccess.isHibernated(engine, workflowId)).isFalse();
+        }
+
+        @Test
+        void receivesEveryAwaitedEventWhileIdleScansRun() throws InterruptedException {
+            // given: workflows waiting for their order to be paid, and idle scans running without a pause
             var configuration = start(true);
             var orderIds = IntStream.range(0, 20).mapToObj(i -> "order-" + i).toList();
             var workflowIds = orderIds.stream()
                                       .map(orderId -> startWorkflow(configuration, "wait", orderId, WAIT_STEP))
                                       .toList();
             var engine = engine(configuration);
-            var passesRunning = new AtomicBoolean(true);
-            var passes = Thread.ofVirtual().start(() -> {
-                while (passesRunning.get()) {
-                    WorkflowEngineHibernationPasses.runPass(engine);
+            var idleScansRunning = new AtomicBoolean(true);
+            var idleScans = Thread.ofVirtual().start(() -> {
+                while (idleScansRunning.get()) {
+                    WorkflowEngineHibernationAccess.runIdleScan(engine);
                     LockSupport.parkNanos(Duration.ofMillis(1).toNanos());
                 }
             });
@@ -226,8 +288,8 @@ class WorkflowConfigurerHibernationTest {
                                                                       workflowId,
                                                                       WorkflowStatus.COMPLETED));
             } finally {
-                passesRunning.set(false);
-                passes.join(Duration.ofSeconds(5));
+                idleScansRunning.set(false);
+                idleScans.join(Duration.ofSeconds(5));
             }
         }
 
@@ -296,7 +358,7 @@ class WorkflowConfigurerHibernationTest {
             var workflowId = startWorkflow(configuration, "waitThenWait", "order-1", WAIT_STEP);
             assertThat(storageEngine.awaitHeldStart()).isTrue();
 
-            // when: passes run while the second wait primitive waits for its STARTED event
+            // when: idle scans run while the second wait primitive waits for its STARTED event
             awaitStaysInMemory(configuration, workflowId);
             storageEngine.releaseHeldStart();
 
@@ -313,13 +375,13 @@ class WorkflowConfigurerHibernationTest {
             var configuration = start(true);
             var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
             var engine = engine(configuration);
-            IntStream.range(0, SEGMENT_COUNT).forEach(segmentId -> WorkflowEngineHibernationPasses.startReleaseOf(
+            IntStream.range(0, SEGMENT_COUNT).forEach(segmentId -> WorkflowEngineHibernationAccess.startReleaseOf(
                     engine, new Segment(segmentId, SEGMENT_COUNT - 1)
             ));
 
             // when / then: it is not hibernated on a node that no longer holds its segment
             awaitStaysInMemory(configuration, workflowId);
-            assertThat(WorkflowEngineHibernationPasses.isHibernated(engine, workflowId)).isFalse();
+            assertThat(WorkflowEngineHibernationAccess.isHibernated(engine, workflowId)).isFalse();
         }
 
         @Test
@@ -452,10 +514,10 @@ class WorkflowConfigurerHibernationTest {
             var engine = engine(configuration);
 
             // when
-            WorkflowEngineHibernationPasses.startReleaseOf(engine, new Segment(0, 3));
+            WorkflowEngineHibernationAccess.startReleaseOf(engine, new Segment(0, 3));
 
             // then: it stays hibernated, and its event, which segment 2 delivers, completes it
-            assertThat(WorkflowEngineHibernationPasses.isHibernated(engine, workflowId)).isTrue();
+            assertThat(WorkflowEngineHibernationAccess.isHibernated(engine, workflowId)).isTrue();
             publish(configuration, "paid", workflowId, "");
             awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED);
         }
@@ -475,10 +537,10 @@ class WorkflowConfigurerHibernationTest {
             var engine = engine(configuration);
 
             // when
-            WorkflowEngineHibernationPasses.startReleaseOf(engine, Segment.ROOT_SEGMENT);
+            WorkflowEngineHibernationAccess.startReleaseOf(engine, Segment.ROOT_SEGMENT);
 
             // then: it does not stay hibernated on a node that no longer holds its segment
-            assertThat(WorkflowEngineHibernationPasses.isHibernated(engine, workflowId)).isFalse();
+            assertThat(WorkflowEngineHibernationAccess.isHibernated(engine, workflowId)).isFalse();
         }
 
         /**
@@ -503,7 +565,7 @@ class WorkflowConfigurerHibernationTest {
         private void awaitCompletedAndNotHibernated(AxonConfiguration configuration, List<String> workflowIds) {
             workflowIds.forEach(workflowId -> awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED));
             var engine = engine(configuration);
-            assertThat(workflowIds).noneMatch(workflowId -> WorkflowEngineHibernationPasses.isHibernated(
+            assertThat(workflowIds).noneMatch(workflowId -> WorkflowEngineHibernationAccess.isHibernated(
                     engine, workflowId
             ));
         }
@@ -774,10 +836,13 @@ class WorkflowConfigurerHibernationTest {
                                    .contextFactory(c -> HibernationContext::new);
         if (hibernation) {
             // left out otherwise, so the disabled case runs on the default
-            module.withHibernation();
+            var settings = WorkflowHibernationConfiguration.defaults();
+            module.withHibernation(hibernationInterval > 0
+                                           ? settings.withInterval(Duration.ofMillis(hibernationInterval))
+                                           : settings);
         }
-        if (hibernationInterval > 0) {
-            module.hibernationInterval(hibernationInterval);
+        if (!history) {
+            module.withoutHistory();
         }
         var configurer = WorkflowConfigurer.create();
         configure(configurer);
@@ -785,6 +850,10 @@ class WorkflowConfigurerHibernationTest {
                 .registerComponent(EventStorageEngine.class, cfg -> storageEngine)
                 .registerComponent(TokenStore.class, cfg -> tokenStore)
                 .registerModule(module));
+        var gatedScheduler = scheduler;
+        if (gatedScheduler != null) {
+            configurer.componentRegistry(cr -> cr.registerComponent(WorkflowScheduler.class, cfg -> gatedScheduler));
+        }
         var configuration = configurer.build();
         configurations.add(configuration);
         configuration.start();
@@ -816,24 +885,24 @@ class WorkflowConfigurerHibernationTest {
     }
 
     /**
-     * Runs hibernation passes until the workflow left memory. A pass that finds the workflow before it is safe, for
-     * example before it received its own STARTED event, is dropped, so a later pass hibernates it.
+     * Runs idle scans until the workflow left memory. An idle scan that finds the workflow before it is safe, for
+     * example before it received its own STARTED event, is dropped, so a later idle scan hibernates it.
      */
     void awaitHibernated(AxonConfiguration configuration, String workflowId) {
         var engine = engine(configuration);
         await().atMost(5, TimeUnit.SECONDS).pollInterval(Duration.ofMillis(50)).until(() -> {
-            WorkflowEngineHibernationPasses.runPass(engine);
+            WorkflowEngineHibernationAccess.runIdleScan(engine);
             return !inMemory(configuration, workflowId);
         });
     }
 
     /**
-     * Runs hibernation passes for a second, and fails as soon as the workflow left memory.
+     * Runs idle scans for a second, and fails as soon as the workflow left memory.
      */
     private static void awaitStaysInMemory(AxonConfiguration configuration, String workflowId) {
         var engine = engine(configuration);
         await().during(Duration.ofSeconds(1)).atMost(3, TimeUnit.SECONDS).until(() -> {
-            WorkflowEngineHibernationPasses.runPass(engine);
+            WorkflowEngineHibernationAccess.runIdleScan(engine);
             return inMemory(configuration, workflowId);
         });
     }
@@ -849,7 +918,7 @@ class WorkflowConfigurerHibernationTest {
     }
 
     /**
-     * Waits until the claim of the workflow's segment loaded it into memory, then runs hibernation passes until it
+     * Waits until the claim of the workflow's segment loaded it into memory, then runs idle scans until it
      * hibernated again. A subclass whose claim keeps the workflow out of memory overrides it.
      */
     void awaitHibernatedAfterTheClaim(AxonConfiguration configuration, String workflowId) {
@@ -857,7 +926,7 @@ class WorkflowConfigurerHibernationTest {
                .pollInterval(Duration.ofMillis(10))
                .until(() -> inMemory(configuration, workflowId));
         awaitHibernated(configuration, workflowId);
-        assertThat(WorkflowEngineHibernationPasses.isHibernated(engine(configuration), workflowId)).isTrue();
+        assertThat(WorkflowEngineHibernationAccess.isHibernated(engine(configuration), workflowId)).isTrue();
     }
 
     /**
@@ -1069,6 +1138,51 @@ class WorkflowConfigurerHibernationTest {
         @Override
         public void describeTo(ComponentDescriptor descriptor) {
             descriptor.describeWrapperOf(delegate);
+        }
+    }
+
+    /**
+     * Delegates to a {@link DefaultWorkflowScheduler}. While told to, it holds the next timer that the retry of a
+     * failed wake schedules until released, so the retry keeps the lock of its workflow meanwhile.
+     */
+    private static final class GatedScheduler implements WorkflowScheduler {
+
+        private final ScheduledThreadPoolExecutor timerExecutor = new ScheduledThreadPoolExecutor(1);
+        private final WorkflowScheduler delegate = new DefaultWorkflowScheduler(Clock.systemUTC(), timerExecutor);
+        private final CountDownLatch retryWakeHeld = new CountDownLatch(1);
+        private final CountDownLatch retryWakeReleased = new CountDownLatch(1);
+        private volatile boolean holdRetryWake;
+
+        private void holdRetryWake() {
+            holdRetryWake = true;
+        }
+
+        private boolean awaitHeldRetryWake() throws InterruptedException {
+            return retryWakeHeld.await(10, TimeUnit.SECONDS);
+        }
+
+        private void releaseHeldRetryWake() {
+            retryWakeReleased.countDown();
+        }
+
+        private void shutdown() {
+            releaseHeldRetryWake();
+            timerExecutor.shutdownNow();
+        }
+
+        @Override
+        public ScheduledTask schedule(Instant deadline) {
+            if (holdRetryWake && StackWalker.getInstance().walk(
+                    frames -> frames.anyMatch(frame -> frame.getMethodName().equals("retryWake")))) {
+                holdRetryWake = false;
+                retryWakeHeld.countDown();
+                try {
+                    retryWakeReleased.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            return delegate.schedule(deadline);
         }
     }
 

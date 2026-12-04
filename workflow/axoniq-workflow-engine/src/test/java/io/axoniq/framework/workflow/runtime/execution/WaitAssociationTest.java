@@ -64,7 +64,6 @@ class WaitAssociationTest {
             assertThat(row.stepName()).isEqualTo(STEP_NAME);
             assertThat(row.eventName()).isEqualTo(new QualifiedName("PaymentReceived"));
             assertThat(row.associations()).containsExactlyInAnyOrder("payload:orderId=42", "metadata:tenant=acme");
-            assertThat(row.isWildcard()).isFalse();
         }
 
         @Test
@@ -81,7 +80,6 @@ class WaitAssociationTest {
             // then
             assertThat(row.eventName()).isEqualTo(new QualifiedName("PaymentReceived"));
             assertThat(row.associations()).containsExactly("payload:orderId=42");
-            assertThat(row.isWildcard()).isFalse();
         }
 
         @Test
@@ -124,7 +122,6 @@ class WaitAssociationTest {
             var row = WaitAssociation.fromStartedEvent(event);
 
             // then
-            assertThat(row.isWildcard()).isTrue();
             assertThat(row.eventName()).isNull();
             assertThat(row.associations()).isEmpty();
         }
@@ -138,7 +135,7 @@ class WaitAssociationTest {
             var row = WaitAssociation.fromStartedEvent(event);
 
             // then
-            assertThat(row.isWildcard()).isTrue();
+            assertThat(row.eventName()).isNull();
             assertThat(row.workflowId()).isEqualTo(WORKFLOW_ID);
             assertThat(row.stepName()).isEqualTo(STEP_NAME);
         }

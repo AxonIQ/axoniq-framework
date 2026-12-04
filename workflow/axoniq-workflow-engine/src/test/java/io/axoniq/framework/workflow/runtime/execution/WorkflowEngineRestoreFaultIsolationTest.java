@@ -25,11 +25,13 @@ import org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory;
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
 import org.junit.jupiter.api.*;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -176,6 +178,65 @@ class WorkflowEngineRestoreFaultIsolationTest {
         assertThat(workflowEngine.workflowExecutions())
                 .as("the skipped instance is not materialized; it keeps its durable state for a later claim")
                 .hasSize(1);
+    }
+
+    @Test
+    void aFailedLoadOfTheOpenWaitsStillStartsTheRestoredWorkflows() {
+        // given
+        registerDefinition(HEALTHY_WORKFLOW, "1.0.0");
+        restorable(HEALTHY_ID, HEALTHY_WORKFLOW, "1.0.0");
+        when(workflowStore.loadWaitAssociations(any()))
+                .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("open waits unavailable")));
+
+        // when
+        var claim = claim();
+
+        // then: without its open waits the segment hands each event to every workflow it owns, so the restored
+        // workflows can still run
+        assertThatCode(() -> claim.orTimeout(5, TimeUnit.SECONDS).join()).doesNotThrowAnyException();
+        assertThat(bodyStarts).containsExactly(HEALTHY_ID);
+    }
+
+    @Test
+    void aSlowLoadOfTheOpenWaitsStillStartsTheRestoredWorkflows() {
+        // given: the open waits take longer to load than the restore timeout
+        registerDefinition(HEALTHY_WORKFLOW, "1.0.0");
+        restorable(HEALTHY_ID, HEALTHY_WORKFLOW, "1.0.0");
+        workflowEngine.restoreTimeout = Duration.ofMillis(200);
+        when(workflowStore.loadWaitAssociations(any())).thenReturn(new CompletableFuture<>());
+
+        // when
+        var claim = claim();
+
+        // then
+        assertThatCode(() -> claim.orTimeout(5, TimeUnit.SECONDS).join()).doesNotThrowAnyException();
+        assertThat(bodyStarts).containsExactly(HEALTHY_ID);
+    }
+
+    @Test
+    void openWaitsThatFinishLoadingAfterTheirClaimGaveUpDoNotMarkALaterClaimLoaded() {
+        // given: the first claim gives up on loading its open waits, then the segment is released and claimed again,
+        // and the second claim's load has not finished yet
+        registerDefinition(HEALTHY_WORKFLOW, "1.0.0");
+        restorable(HEALTHY_ID, HEALTHY_WORKFLOW, "1.0.0");
+        workflowEngine.restoreTimeout = Duration.ofMillis(200);
+        var firstLoad = new CompletableFuture<WaitAssociations>();
+        var secondLoad = new CompletableFuture<WaitAssociations>();
+        when(workflowStore.loadWaitAssociations(any())).thenReturn(firstLoad, secondLoad);
+        claim().orTimeout(5, TimeUnit.SECONDS).join();
+        workflowEngine.releaseWorkflowsFor(ONLY_SEGMENT).orTimeout(5, TimeUnit.SECONDS).join();
+        claim();
+
+        // when: the first claim's load finishes now, with the open waits as they were when it read them
+        firstLoad.complete(new EventSourcedWaitAssociations());
+
+        // then: an outdated list can miss waits opened since, so until the second claim loaded its own open waits,
+        // the segment keeps handing each event to every workflow it owns
+        assertThat(workflowEngine.waitIndex.isLoaded(ONLY_SEGMENT)).isFalse();
+    }
+
+    private CompletableFuture<Void> claim() {
+        return workflowEngine.restoreWorkflowsFor(ONLY_SEGMENT, null, sourcingContext(), new StubProcessingContext());
     }
 
     /**

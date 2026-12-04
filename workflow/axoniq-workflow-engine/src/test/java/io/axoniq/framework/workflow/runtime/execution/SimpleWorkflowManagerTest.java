@@ -158,6 +158,43 @@ class SimpleWorkflowManagerTest {
     }
 
     @Test
+    void cancelsEveryMatchingLiveInstanceWhileTheStoreCannotBeRead() {
+        // given: 2 workflows in memory, and a store that cannot be read
+        var executions = new InMemoryWorkflowExecutionRepository();
+        executions.save("order-42", () -> execution("order-42", "PaymentWorkflow"));
+        executions.save("order-43", () -> execution("order-43", "PaymentWorkflow"));
+        var cancellations = new WorkflowCancellationService();
+        cancellations.register("order-42", cancellation(false, 2));
+        cancellations.register("order-43", cancellation(true, 3));
+        var manager = manager(history(), executions, cancellations, unreadableStore());
+
+        // when
+        var instances = manager.findMany(WorkflowStateQuery.byWorkflowDefinitionId(
+                VersionedType.of("PaymentWorkflow", "1.0")
+        ));
+
+        // then
+        assertThat(instances.requestStepCancellation("reserve-funds", null).join()).isTrue();
+        assertThat(instances.requestCancellationOfAllSteps(null).join()).isEqualTo(5);
+        assertThat(instances.requestWorkflowCancellation(null)).isCompleted();
+    }
+
+    @Test
+    void cancelsNoStepOfARunningWorkflowThatIsNotLiveOnThisNode() {
+        // given: a running workflow that only the history knows, because another node runs it
+        var history = history(new WorkflowHistory("order-42", state("order-42", "PaymentWorkflow")));
+        var manager = manager(history);
+
+        // when
+        var instances = manager.findMany(WorkflowStateQuery.byWorkflowDefinitionId(
+                VersionedType.of("PaymentWorkflow", "1.0")
+        ));
+
+        // then
+        assertThat(instances.requestStepCancellation("reserve-funds", null).join()).isFalse();
+    }
+
+    @Test
     void returnsAStateThatDoesNotChangeWhenTheProjectedStateChangesLater() {
         var projectedState = state("order-42", "PaymentWorkflow");
         var history = history(new WorkflowHistory("order-42", projectedState));
@@ -240,12 +277,49 @@ class SimpleWorkflowManagerTest {
     private static SimpleWorkflowManager manager(WorkflowHistoryRepository history,
                                                  WorkflowExecutionRepository executions,
                                                  WorkflowCancellationService cancellations) {
+        return manager(history, executions, cancellations, storeMirroring(history));
+    }
+
+    private static SimpleWorkflowManager manager(WorkflowHistoryRepository history,
+                                                 WorkflowExecutionRepository executions,
+                                                 WorkflowCancellationService cancellations,
+                                                 WorkflowStore store) {
         return new SimpleWorkflowManager(history,
                                          executions,
                                          cancellations,
-                                         storeMirroring(history),
+                                         store,
                                          new SimpleUnitOfWorkFactory(EmptyApplicationContext.INSTANCE),
                                          Runnable::run);
+    }
+
+    /**
+     * A store that fails every read, the way an unreachable event store would.
+     */
+    private static WorkflowStore unreadableStore() {
+        var unreachable = new IllegalStateException("The event store is unreachable.");
+        return new WorkflowStore() {
+            @Override
+            public CompletableFuture<RunningWorkflows> loadRunningWorkflows(ProcessingContext processingContext) {
+                return CompletableFuture.failedFuture(unreachable);
+            }
+
+            @Override
+            public CompletableFuture<WaitAssociations> loadWaitAssociations(ProcessingContext processingContext) {
+                return CompletableFuture.failedFuture(unreachable);
+            }
+
+            @Override
+            public CompletableFuture<WorkflowState> loadWorkflow(String workflowId,
+                                                                 ProcessingContext processingContext) {
+                return CompletableFuture.failedFuture(unreachable);
+            }
+
+            @Override
+            public CompletableFuture<Optional<WorkflowState>> findWorkflow(String workflowId,
+                                                                           ProcessingContext processingContext) {
+                return CompletableFuture.failedFuture(unreachable);
+            }
+        };
     }
 
     /**

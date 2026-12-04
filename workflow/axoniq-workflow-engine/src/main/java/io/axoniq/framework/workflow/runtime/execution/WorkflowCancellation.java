@@ -81,11 +81,12 @@ public interface WorkflowCancellation {
         PendingRequest consumeWorkflowCancellation();
 
         /**
-         * Aborts an unconsumed workflow cancellation request because its workflow execution is no longer live.
+         * Closes this coordinator because its workflow execution is no longer live. Every request that did not finish
+         * yet, and every later request, fails with the given reason.
          *
          * @param reason reason the cancellation can no longer be performed
          */
-        void abortPendingWorkflowCancellation(CancellationException reason);
+        void close(CancellationException reason);
     }
 
     /**

@@ -264,13 +264,21 @@ Workflows that need different settings go into separate workflow modules.
 
 A workflow hibernates only while it waits for events or deadlines, never while an `execute` step runs.
 It wakes up when an event it waits for arrives, when the nearest timeout of its waits expires, or when a cancellation is requested for it.
+A cancellation that reaches a workflow at the moment it hibernates fails with a `CancellationException`.
+Request it again, and the workflow wakes up for it.
 Hibernating writes no events.
 
 Give the waits of hibernating workflows associations, see xref:waiting-for-events.adoc#_association_dsl[Association DSL].
 A wait with a custom predicate and no associations wakes every hibernated workflow that waits for the same event name, because each one is loaded to check the predicate.
 
 Every 30 seconds, the engine asks the workflows in memory to hibernate.
-Set `hibernationInterval` on the module, in milliseconds, to change that.
+To change that, pass a `WorkflowHibernationConfiguration` with another interval:
+
+[source,java]
+----
+include::example$workflows/configuration/ConfigurationExamples.java[tag=hibernation-interval,indent=0]
+----
+
 A wake that failed, for example because the event store was unreachable, is tried again after 1 second, and then after twice as long each time, up to the same interval.
 
 Hibernation trades memory for load time, because every wake replays the history of the workflow.
@@ -283,8 +291,6 @@ In every other setup, a segment claim replays every unfinished workflow of the s
 
 Hibernation relies on the workflow body being deterministic, like every replay does.
 The engine stops a hibernating body the way it stops the workflows of a released segment, so a body that catches exceptions around a step result must rethrow the `StepInterruptedException`.
-
-See xref:workflow-internals.adoc#hibernation[Hibernation internals] for how the engine decides when a workflow hibernates, and how it keeps and wakes hibernated workflows.
 
 [[workflow-index]]
 == Workflow index
@@ -383,7 +389,7 @@ Add the four entities to the persistence unit that the `JpaWorkflowIndex` uses.
 
 |`WorkflowIndexSegmentEntry`
 |Segment of the workflow processor
-|The name of the workflow module, the range of segment keys of the segment, and the position of its last stored token. Only the workflow manager reads it, see xref:workflow-internals.adoc#workflow-manager-index[Workflow manager].
+|The name of the workflow module, the range of segment keys of the segment, and the position of its last stored token. Only the workflow manager reads it.
 |===
 
 A row holds a module name and a workflow id of at most 255 characters, a step name of at most 1024 characters, and at most 10,000 bytes of associations per wait.
@@ -448,8 +454,6 @@ Their first segment claims initialize it.
 
 A workflow module with a workflow index refuses to start when its processor could store a token past changes the rows do not hold.
 That is the case when the processor has event handling components of its own, uses another progress strategy, or keeps its tokens in an `InMemoryTokenStore` while the workflow index survives a restart.
-
-See xref:workflow-internals.adoc#segment-claims[Segment claims] for how a segment claim reads the rows, and how the engine writes them.
 
 [[spring-boot]]
 == Spring Boot
@@ -554,8 +558,9 @@ See <<running-on-several-nodes,Running on several nodes>> for the token store, f
 == Performance tuning
 
 The engine processor handles each segment on one thread at a time.
-After every batch it waits until every workflow of the segment is at a safe point, and only then stores its position.
-Throughput therefore grows with the number of segments processed in parallel, and with fewer of these waits.
+It stores the position of a segment once every workflow of that segment is at a safe point.
+It keeps handling events while the workflows get there, so a workflow that waits for a later event does not hold up its segment.
+Throughput therefore grows with the number of segments processed in parallel.
 The event store usually sets the limit, so change one setting at a time and measure.
 
 === Segments and threads
@@ -578,13 +583,13 @@ Size the connection pool above the thread count, with room for those steps, so t
 === Batch size
 
 The batch size sets how many events the processor handles before it commits and checkpoints.
-A larger batch means fewer commits and fewer waits for a safe point.
-Each wait can take longer, because a batch touches more workflows.
+A larger batch means fewer commits and fewer checkpoints.
+Each checkpoint can take longer to reach a safe point, because a batch touches more workflows.
 
 === Checkpoint interval
 
 The engine requests a checkpoint after every event it handles.
-A positive checkpoint interval forwards at most one request per segment within that interval, so the processor waits less often under load.
+A positive checkpoint interval forwards at most one request per segment within that interval, so the workflows are asked to reach a safe point less often under load.
 The stored position then lags by at most the events of one interval, and those events are processed again after a crash.
 The interval is in milliseconds. It defaults to `0`, which forwards every request.
 
@@ -701,7 +706,6 @@ Engine-published workflow events are also written with event-store tags.
 
 These tags are intended for event-sourced read models such as "currently running workflow executions" and "currently
 waiting steps".
-The engine reads the same tags to route events to waiting workflows, see xref:workflow-internals.adoc#event-routing[Event routing].
 
 === Correlation data propagation
 
