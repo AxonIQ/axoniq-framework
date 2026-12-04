@@ -164,6 +164,25 @@ class DefaultWorkflowCancellationTest {
             assertThat(replaced.hasPendingWorkflowCancellation()).isFalse();
         }
 
+        @Test
+        void failsAnAllStepsCancellationOnTheReplacedCoordinatorWhoseStepsWereCleared() {
+            // given
+            var replaced = requestForRealExecution();
+            service.register("workflow-id", replaced);
+
+            // when
+            service.register("workflow-id", requestForRealExecution());
+
+            // then
+            // a replaced execution stops and clears its running steps, so the caller must be told to ask again
+            var later = replaced.requestCancellationOfAllSteps(null);
+            assertThat(later).isCompletedExceptionally();
+            assertThatThrownBy(later::join)
+                    .isInstanceOf(CancellationException.class)
+                    .rootCause()
+                    .hasMessageContaining("request it again");
+        }
+
         private static GenericEventMessage stepStarted(String stepName) {
             return new GenericEventMessage(
                     new MessageType("io.acme.ApprovalStarted"),
