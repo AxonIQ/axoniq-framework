@@ -25,6 +25,13 @@ import org.axonframework.messaging.core.VersionedType;
 record RenameSnapshotTransformation(VersionedType source, VersionedType target)
         implements SnapshotTransformationStep {
 
+    /*
+     * Renames the given state, which leaves the state itself untouched; only the identity it is stored under changes.
+     */
+    Object apply(Object state) {
+        return state;
+    }
+
     @Override
     public String toString() {
         return "RenameSnapshotTransformation{from=" + source + ", to=" + target + '}';

@@ -93,7 +93,7 @@ public final class SnapshotTransformerChain implements DescribableComponent {
      * distance from the current type along the declared transformations, nearest first.
      */
     WidenedLookup widen(VersionedType currentType) {
-        return widenedLookups.computeIfAbsent(exact(currentType), this::resolveBackward);
+        return widenedLookups.computeIfAbsent(currentType, this::resolveBackward);
     }
 
     /*
@@ -107,29 +107,27 @@ public final class SnapshotTransformerChain implements DescribableComponent {
                                VersionedType toType,
                                GeneralConverter generalConverter,
                                @Nullable ProcessingContext context) {
-        VersionedType exactFrom = exact(fromType);
-        VersionedType exactTo = exact(toType);
-
         Map<VersionedType, SnapshotTransformationStep> bySource =
                 aggregateBased ? aggregateBasedStepsBySource : stepsBySource;
-        SnapshotTransformationStep step = bySource.get(exactFrom);
+        SnapshotTransformationStep step = bySource.get(fromType);
         Object transformed = state;
         Converter converter = step instanceof MappingSnapshotTransformation<?, ?> mapping && mapping.converter() != null
                 ? mapping.converter()
                 : generalConverter;
 
         while (step != null) {
-            if (step instanceof MappingSnapshotTransformation<?, ?> mapping) {
-                transformed = mapping.apply(transformed, converter, context);
+            transformed = switch (step) {
+                case MappingSnapshotTransformation<?, ?> mapping -> mapping.apply(transformed, converter, context);
+                case RenameSnapshotTransformation rename -> rename.apply(transformed);
+            };
 
-                if (transformed == null) {
-                    return null;
-                }
+            if (transformed == null) {
+                return null;
             }
 
             VersionedType stepTarget = step.target();
 
-            if (stepTarget.equals(exactTo)) {
+            if (stepTarget.equals(toType)) {
                 return transformed;
             }
 
@@ -187,22 +185,20 @@ public final class SnapshotTransformerChain implements DescribableComponent {
             }
         }
 
-        SnapshotQuery aggregateBasedQuery = aggregateBasedVersionsByName.entrySet().stream()
-                                                                        .findFirst()
-                                                                        .map(e -> new SnapshotQuery(e.getKey(),
-                                                                                                    e.getValue()))
-                                                                        .orElse(null);
-
-        return new WidenedLookup(List.copyOf(queries), aggregateBasedQuery);
+        return new WidenedLookup(List.copyOf(queries), aggregateBasedQueryOf(aggregateBasedVersionsByName));
     }
 
-    private static VersionedType exact(VersionedType type) {
-        return VersionedType.of(type.qualifiedName(), type.version());
+    /*
+     * Returns the query for the aggregate-based snapshot of the given payload type and its acceptable revisions, or
+     * null when there is none. The given map holds at most one payload type.
+     */
+    private static @Nullable SnapshotQuery aggregateBasedQueryOf(Map<QualifiedName, Set<String>> versionsByName) {
+        return versionsByName.entrySet()
+                             .stream()
+                             .findFirst()
+                             .map(entry -> new SnapshotQuery(entry.getKey(), entry.getValue()))
+                             .orElse(null);
     }
-
-
-
-
 
     private static boolean isAggregateBased(SnapshotTransformationStep step) {
         return step instanceof MappingSnapshotTransformation<?, ?> mapping && mapping.aggregateBased();
@@ -273,6 +269,11 @@ public final class SnapshotTransformerChain implements DescribableComponent {
             rejectCycles();
 
             SnapshotTransformerChain chain = new SnapshotTransformerChain(this);
+
+            /*
+             * Resolving the lookup of every target validates the transformations now, rather than on the first load of
+             * an affected entity. The resolved lookups are cached as well.
+             */
 
             for (SnapshotTransformationStep step : steps) {
                 chain.widen(step.target());

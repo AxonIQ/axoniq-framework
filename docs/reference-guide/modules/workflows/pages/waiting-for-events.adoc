@@ -170,12 +170,14 @@ include::example$workflows/waitingforevents/WaitingForEventsExamples.java[tag=sl
 Under the hood, this is a `waitForEvent` with an event condition that never matches—so it always times out after the specified duration.
 
 ++++
+<!-- vale off -->
 <div class="et-player" data-autoplay>
   <div class="et-src" data-title="sleep — 10-day delay">
-1 started CooldownPeriodStarted {"startTime": "2026-03-25T10:00:00Z", "eventName": "Void", "associations": [], "timeoutTime": "2026-04-04T10:00:00Z"}
+1 started CooldownPeriodStarted {"startTime": "2026-03-25T10:00:00Z", "eventName": "java.lang.Void", "associations": [], "timeoutTime": "2026-04-04T10:00:00Z"}
 2 timedout CooldownPeriodTimedOut "2026-04-04T10:00:00Z"
   </div>
 </div>
+<!-- vale on -->
 ++++
 
 A sleep step always produces a STARTED followed by a TIMED_OUT.

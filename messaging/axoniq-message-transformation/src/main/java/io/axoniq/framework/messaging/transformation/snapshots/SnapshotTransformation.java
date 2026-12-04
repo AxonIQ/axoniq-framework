@@ -72,8 +72,7 @@ public sealed interface SnapshotTransformation permits SnapshotTransformation.De
      * @throws NullPointerException if {@code source} is {@code null}
      */
     static EntryStep from(VersionedType source) {
-        return new EntryStep(VersionedType.of(requireNonNull(source, "source may not be null").qualifiedName(),
-                                              source.version()));
+        return new EntryStep(requireNonNull(source, "source may not be null"));
     }
 
     /**
@@ -95,9 +94,7 @@ public sealed interface SnapshotTransformation permits SnapshotTransformation.De
      * @throws NullPointerException if {@code source} is {@code null}
      */
     static AggregateBasedEntryStep fromAggregateBased(VersionedType source) {
-        requireNonNull(source, "source may not be null");
-
-        return new AggregateBasedEntryStep(VersionedType.of(source.qualifiedName(), source.version()));
+        return new AggregateBasedEntryStep(requireNonNull(source, "source may not be null"));
     }
 
     /**
@@ -110,10 +107,9 @@ public sealed interface SnapshotTransformation permits SnapshotTransformation.De
      * @throws IllegalArgumentException if {@code target} is the same identity as {@code source}
      */
     static Declaration rename(VersionedType source, VersionedType target) {
-        VersionedType exactSource = VersionedType.of(requireNonNull(source, "source may not be null").qualifiedName(),
-                                                     source.version());
+        requireNonNull(source, "source may not be null");
 
-        return new Declaration(new RenameSnapshotTransformation(exactSource, renameTarget(exactSource, target)));
+        return new Declaration(new RenameSnapshotTransformation(source, renameTarget(source, target)));
     }
 
     /**
@@ -324,15 +320,14 @@ public sealed interface SnapshotTransformation permits SnapshotTransformation.De
     }
 
     private static VersionedType renameTarget(VersionedType source, VersionedType target) {
-        VersionedType exactTarget = VersionedType.of(requireNonNull(target, "target may not be null").qualifiedName(),
-                                                     target.version());
+        requireNonNull(target, "target may not be null");
 
-        if (exactTarget.equals(source)) {
+        if (target.equals(source)) {
             throw new IllegalArgumentException(
                     "A transformation must change the identity, but it already is: " + source
             );
         }
 
-        return exactTarget;
+        return target;
     }
 }

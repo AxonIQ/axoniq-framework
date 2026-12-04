@@ -188,7 +188,7 @@ final class SnapshotTransformingEventStoreTransaction implements EventStoreTrans
             }
 
             boolean aggregateBased =
-                    !identities.contains(VersionedType.of(fromType.qualifiedName(), fromType.version()))
+                    !identities.contains(fromType)
                             && aggregateBasedQuery != null
                             && aggregateBasedQuery.qualifiedName().equals(fromType.qualifiedName())
                             && aggregateBasedQuery.accepts(fromType.version());

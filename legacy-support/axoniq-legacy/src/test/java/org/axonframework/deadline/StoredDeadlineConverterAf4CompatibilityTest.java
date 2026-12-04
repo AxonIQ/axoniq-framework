@@ -9,9 +9,10 @@
 package org.axonframework.deadline;
 
 import com.thoughtworks.xstream.XStream;
+import org.axonframework.common.util.AxonFramework4;
+import org.axonframework.common.util.AxonFramework4.Flavor;
 import org.axonframework.conversion.xstream.XStreamConverter;
-import org.axonframework.deadline.AxonFramework4.CompatScope;
-import org.axonframework.deadline.AxonFramework4.Flavor;
+import org.axonframework.deadline.AxonFramework4Deadlines.CompatScope;
 import org.axonframework.messaging.ScopeDescriptor;
 import org.axonframework.modelling.saga.SagaScopeDescriptor;
 import org.junit.jupiter.api.*;
@@ -45,7 +46,7 @@ class StoredDeadlineConverterAf4CompatibilityTest {
     }
 
     @ParameterizedTest
-    @MethodSource("org.axonframework.deadline.AxonFramework4#flavorsAndRawPayloads")
+    @MethodSource("org.axonframework.common.util.AxonFramework4#flavorsAndRawPayloads")
     void aStringOrBytesPayloadIsStoredAsAxonFramework4StoredIt(Flavor flavor, Object payload) {
         // given
         Object axonFramework4Stored =
