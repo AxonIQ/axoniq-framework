@@ -275,6 +275,7 @@ include::example$workflows/configuration/ConfigurationExamples.java[tag=hibernat
 ----
 
 A wake that failed, for example because the event store was unreachable, is tried again after 1 second, and then after twice as long each time, up to the same interval.
+While a wake fails, the segment of the workflow keeps its stored token, so its events are processed again after a restart.
 
 Hibernation trades memory for load time, because every wake replays the history of the workflow.
 Enable it for workflows that wait for days or months.
