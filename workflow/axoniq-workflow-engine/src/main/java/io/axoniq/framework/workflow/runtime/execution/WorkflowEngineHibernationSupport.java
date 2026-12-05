@@ -536,7 +536,8 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
      * Wakes a hibernated workflow on the calling wake thread. The restored execution runs on a unit of work of its own,
      * the way a claimed segment's executions do. It loads outside the lock of the workflow, so an event that arrives
      * meanwhile is queued instead of waiting. It waits for the load, so a failed wake schedules its retry on this
-     * thread rather than on the thread that times the load out.
+     * thread rather than on the thread that times the load out. The workflow replaces its hibernation only after that
+     * unit of work completed, so a unit of work that fails, at commit too, leaves the hibernation for the retry.
      */
     private void wakeDetached(String workflowId, Consumer<WorkflowExecution> beforeStart) {
         var hibernation = hibernations.get(workflowId);
@@ -544,24 +545,24 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
             return;
         }
         try {
-            unitOfWorkFactory.create("wake-" + workflowId)
-                             .executeWithResult(executionContext -> {
-                                 var segment = hibernation.segment();
-                                 if (segment != null) {
-                                     executionContext.putResource(Segment.RESOURCE_KEY, segment);
-                                 }
-                                 var loaded = loader.load(workflowId, executionContext, segment);
-                                 try (var ignored = lockFactory.obtainLock(workflowId)) {
-                                     // Only the hibernation this wake loaded: one dropped meanwhile left this node,
-                                     // and one that replaced it may be newer than what was loaded.
-                                     if (hibernations.get(workflowId) == hibernation) {
-                                         wake(workflowId, hibernation, loaded, beforeStart);
-                                     }
-                                 }
-                                 return CompletableFuture.completedFuture(null);
-                             })
-                             .orTimeout(restoreTimeout.get().toMillis(), TimeUnit.MILLISECONDS)
-                             .join();
+            var loaded = unitOfWorkFactory.create("wake-" + workflowId)
+                                          .executeWithResult(executionContext -> {
+                                              var segment = hibernation.segment();
+                                              if (segment != null) {
+                                                  executionContext.putResource(Segment.RESOURCE_KEY, segment);
+                                              }
+                                              return CompletableFuture.completedFuture(
+                                                      loader.load(workflowId, executionContext, segment));
+                                          })
+                                          .orTimeout(restoreTimeout.get().toMillis(), TimeUnit.MILLISECONDS)
+                                          .join();
+            try (var ignored = lockFactory.obtainLock(workflowId)) {
+                // Only the hibernation this wake loaded: one dropped meanwhile left this node, and one that replaced
+                // it may be newer than what was loaded.
+                if (hibernations.get(workflowId) == hibernation) {
+                    wake(workflowId, hibernation, loaded, beforeStart);
+                }
+            }
         } catch (RuntimeException e) {
             retryWake(workflowId, hibernation, e);
         }

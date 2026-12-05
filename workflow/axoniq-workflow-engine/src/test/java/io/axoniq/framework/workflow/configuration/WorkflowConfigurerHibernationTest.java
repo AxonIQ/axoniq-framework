@@ -38,6 +38,7 @@ import io.axoniq.framework.workflow.runtime.execution.payload.LocalOnlyPayloadRe
 import io.axoniq.framework.workflow.runtime.util.MetadataUtils;
 import org.axonframework.common.configuration.AxonConfiguration;
 import org.axonframework.common.configuration.Configuration;
+import org.axonframework.common.configuration.DecoratorDefinition;
 import org.axonframework.common.infra.ComponentDescriptor;
 import org.axonframework.eventsourcing.eventstore.AppendCondition;
 import org.axonframework.eventsourcing.eventstore.EventStorageEngine;
@@ -49,6 +50,8 @@ import org.axonframework.messaging.core.MessageStream;
 import org.axonframework.messaging.core.MessageType;
 import org.axonframework.messaging.core.QualifiedName;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
+import org.axonframework.messaging.core.unitofwork.UnitOfWork;
+import org.axonframework.messaging.core.unitofwork.UnitOfWorkConfiguration;
 import org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory;
 import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventhandling.GenericEventMessage;
@@ -79,6 +82,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.Function;
 import java.util.stream.IntStream;
 
 import static io.axoniq.framework.workflow.runtime.association.PayloadPropertyValueRetriever.payloadProperty;
@@ -113,6 +117,8 @@ class WorkflowConfigurerHibernationTest {
     private @Nullable GatedScheduler scheduler;
     private final CountDownLatch chargeDone = new CountDownLatch(1);
     private final AtomicInteger flakyChargeAttempts = new AtomicInteger();
+    // Whether the unit of work of the next wake fails at commit.
+    private final AtomicBoolean failNextWakeCommit = new AtomicBoolean();
 
     @AfterEach
     void tearDown() {
@@ -230,6 +236,23 @@ class WorkflowConfigurerHibernationTest {
             storageEngine.failSourcing(false);
 
             // then
+            awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED);
+        }
+
+        @Test
+        void isWokenAgainWhenTheCommitOfItsWakeAtItsDeadlineFails() {
+            // given: a sleep of 2 seconds, and a hibernation interval of half a second, after which a failed wake is
+            // tried again
+            hibernationInterval = 500;
+            var configuration = start(true);
+            var workflowId = startWorkflow(configuration, "sleep", "order-1", SLEEP_STEP);
+            awaitHibernated(configuration, workflowId);
+
+            // when: the unit of work of the wake at the deadline fails at commit
+            failNextWakeCommit.set(true);
+
+            // then
+            await().atMost(5, TimeUnit.SECONDS).until(() -> !failNextWakeCommit.get());
             awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED);
         }
 
@@ -682,6 +705,22 @@ class WorkflowConfigurerHibernationTest {
         }
 
         @Test
+        void isWokenAgainWhenTheCommitOfItsWakeFails() {
+            // given
+            var configuration = start(true);
+            var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
+            awaitHibernated(configuration, workflowId);
+            failNextWakeCommit.set(true);
+
+            // when: the payment arrives, and the unit of work of its wake fails at commit
+            publish(configuration, "paid", "order-1", "");
+
+            // then: the wake is tried again, and the workflow gets the payment
+            await().atMost(5, TimeUnit.SECONDS).until(() -> !failNextWakeCommit.get());
+            awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED);
+        }
+
+        @Test
         void isWokenAgainWithinSecondsWhenItsWakeFailsOnce() {
             // given: a hibernated workflow that waits for its order to be paid, the default hibernation interval of 30
             // seconds, and an event store that cannot be read
@@ -886,6 +925,9 @@ class WorkflowConfigurerHibernationTest {
         configurer.componentRegistry(cr -> cr
                 .registerComponent(EventStorageEngine.class, cfg -> storageEngine)
                 .registerComponent(TokenStore.class, cfg -> tokenStore)
+                .registerDecorator(DecoratorDefinition.forType(UnitOfWorkFactory.class)
+                                                      .with((cfg, name, delegate) ->
+                                                                    new FailingWakeCommitUnitOfWorkFactory(delegate)))
                 .registerModule(module));
         var gatedScheduler = scheduler;
         if (gatedScheduler != null) {
@@ -1182,6 +1224,30 @@ class WorkflowConfigurerHibernationTest {
         @Override
         public void describeTo(ComponentDescriptor descriptor) {
             descriptor.describeWrapperOf(delegate);
+        }
+    }
+
+    /**
+     * Delegates to the configured {@link UnitOfWorkFactory}. While told to, it fails the commit of the next unit of work
+     * of a wake once, the way a transactional unit of work whose commit fails would.
+     */
+    private final class FailingWakeCommitUnitOfWorkFactory implements UnitOfWorkFactory {
+
+        private final UnitOfWorkFactory delegate;
+
+        private FailingWakeCommitUnitOfWorkFactory(UnitOfWorkFactory delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public UnitOfWork create(String identifier,
+                                 Function<UnitOfWorkConfiguration, UnitOfWorkConfiguration> customization) {
+            var unitOfWork = delegate.create(identifier, customization);
+            if (identifier.startsWith("wake-") && failNextWakeCommit.compareAndSet(true, false)) {
+                unitOfWork.onCommit(context -> CompletableFuture.failedFuture(
+                        new IllegalStateException("The commit of the wake failed.")));
+            }
+            return unitOfWork;
         }
     }
 
