@@ -13,6 +13,7 @@ import io.axoniq.framework.workflow.dsl.api.ExecuteStepDefinition;
 import io.axoniq.framework.workflow.dsl.api.PayloadMapping;
 import io.axoniq.framework.workflow.dsl.api.PrimitiveMetadata;
 import io.axoniq.framework.workflow.dsl.api.StepStatus;
+import io.axoniq.framework.workflow.dsl.api.StepWaitInfo;
 import io.axoniq.framework.workflow.dsl.api.Timing;
 import io.axoniq.framework.workflow.dsl.api.WaitForStepDefinition;
 import io.axoniq.framework.workflow.dsl.api.WorkflowStatus;
@@ -62,6 +63,8 @@ import org.axonframework.messaging.eventstreaming.StreamingCondition;
 import org.axonframework.modelling.repository.Repository;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.*;
+import org.junit.jupiter.params.provider.*;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -79,6 +82,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static io.axoniq.framework.workflow.runtime.association.PayloadPropertyValueRetriever.payloadProperty;
 import static org.assertj.core.api.Assertions.*;
@@ -112,6 +116,8 @@ class WorkflowHibernationRecoveryBoundaryTest {
     private @Nullable GatedScheduler scheduler;
     private final CountDownLatch chargeDone = new CountDownLatch(1);
     private final AtomicInteger flakyChargeAttempts = new AtomicInteger();
+    // The timeout of the wait of a "timedWait" workflow.
+    private Duration waitTimeout = Duration.ofSeconds(3);
 
     @AfterEach
     void tearDown() {
@@ -286,6 +292,179 @@ class WorkflowHibernationRecoveryBoundaryTest {
         }
     }
 
+    /**
+     * Measures how close to the deadline of a wait an awaited event may arrive and still complete the wait, while the
+     * workflow is hibernated: with every read slow but successful, with one failed read, and with a read outage that
+     * starts when the event is published.
+     */
+    @Nested
+    class DeadlineWindow {
+
+        static Stream<Arguments> slowWakeCases() {
+            var cases = new ArrayList<Arguments>();
+            for (boolean hibernation : new boolean[]{true, false}) {
+                for (long beforeDeadline : new long[]{5, 20, 50, 100, 500}) {
+                    for (long readLatency : new long[]{0, 20, 100, 500}) {
+                        for (int run = 1; run <= 3; run++) {
+                            cases.add(Arguments.of(hibernation, beforeDeadline, readLatency, run));
+                        }
+                    }
+                }
+            }
+            return cases.stream();
+        }
+
+        @ParameterizedTest(name = "hibernation={0} d={1} L={2} run={3}")
+        @MethodSource("slowWakeCases")
+        void slowButSuccessfulWake(boolean hibernation, long beforeDeadline, long readLatency, int run) {
+            // given
+            var configuration = start(hibernation);
+            var workflowId = startWorkflow(configuration, "timedWait", "order-1", WAIT_STEP);
+            if (hibernation) {
+                awaitHibernated(configuration, workflowId);
+            }
+            var deadline = deadline(configuration, workflowId);
+            storageEngine.delaySourcingOf = workflowId;
+            storageEngine.sourceDelayMillis = readLatency;
+            // when
+            var publishedAt = publishAt(configuration, deadline.minusMillis(beforeDeadline));
+            // then
+            var step = awaitTerminalStep(configuration, workflowId);
+            System.out.println("WINDOW slowWake hibernation=" + hibernation + " d=" + beforeDeadline
+                               + " L=" + readLatency + " run=" + run
+                               + " publishedBeforeDeadlineMs=" + Duration.between(publishedAt, deadline).toMillis()
+                               + " stepStatus=" + step.status()
+                               + " endedAfterDeadlineMs=" + Duration.between(deadline, step.timestamp()).toMillis());
+            assertThat(step.status().isTerminal()).isTrue();
+        }
+
+        static Stream<Arguments> oneFailedReadCases() {
+            var cases = new ArrayList<Arguments>();
+            for (boolean hibernation : new boolean[]{true, false}) {
+                for (long beforeDeadline : new long[]{800, 950, 1050, 1200}) {
+                    for (int run = 1; run <= 3; run++) {
+                        cases.add(Arguments.of(hibernation, beforeDeadline, run));
+                    }
+                }
+            }
+            return cases.stream();
+        }
+
+        @ParameterizedTest(name = "hibernation={0} d={1} run={2}")
+        @MethodSource("oneFailedReadCases")
+        void oneFailedRead(boolean hibernation, long beforeDeadline, int run) {
+            // given
+            var configuration = start(hibernation);
+            var workflowId = startWorkflow(configuration, "timedWait", "order-1", WAIT_STEP);
+            if (hibernation) {
+                awaitHibernated(configuration, workflowId);
+            }
+            var deadline = deadline(configuration, workflowId);
+            storageEngine.failNextSourcingsOf = workflowId;
+            storageEngine.failNextSourcings.set(1);
+            // when
+            var publishedAt = publishAt(configuration, deadline.minusMillis(beforeDeadline));
+            // then
+            var step = awaitTerminalStep(configuration, workflowId);
+            System.out.println("WINDOW oneFailedRead hibernation=" + hibernation + " d=" + beforeDeadline
+                               + " run=" + run
+                               + " publishedBeforeDeadlineMs=" + Duration.between(publishedAt, deadline).toMillis()
+                               + " failedReads=" + storageEngine.failedSourcings()
+                               + " stepStatus=" + step.status()
+                               + " endedAfterDeadlineMs=" + Duration.between(deadline, step.timestamp()).toMillis());
+            assertThat(step.status().isTerminal()).isTrue();
+        }
+
+        static Stream<Arguments> outageCases() {
+            return Stream.of(
+                    Arguments.of(true, 5, 10, 6500L, 1), Arguments.of(true, 5, 10, 6500L, 2),
+                    Arguments.of(true, 5, 10, 6500L, 3),
+                    Arguments.of(true, 5, 10, 7500L, 1), Arguments.of(true, 5, 10, 7500L, 2),
+                    Arguments.of(true, 5, 10, 7500L, 3),
+                    Arguments.of(false, 5, 10, 6500L, 1),
+                    Arguments.of(true, 30, 40, 30500L, 1), Arguments.of(true, 30, 40, 30500L, 2),
+                    Arguments.of(true, 30, 40, 30500L, 3),
+                    Arguments.of(true, 30, 40, 31500L, 1), Arguments.of(true, 30, 40, 31500L, 2),
+                    Arguments.of(true, 30, 40, 31500L, 3),
+                    Arguments.of(false, 30, 40, 30500L, 1)
+            );
+        }
+
+        @ParameterizedTest(name = "hibernation={0} outage={1}s wait={2}s d={3} run={4}")
+        @MethodSource("outageCases")
+        void readOutageStartingAtTheEvent(boolean hibernation, int outageSeconds, int waitSeconds,
+                                          long beforeDeadline, int run) {
+            // given
+            waitTimeout = Duration.ofSeconds(waitSeconds);
+            var configuration = start(hibernation);
+            var workflowId = startWorkflow(configuration, "timedWait", "order-1", WAIT_STEP);
+            if (hibernation) {
+                awaitHibernated(configuration, workflowId);
+            }
+            var deadline = deadline(configuration, workflowId);
+            var publishAt = deadline.minusMillis(beforeDeadline);
+            sleepUntil(publishAt.minusMillis(5));
+            storageEngine.failSourcingOf = workflowId;
+            // when
+            var publishedAt = publishAt(configuration, publishAt);
+            sleepUntil(publishedAt.plusSeconds(outageSeconds));
+            storageEngine.failSourcingOf = null;
+            // then
+            var step = awaitTerminalStep(configuration, workflowId);
+            System.out.println("WINDOW outage hibernation=" + hibernation + " outageSeconds=" + outageSeconds
+                               + " d=" + beforeDeadline + " run=" + run
+                               + " publishedBeforeDeadlineMs=" + Duration.between(publishedAt, deadline).toMillis()
+                               + " failedReads=" + storageEngine.failedSourcings()
+                               + " stepStatus=" + step.status()
+                               + " endedAfterDeadlineMs=" + Duration.between(deadline, step.timestamp()).toMillis());
+            assertThat(step.status().isTerminal()).isTrue();
+        }
+
+        /**
+         * Returns the deadline the wait stored in its STARTED event, the instant {@code WaitForDelegate} compares the
+         * clock with.
+         */
+        private Instant deadline(AxonConfiguration configuration, String workflowId) {
+            var started = durableState(configuration, workflowId).getStep(WAIT_STEP);
+            if (started.result() instanceof StepWaitInfo info) {
+                return info.timeoutTime();
+            }
+            if (started.result() instanceof Map<?, ?> map && map.get("timeoutTime") != null) {
+                return Instant.parse(String.valueOf(map.get("timeoutTime")));
+            }
+            System.out.println("WINDOW deadlineFallback resultType="
+                               + (started.result() == null ? null : started.result().getClass().getName()));
+            return started.timestamp().plus(waitTimeout);
+        }
+
+        /**
+         * Publishes the awaited event at the given instant, and returns the instant the publication started.
+         */
+        private Instant publishAt(AxonConfiguration configuration, Instant at) {
+            sleepUntil(at);
+            var publishedAt = Instant.now();
+            publish(configuration, "paid", "order-1", "");
+            return publishedAt;
+        }
+
+        private static void sleepUntil(Instant at) {
+            long remaining;
+            while ((remaining = Duration.between(Instant.now(), at).toNanos()) > 0) {
+                LockSupport.parkNanos(Math.min(remaining, 200_000));
+            }
+        }
+
+        private io.axoniq.framework.workflow.dsl.api.WorkflowStep awaitTerminalStep(AxonConfiguration configuration,
+                                                                                    String workflowId) {
+            await().atMost(200, TimeUnit.SECONDS)
+                   .pollInterval(Duration.ofMillis(100))
+                   .ignoreExceptions()
+                   .until(() -> durableState(configuration, workflowId).getStep(WAIT_STEP).status().isTerminal());
+            storageEngine.sourceDelayMillis = 0;
+            return durableState(configuration, workflowId).getStep(WAIT_STEP);
+        }
+    }
+
     private void body(HibernationContext ctx) {
         var orderId = String.valueOf(ctx.workflowPayload().get("orderId"));
         switch (String.valueOf(ctx.workflowPayload().get("kind"))) {
@@ -293,6 +472,10 @@ class WorkflowHibernationRecoveryBoundaryTest {
                     EventConditions.fromQualifiedName(new QualifiedName("paid"),
                             Associations.associate(payloadProperty("orderId"), "=", orderId)),
                     Duration.ofSeconds(3)));
+            case "timedWait" -> ctx.awaitEvent(waitFor(WAIT_STEP,
+                    EventConditions.fromQualifiedName(new QualifiedName("paid"),
+                            Associations.associate(payloadProperty("orderId"), "=", orderId)),
+                    waitTimeout));
             case "sleep" -> ctx.waitForEvent(sleep(Duration.ofSeconds(2))).await();
             case "retry" -> ctx.awaitExecute(flakyCharge());
             case "waitNextStart" -> ctx.awaitEvent(waitFor(WAIT_STEP,
@@ -606,6 +789,10 @@ class WorkflowHibernationRecoveryBoundaryTest {
         private volatile boolean failSourcing;
         private volatile boolean asyncHold;
         private volatile String failSourcingOf;
+        private final AtomicInteger failNextSourcings = new AtomicInteger();
+        private volatile @Nullable String failNextSourcingsOf;
+        private volatile @Nullable String delaySourcingOf;
+        private volatile long sourceDelayMillis;
         private volatile @Nullable String holdStartOf;
         private volatile @Nullable String holdSourcingOf;
 
@@ -663,9 +850,16 @@ class WorkflowHibernationRecoveryBoundaryTest {
 
         @Override
         public MessageStream<EventMessage> source(SourcingCondition condition, ProcessingContext processingContext) {
-            if (failSourcing || (failSourcingOf != null && sources(condition, failSourcingOf))) {
+            if (failSourcing || (failSourcingOf != null && sources(condition, failSourcingOf))
+                    || (failNextSourcingsOf != null && sources(condition, failNextSourcingsOf)
+                    && failNextSourcings.getAndUpdate(n -> Math.max(0, n - 1)) > 0)) {
                 failedSourcings.incrementAndGet();
                 return MessageStream.failed(new IllegalStateException("The event store is unreachable."));
+            }
+            var delayed = delaySourcingOf;
+            if (delayed != null && sourceDelayMillis > 0 && sources(condition, delayed)) {
+                // Blocks the thread that reads, the way a slow but healthy event store would.
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(sourceDelayMillis));
             }
             var workflowId = holdSourcingOf;
             if (workflowId != null && sources(condition, workflowId)) {
