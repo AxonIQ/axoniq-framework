@@ -103,9 +103,20 @@ class WorkflowHibernationOnPostgresReviewProbeTest {
     private final List<HikariDataSource> pools = new ArrayList<>();
     private FaultyDataSource store;
     private FaultyDataSource stream;
+    private boolean hibernationOff;
+    private @Nullable KillableJdbcTransactionManager killable;
+    private boolean killWakeBackend;
+    private boolean readOnWakeTransaction;
+    private boolean springTransactionManager;
+    private final List<String> wakeWork = java.util.Collections.synchronizedList(new ArrayList<>());
+    private final List<String> kills = java.util.Collections.synchronizedList(new ArrayList<>());
+    private final List<String> wakeOutcomes = java.util.Collections.synchronizedList(new ArrayList<>());
 
     @BeforeAll
     static void startPostgres() throws Exception {
+        // HikariCP validates every borrowed connection, so a backend the probe killed is not handed to a later
+        // transaction, which would fail that transaction instead of the wake's commit
+        System.setProperty("com.zaxxer.hikari.aliveBypassWindowMs", "0");
         postgres = EmbeddedPostgres.builder().start();
     }
 
@@ -236,6 +247,181 @@ class WorkflowHibernationOnPostgresReviewProbeTest {
         }
     }
 
+    /**
+     * F2 real: the wake's unit of work runs on a real JDBC transaction, and the probe terminates that transaction's
+     * PostgreSQL backend with {@code pg_terminate_backend} in the wake's prepare-commit phase, so the real
+     * {@code Connection#commit()} runs against a dead backend. Nothing fakes the failure: whether the commit fails is
+     * up to the driver.
+     */
+    @Nested
+    class WakeCommitOnAKilledBackend {
+
+        @RepeatedTest(3)
+        void wakeTransactionAsTheEngineLeavesIt() {
+            // given: the wake as the engine runs it; it loads the workflow in a restore unit of work of its own
+            killWakeBackend = true;
+            var configuration = start(false);
+            var workflowId = startWaitingWorkflow(configuration);
+
+            // when
+            publish(configuration, "paid", "order-1");
+
+            // then
+            reportWake("pgKillWakeAsIs", configuration, workflowId);
+        }
+
+        @RepeatedTest(3)
+        void wakeOnSpringDataSourceTransactionManager() {
+            // given: the transaction manager Spring Boot registers for JDBC: AF5's SpringTransactionManager over
+            // Spring's DataSourceTransactionManager, with a SpringDataSourceConnectionProvider
+            killWakeBackend = true;
+            springTransactionManager = true;
+            var configuration = start(false);
+            var workflowId = startWaitingWorkflow(configuration);
+
+            // when
+            publish(configuration, "paid", "order-1");
+
+            // then
+            reportWake("pgKillWakeSpringJdbc", configuration, workflowId);
+        }
+
+        @RepeatedTest(3)
+        void harnessControlWakeTransactionWithOneStatement() {
+            // given: a harness control, not production behaviour: the probe runs SELECT 1 on the wake's transaction,
+            // so the transaction is open and its commit has to reach the killed backend
+            killWakeBackend = true;
+            readOnWakeTransaction = true;
+            var configuration = start(false);
+            var workflowId = startWaitingWorkflow(configuration);
+
+            // when
+            publish(configuration, "paid", "order-1");
+
+            // then
+            reportWake("pgKillWakeTxWithSelect1", configuration, workflowId);
+        }
+
+        @RepeatedTest(3)
+        void hibernationOffControl() {
+            // given: the same transaction manager and kill hook, with hibernation off
+            killWakeBackend = true;
+            hibernationOff = true;
+            var configuration = start(false);
+            var workflowId = startWaitingWorkflow(configuration);
+
+            // when
+            publish(configuration, "paid", "order-1");
+
+            // then
+            reportWake("pgKillHibernationOff", configuration, workflowId);
+        }
+    }
+
+    private void reportWake(String row, AxonConfiguration configuration, String workflowId) {
+        var completed = awaitStatus(configuration, workflowId, WorkflowStatus.COMPLETED, Duration.ofSeconds(20));
+        var engine = engine(configuration);
+        var execution = engine.workflowExecutions().stream().filter(e -> e.workflowId().equals(workflowId))
+                              .findFirst();
+        System.out.println("PROBE-PG " + row + " hibernation=" + hibernating() + " completedWithin20s=" + completed
+                                   + " inMemory=" + execution.isPresent()
+                                   + " running=" + execution.map(e -> e.isRunning()).orElse(null)
+                                   + " hibernated=" + hibernated(engine, workflowId)
+                                   + " killed=" + kills + " wakeOutcomes=" + wakeOutcomes
+                                   + " wakeQueuedAfterInvocation=" + wakeWork);
+        assertThat(completed).as("%s: the awaited event completes the workflow", row).isTrue();
+    }
+
+    private static boolean hibernated(WorkflowEngine engine, String workflowId) {
+        try {
+            var field = WorkflowEngine.class.getDeclaredField("hibernationSupport");
+            field.setAccessible(true);
+            var support = field.get(engine);
+            var hibernations = support.getClass().getDeclaredField("hibernations");
+            hibernations.setAccessible(true);
+            return ((Map<?, ?>) hibernations.get(support)).containsKey(workflowId);
+        } catch (ReflectiveOperationException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Terminates the given backend from an admin connection and waits until PostgreSQL removed it.
+     */
+    private void terminate(int pid) {
+        try (var connection = postgres.getPostgresDatabase().getConnection();
+             var kill = connection.prepareStatement("SELECT pg_terminate_backend(?)");
+             var alive = connection.prepareStatement("SELECT count(*) FROM pg_stat_activity WHERE pid = ?")) {
+            kill.setInt(1, pid);
+            kill.execute();
+            alive.setInt(1, pid);
+            for (int i = 0; i < 100; i++) {
+                try (var result = alive.executeQuery()) {
+                    result.next();
+                    if (result.getInt(1) == 0) {
+                        kills.add("pid " + pid);
+                        return;
+                    }
+                }
+                LockSupport.parkNanos(Duration.ofMillis(20).toNanos());
+            }
+            throw new IllegalStateException("backend " + pid + " still alive");
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static final org.axonframework.messaging.core.Context.ResourceKey<Connection> WAKE_TX =
+            org.axonframework.messaging.core.Context.ResourceKey.withLabel("probe-wake-tx");
+
+    /** Marks a wake's unit of work: lists its queued work and kills its backend before its commit. */
+    private final class KillingWakeUnitOfWorkFactory implements UnitOfWorkFactory {
+
+        private final UnitOfWorkFactory delegate;
+
+        private KillingWakeUnitOfWorkFactory(UnitOfWorkFactory delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public UnitOfWork create(String identifier,
+                                 Function<UnitOfWorkConfiguration, UnitOfWorkConfiguration> customization) {
+            var unitOfWork = delegate.create(identifier, customization);
+            if (identifier.startsWith("wake-")) {
+                unitOfWork.runOnPreInvocation(ctx -> ctx.putResource(WAKE_TX, springTransactionManager
+                        ? ((org.springframework.jdbc.datasource.ConnectionHolder) java.util.Objects.requireNonNull(
+                        org.springframework.transaction.support.TransactionSynchronizationManager.getResource(store)))
+                        .getConnection()
+                        : ctx.getResource(KillableJdbcTransactionManager.TX_CONNECTION)));
+                if (readOnWakeTransaction) {
+                    unitOfWork.runOnPreInvocation(ctx -> ctx.getResource(JdbcTransactionalExecutorProvider.SUPPLIER_KEY)
+                                                             .get().accept(connection -> {
+                                try (var statement = connection.createStatement()) {
+                                    statement.execute("SELECT 1");
+                                }
+                            }).join());
+                }
+                WakeCommitInspector.recordAfterInvocation(unitOfWork, wakeWork);
+                unitOfWork.whenComplete(ctx -> wakeOutcomes.add("completed"));
+                unitOfWork.onError((ctx, phase, e) -> wakeOutcomes.add("failed in " + phase + ": " + e));
+                unitOfWork.runOnPrepareCommit(ctx -> {
+                    try {
+                        var backend = ctx.getResource(WAKE_TX).unwrap(org.postgresql.core.BaseConnection.class);
+                        wakeOutcomes.add("driver transaction state before commit=" + backend.getTransactionState());
+                        terminate(backend.getBackendPID());
+                    } catch (SQLException e) {
+                        throw new IllegalStateException(e);
+                    }
+                });
+            }
+            return unitOfWork;
+        }
+    }
+
+    private boolean hibernating() {
+        return hibernationAvailable() && !hibernationOff;
+    }
+
     // ---- harness ----
 
     private AxonConfiguration start(boolean split) {
@@ -257,7 +443,7 @@ class WorkflowHibernationOnPostgresReviewProbeTest {
                                                      .customized((c, wc) -> wc.workflowIdProvider(
                                                              new PayloadPropertyWorkflowIdProvider("orderId"))))
                                    .contextFactory(c -> ProbeContext::new);
-        if (hibernationAvailable()) {
+        if (hibernating()) {
             try {
                 var settingsType = Class.forName("io.axoniq.framework.workflow.configuration.WorkflowHibernationConfiguration");
                 var settings = settingsType.getConstructor(java.time.Duration.class)
@@ -278,8 +464,23 @@ class WorkflowHibernationOnPostgresReviewProbeTest {
                     return tokenStore;
                 })
                 .registerComponent(org.axonframework.messaging.core.unitofwork.transaction.TransactionManager.class,
-                                   cfg -> new JdbcTransactionManagerForProbe(tokenDataSource))
+                                   cfg -> springTransactionManager
+                                           ? new org.axonframework.extension.spring.messaging.unitofwork.SpringTransactionManager(
+                                                   new org.springframework.jdbc.datasource.DataSourceTransactionManager(
+                                                           tokenDataSource),
+                                                   null,
+                                                   new org.axonframework.extension.spring.jdbc.SpringDataSourceConnectionProvider(
+                                                           tokenDataSource))
+                                           : killWakeBackend
+                                                   ? (killable = new KillableJdbcTransactionManager(tokenDataSource))
+                                                   : new JdbcTransactionManagerForProbe(tokenDataSource))
                 .registerModule(module));
+        if (killWakeBackend) {
+            configurer.componentRegistry(cr -> cr.registerDecorator(
+                    org.axonframework.common.configuration.DecoratorDefinition.forType(UnitOfWorkFactory.class)
+                                                                              .with((cfg, name, delegate) ->
+                                                                                            new KillingWakeUnitOfWorkFactory(delegate))));
+        }
         if (split) {
             // The workflow processor takes the registered StreamableEventSource (SimpleWorkflowModule, default
             // processor config), so it streams through its own pool while the engine reads the EventStore.
@@ -311,7 +512,7 @@ class WorkflowHibernationOnPostgresReviewProbeTest {
         publish(configuration, "start", orderId);
         await().atMost(15, TimeUnit.SECONDS).ignoreExceptions()
                .until(() -> durableState(configuration, orderId).getStep(WAIT_STEP).status() == StepStatus.STARTED);
-        if (hibernationAvailable()) {
+        if (hibernating()) {
             var engine = engine(configuration);
             await().atMost(10, TimeUnit.SECONDS).pollInterval(Duration.ofMillis(100)).until(() -> {
                 runPass(engine);

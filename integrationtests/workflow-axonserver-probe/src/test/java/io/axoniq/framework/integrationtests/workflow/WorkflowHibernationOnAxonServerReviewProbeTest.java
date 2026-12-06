@@ -81,6 +81,10 @@ class WorkflowHibernationOnAxonServerReviewProbeTest {
 
     private final List<AxonConfiguration> configurations = new ArrayList<>();
     private String module;
+    private boolean hibernationOff;
+    private boolean cutAtWakeCommit;
+    private final List<String> wakeWork = java.util.Collections.synchronizedList(new ArrayList<>());
+    private final List<String> wakeOutcomes = java.util.Collections.synchronizedList(new ArrayList<>());
 
     @BeforeAll
     static void startContainers() throws Exception {
@@ -100,6 +104,7 @@ class WorkflowHibernationOnAxonServerReviewProbeTest {
 
     @AfterEach
     void tearDown() throws Exception {
+        proxy.enable();
         for (var toxic : proxy.toxics().getAll()) {
             toxic.remove();
         }
@@ -152,6 +157,115 @@ class WorkflowHibernationOnAxonServerReviewProbeTest {
         report("eventWakeOneMillisecondRestoreTimeout", configuration, workflowId);
     }
 
+    /**
+     * F2 real: the connection to Axon Server is cut (toxiproxy disabled) in the wake's prepare-commit phase and
+     * restored once the wake's unit of work ended, so anything the wake still sends to Axon Server at commit fails.
+     */
+    @RepeatedTest(3)
+    void eventWakeWithTheConnectionCutAtItsCommit(RepetitionInfo repetition) {
+        // given
+        module = "asf2event" + repetition.getCurrentRepetition();
+        cutAtWakeCommit = true;
+        var configuration = start();
+        var workflowId = startWorkflow(configuration, "wait", WAIT_STEP);
+
+        // when
+        publish(configuration, new GenericEventMessage(new MessageType(module + "-paid"), Map.of("kind", "paid")));
+
+        // then
+        reportWake("asCutEventWake", configuration, workflowId);
+    }
+
+    @RepeatedTest(3)
+    void deadlineWakeWithTheConnectionCutAtItsCommit(RepetitionInfo repetition) {
+        // given
+        module = "asf2deadline" + repetition.getCurrentRepetition();
+        cutAtWakeCommit = true;
+        var configuration = start();
+        var workflowId = startSleepingWorkflow(configuration);
+
+        // when / then: the deadline wakes it
+        reportWake("asCutDeadlineWake", configuration, workflowId);
+    }
+
+    @RepeatedTest(3)
+    void eventWithTheSameHookAndHibernationOff(RepetitionInfo repetition) {
+        // given
+        module = "asf2off" + repetition.getCurrentRepetition();
+        cutAtWakeCommit = true;
+        hibernationOff = true;
+        var configuration = start();
+        var workflowId = startWorkflow(configuration, "wait", WAIT_STEP);
+
+        // when
+        publish(configuration, new GenericEventMessage(new MessageType(module + "-paid"), Map.of("kind", "paid")));
+
+        // then
+        reportWake("asCutHibernationOff", configuration, workflowId);
+    }
+
+    private void reportWake(String row, AxonConfiguration configuration, String workflowId) {
+        try {
+            await().atMost(20, TimeUnit.SECONDS).until(() -> wakeOutcomes.stream().anyMatch(
+                    outcome -> outcome.equals("completed") || outcome.startsWith("failed")));
+        } catch (org.awaitility.core.ConditionTimeoutException e) {
+            wakeOutcomes.add("no wake ended within 20s");
+        }
+        System.out.println("PROBE-AS-F2 " + row + " wakeOutcomes=" + wakeOutcomes
+                                   + " wakeQueuedAfterInvocation=" + wakeWork);
+        report(row, configuration, workflowId);
+    }
+
+    /** Marks a wake's unit of work: lists its queued work and cuts the link to Axon Server during its commit. */
+    private final class CuttingWakeUnitOfWorkFactory implements UnitOfWorkFactory {
+
+        private final UnitOfWorkFactory delegate;
+
+        private CuttingWakeUnitOfWorkFactory(UnitOfWorkFactory delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public org.axonframework.messaging.core.unitofwork.UnitOfWork create(
+                String identifier,
+                java.util.function.Function<org.axonframework.messaging.core.unitofwork.UnitOfWorkConfiguration,
+                        org.axonframework.messaging.core.unitofwork.UnitOfWorkConfiguration> customization) {
+            var unitOfWork = delegate.create(identifier, customization);
+            if (identifier.startsWith("wake-")) {
+                WakeCommitInspector.recordAfterInvocation(unitOfWork, wakeWork);
+                unitOfWork.runOnPrepareCommit(ctx -> {
+                    try {
+                        proxy.disable();
+                        wakeOutcomes.add("connection cut");
+                    } catch (java.io.IOException e) {
+                        throw new IllegalStateException(e);
+                    }
+                });
+                unitOfWork.whenComplete(ctx -> {
+                    wakeOutcomes.add("completed");
+                    reconnect();
+                });
+                unitOfWork.onError((ctx, phase, e) -> {
+                    wakeOutcomes.add("failed in " + phase + ": " + e);
+                    reconnect();
+                });
+            }
+            return unitOfWork;
+        }
+
+        private void reconnect() {
+            try {
+                proxy.enable();
+            } catch (java.io.IOException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+
+    private boolean hibernating() {
+        return hibernationAvailable() && !hibernationOff;
+    }
+
     // ---- harness ----
 
     private AxonConfiguration start() {
@@ -165,7 +279,7 @@ class WorkflowHibernationOnAxonServerReviewProbeTest {
                                                                new QualifiedName(module + "-start")))
                                                        .notCustomized())
                                      .contextFactory(c -> ProbeContext::new);
-        if (hibernationAvailable()) {
+        if (hibernating()) {
             try {
                 var settingsType = Class.forName("io.axoniq.framework.workflow.configuration.WorkflowHibernationConfiguration");
                 var settings = settingsType.getConstructor(java.time.Duration.class)
@@ -180,6 +294,12 @@ class WorkflowHibernationOnAxonServerReviewProbeTest {
                 .registerComponent(AxonServerConfiguration.class, c -> axonServer)
                 .registerComponent(TokenStore.class, c -> new InMemoryTokenStore())
                 .registerModule(wfModule));
+        if (cutAtWakeCommit) {
+            configurer.componentRegistry(cr -> cr.registerDecorator(
+                    org.axonframework.common.configuration.DecoratorDefinition.forType(UnitOfWorkFactory.class)
+                                                                              .with((cfg, name, delegate) ->
+                                                                                            new CuttingWakeUnitOfWorkFactory(delegate))));
+        }
         var configuration = configurer.build();
         configurations.add(configuration);
         configuration.start();
@@ -196,7 +316,7 @@ class WorkflowHibernationOnAxonServerReviewProbeTest {
         var workflowId = event.identifier();
         await().atMost(20, TimeUnit.SECONDS).ignoreExceptions()
                .until(() -> durableState(configuration, workflowId).getStep(step).status() == StepStatus.STARTED);
-        if (hibernationAvailable()) {
+        if (hibernating()) {
             var engine = engine(configuration);
             await().atMost(10, TimeUnit.SECONDS).pollInterval(Duration.ofMillis(50)).until(() -> {
                 runPass(engine);
@@ -229,7 +349,7 @@ class WorkflowHibernationOnAxonServerReviewProbeTest {
         } catch (RuntimeException e) {
             status = "unreadable";
         }
-        System.out.println("PROBE-AS " + row + " hibernation=" + hibernationAvailable() + " status=" + status
+        System.out.println("PROBE-AS " + row + " hibernation=" + hibernating() + " status=" + status
                                    + " execution=" + held);
         assertThat(completed).as("%s: the workflow completes (status %s, execution %s)", row, status, held)
                              .isTrue();

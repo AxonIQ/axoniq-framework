@@ -365,6 +365,39 @@ class WorkflowHibernationReviewProbeTest {
             assertThat(completed).as(trigger + " wake whose unit of work failed at commit").isTrue();
         }
 
+        /**
+         * F2 real: what the wake's own unit of work still does after its invocation, that is, what its commit could
+         * fail on. No fault is injected; the default unit of work factory of the configuration is used.
+         */
+        @org.junit.jupiter.params.ParameterizedTest
+        @org.junit.jupiter.params.provider.ValueSource(strings = {"event", "deadline"})
+        void workQueuedInTheWakeUnitOfWorkAfterItsInvocation(String trigger) {
+            // given
+            hibernationInterval = 1500;
+            var configuration = start(true);
+            var kind = trigger.equals("event") ? "wait" : "sleep";
+            var workflowId = startWorkflow(configuration, kind, "order-1",
+                                           trigger.equals("event") ? WAIT_STEP : SLEEP_STEP);
+            awaitHibernated(configuration, workflowId);
+            wakeWork.clear();
+
+            // when
+            if (trigger.equals("event")) {
+                publish(configuration, "paid", "order-1", "");
+            }
+            awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED);
+
+            // then
+            System.out.println("PROBE F2-INMEM trigger=" + trigger + " unitOfWorkFactory="
+                                       + configuration.getComponent(UnitOfWorkFactory.class).getClass().getSimpleName()
+                                       + " transactionManager=" + configuration.getOptionalComponent(
+                                               org.axonframework.messaging.core.unitofwork.transaction.TransactionManager.class)
+                                                                              .map(tm -> tm.getClass().getSimpleName())
+                                       + " wakeAppends=" + storageEngine.wakeAppends
+                                       + " queuedAfterInvocation=" + wakeWork);
+            assertThat(storageEngine.wakeAppends).as("events appended in the wake's unit of work").isEmpty();
+        }
+
         /** P5: how many hibernated workflows one event wakes, by the kind of wait condition. */
         @org.junit.jupiter.params.ParameterizedTest
         @org.junit.jupiter.params.provider.ValueSource(strings = {"wait", "waitPredicate"})
@@ -678,6 +711,16 @@ class WorkflowHibernationReviewProbeTest {
     @SuppressWarnings("unchecked")
     private final AtomicBoolean failNextWakeCommit = new AtomicBoolean();
 
+    /** Marks the processing context of a wake's unit of work, so the storage engine can tell its appends apart. */
+    private static final Set<Object> WAKE_CONTEXTS =
+            java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+
+    private static final org.axonframework.messaging.core.Context.ResourceKey<String> WAKE =
+            org.axonframework.messaging.core.Context.ResourceKey.withLabel("probe-wake");
+
+    /** The work each wake's unit of work still had queued after its invocation, one line per action. */
+    private final List<String> wakeWork = java.util.Collections.synchronizedList(new ArrayList<>());
+
     /** Fails the commit of the next unit of work of a wake, once, when {@link #failNextWakeCommit} is set. */
     private final class FailingWakeCommitUnitOfWorkFactory
             implements org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory {
@@ -694,6 +737,13 @@ class WorkflowHibernationReviewProbeTest {
                 java.util.function.Function<org.axonframework.messaging.core.unitofwork.UnitOfWorkConfiguration,
                         org.axonframework.messaging.core.unitofwork.UnitOfWorkConfiguration> customization) {
             var unitOfWork = delegate.create(identifier, customization);
+            if (identifier.startsWith("wake-")) {
+                unitOfWork.runOnPreInvocation(ctx -> {
+                    ctx.putResource(WAKE, identifier);
+                    WAKE_CONTEXTS.add(ctx);
+                });
+                WakeCommitInspector.recordAfterInvocation(unitOfWork, wakeWork);
+            }
             if (identifier.startsWith("wake-") && failNextWakeCommit.compareAndSet(true, false)) {
                 unitOfWork.onCommit(ctx -> CompletableFuture.failedFuture(
                         new IllegalStateException("PROBE: the commit of the wake failed")));
@@ -736,6 +786,7 @@ class WorkflowHibernationReviewProbeTest {
             this.delegate = delegate;
         }
 
+        private final List<String> wakeAppends = java.util.Collections.synchronizedList(new ArrayList<>());
         private final AtomicInteger sourcings = new AtomicInteger();
         private final AtomicInteger delayedSourcings = new AtomicInteger();
         private final java.util.concurrent.atomic.AtomicReference<Duration> delayNext =
@@ -777,6 +828,9 @@ class WorkflowHibernationReviewProbeTest {
         public CompletableFuture<AppendTransaction<?>> appendEvents(AppendCondition condition,
                                                                     ProcessingContext processingContext,
                                                                     List<TaggedEventMessage<?>> events) {
+            if (processingContext != null && WAKE_CONTEXTS.contains(processingContext)) {
+                wakeAppends.add(events.size() + " event(s) in " + processingContext.getResource(WAKE));
+            }
             var stepName = holdStartOf;
             if (stepName != null && events.stream().anyMatch(
                     tagged -> stepName.equals(MetadataUtils.getStepName(tagged.event().metadata())))) {
