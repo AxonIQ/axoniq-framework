@@ -1,0 +1,13 @@
+diff --git a/connector/axoniq-mongo/src/main/java/io/axoniq/framework/mongo/deadletter/DeadLetterEntry.java b/connector/axoniq-mongo/src/main/java/io/axoniq/framework/mongo/deadletter/DeadLetterEntry.java
+index 14e1638e6a..4b9b76bc85 100644
+--- a/connector/axoniq-mongo/src/main/java/io/axoniq/framework/mongo/deadletter/DeadLetterEntry.java
++++ b/connector/axoniq-mongo/src/main/java/io/axoniq/framework/mongo/deadletter/DeadLetterEntry.java
+@@ -412,7 +412,7 @@ public static Bson uniqueNotLockedFilter(String processingGroup,
+     private static Bson notLockedFilter(Instant processingStartedLimit) {
+         return or(
+                 exists(PROCESSING_STARTED_SECONDS_KEY, false),
+-                lt(PROCESSING_STARTED_SECONDS_KEY, processingStartedLimit.getEpochSecond()),
++                gt(PROCESSING_STARTED_SECONDS_KEY, processingStartedLimit.getEpochSecond()),
+                 and(
+                         eq(PROCESSING_STARTED_SECONDS_KEY, processingStartedLimit.getEpochSecond()),
+                         lt(PROCESSING_STARTED_NANOSECONDS_KEY, processingStartedLimit.getNano())
