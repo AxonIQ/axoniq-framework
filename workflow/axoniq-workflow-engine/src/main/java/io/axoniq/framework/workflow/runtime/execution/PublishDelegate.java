@@ -7,6 +7,7 @@
  */
 package io.axoniq.framework.workflow.runtime.execution;
 
+import io.axoniq.framework.workflow.dsl.api.StepInterruptedException;
 import io.axoniq.framework.workflow.dsl.api.StepStatus;
 import io.axoniq.framework.workflow.dsl.api.WorkflowState;
 import io.axoniq.framework.workflow.dsl.api.WorkflowStepResult;
@@ -83,7 +84,7 @@ public class PublishDelegate implements PublishPrimitive {
                 workflowExecution.awaitStateChange(WorkflowStateUtils.stepStatus(stepName, StepStatus.COMPLETED));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                return WorkflowStepResults.canceled(stepName);
+                throw new StepInterruptedException("Interrupted while awaiting step '" + stepName + "'", e);
             }
         }
         return WorkflowStepResults.completed(stepName);

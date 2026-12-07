@@ -8,6 +8,7 @@
 package io.axoniq.framework.workflow.runtime.execution;
 
 import io.axoniq.framework.workflow.dsl.api.EventNameCustomizer;
+import io.axoniq.framework.workflow.dsl.api.StepInterruptedException;
 import io.axoniq.framework.workflow.dsl.api.WorkflowStepResult;
 import io.axoniq.framework.workflow.runtime.api.execution.context.Version;
 import io.axoniq.framework.workflow.runtime.api.execution.context.VersionPrimitive;
@@ -126,11 +127,7 @@ public class VersionDelegate implements VersionPrimitive {
             workflowExecution.awaitStateChange(s -> s.hasVersionMigrationStep(stepName));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            // Return the current version. The migration task may still publish on the queue; the next
-            // replay will read the recorded value from state and be consistent. The interrupted run's
-            // branching is discarded — handleWorkflowException treats InterruptedException as a
-            // non-terminal pause, so no terminal event is published either.
-            return WorkflowStepResults.canceled(stepName);
+            throw new StepInterruptedException("Interrupted while awaiting step '" + stepName + "'", e);
         }
         return WorkflowStepResults.completed(stepName);
     }
