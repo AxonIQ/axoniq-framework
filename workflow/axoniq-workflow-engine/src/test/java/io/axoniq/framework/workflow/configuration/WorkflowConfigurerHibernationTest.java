@@ -981,7 +981,7 @@ class WorkflowConfigurerHibernationTest {
         return find(configuration, WorkflowCancellationService.class).orElseThrow();
     }
 
-    private static PooledStreamingEventProcessor engineProcessor(Configuration configuration) {
+    static PooledStreamingEventProcessor engineProcessor(Configuration configuration) {
         return find(configuration, EventProcessor.class).filter(PooledStreamingEventProcessor.class::isInstance)
                                                         .map(PooledStreamingEventProcessor.class::cast)
                                                         .orElseThrow();

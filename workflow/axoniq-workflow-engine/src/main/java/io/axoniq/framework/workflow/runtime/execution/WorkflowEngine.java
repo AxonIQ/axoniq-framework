@@ -542,8 +542,9 @@ public class WorkflowEngine implements
      * the segment unloaded, so it hands each event to every workflow it owns, and the restored workflows still start.
      * The timeout completes the copy the result would arrive on, so a late result never marks the segment loaded.
      * <p>
-     * With a {@link WorkflowIndex}, the sourced workflows and waits become the rows of the segment. Rows without the
-     * waits would be wrong from the next stored token on, so then a failed load fails the claim instead.
+     * With a {@link WorkflowIndex}, the sourced workflows and waits become the rows of the segment once the load
+     * succeeds. When the load fails or times out, the index is neither initialized nor overwritten: the segment stores
+     * only the changes of the events it handles, and an uninitialized module initializes on a later claim.
      */
     private CompletableFuture<Void> loadWaitAssociations(Segment segment,
                                                          Collection<String> runningWorkflowIds,
@@ -565,15 +566,6 @@ public class WorkflowEngine implements
                                                                 runningWorkflowIds,
                                                                 waitAssociations.waitAssociations());
                                   });
-        if (support != null) {
-            return loaded.whenComplete((ignored, failure) -> {
-                if (failure != null) {
-                    logger.warn("Could not load the open waits of segment {} within {}; failing the claim, as they "
-                                        + "become the rows of the workflow index.",
-                                segment.getSegmentId(), restoreTimeout, failure);
-                }
-            });
-        }
         return loaded.exceptionally(failure -> {
             logger.warn("Could not load the open waits of segment {} within {}; it hands each event to every "
                                 + "workflow it owns.",

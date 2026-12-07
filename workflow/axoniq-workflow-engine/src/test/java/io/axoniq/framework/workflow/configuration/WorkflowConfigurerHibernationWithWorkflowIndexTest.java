@@ -51,6 +51,8 @@ class WorkflowConfigurerHibernationWithWorkflowIndexTest extends WorkflowConfigu
     private boolean indexed = true;
     // The store of the configuration started last, as a spy that shows what a claim sourced.
     private @Nullable WorkflowStore workflowStore;
+    // Whether every load of the open waits by the next configuration fails, as when the event store times out.
+    private volatile boolean failWaitLoads = false;
 
     @Override
     void configure(WorkflowConfigurer configurer) {
@@ -58,7 +60,13 @@ class WorkflowConfigurerHibernationWithWorkflowIndexTest extends WorkflowConfigu
             configurer.registerWorkflowIndex(configuration -> index);
         }
         configurer.componentRegistry(registry -> registry.registerDecorator(
-                WorkflowStore.class, 0, (configuration, name, delegate) -> workflowStore = spy(delegate)
+                WorkflowStore.class, 0, (configuration, name, delegate) -> {
+                    var store = spy(delegate);
+                    doAnswer(invocation -> failWaitLoads
+                            ? CompletableFuture.failedFuture(new IllegalStateException("The waits cannot be read."))
+                            : invocation.callRealMethod()).when(store).loadWaitAssociations(any());
+                    return workflowStore = store;
+                }
         ));
     }
 
@@ -281,6 +289,142 @@ class WorkflowConfigurerHibernationWithWorkflowIndexTest extends WorkflowConfigu
 
             // then: the rows hold the open wait of the workflow, and no other
             awaitRowsOfWaitingWorkflow(workflowId);
+        }
+    }
+
+    @Nested
+    class FailureDuringAClaim {
+
+        @Test
+        void ofTheInitializationLeavesTheModuleUninitializedWhileTheWorkflowGetsItsEvent() {
+            // given: a waiting workflow, started on a node without an index, and an index that cannot initialize
+            indexed = false;
+            var withoutIndex = start(false);
+            var workflowId = startWorkflow(withoutIndex, "wait", "order-1", WAIT_STEP);
+            stopProcessor(withoutIndex);
+            indexed = true;
+            var writable = index;
+            index = spy(writable);
+            doReturn(CompletableFuture.failedFuture(new IllegalStateException("The index cannot be written.")))
+                    .when(index).initialize(any(), any(), any());
+
+            // when
+            var withIndex = start(false);
+            await().atMost(10, TimeUnit.SECONDS).until(() -> inMemory(withIndex, workflowId));
+            publish(withIndex, "paid", "order-1", "");
+
+            // then: the claim sourced the workflow, and the next claim initializes again
+            awaitWorkflowStatus(withIndex, workflowId, WorkflowStatus.COMPLETED);
+            assertThat(isInitialized()).isFalse();
+        }
+
+        @Test
+        void ofTheOpenWaitsOnFirstUseStillHandsTheWorkflowItsEvent() {
+            // given: a waiting workflow, started on a node without an index
+            indexed = false;
+            var withoutIndex = start(false);
+            var workflowId = startWorkflow(withoutIndex, "wait", "order-1", WAIT_STEP);
+            stopProcessor(withoutIndex);
+
+            // when: the next node has an index, and its claims cannot read the open waits
+            indexed = true;
+            failWaitLoads = true;
+            var withIndex = start(false);
+            await().atMost(10, TimeUnit.SECONDS).until(() -> inMemory(withIndex, workflowId));
+            publish(withIndex, "paid", "order-1", "");
+
+            // then
+            awaitWorkflowStatus(withIndex, workflowId, WorkflowStatus.COMPLETED);
+            assertThat(isInitialized()).isFalse();
+        }
+
+        @Test
+        void ofTheOpenWaitsOnFirstUseKeepsTheModuleUninitializedUntilALaterClaimInitializesBothOldAndNewWaits() {
+            // given: a waiting workflow started before the index is turned on
+            indexed = false;
+            var withoutIndex = start(false);
+            var existingId = startWorkflow(withoutIndex, "wait", "order-1", WAIT_STEP);
+            stopProcessor(withoutIndex);
+
+            // when: first claim with index cannot load open waits, and a new workflow starts meanwhile
+            indexed = true;
+            failWaitLoads = true;
+            var withIndex = start(false);
+            await().atMost(10, TimeUnit.SECONDS).until(() -> inMemory(withIndex, existingId));
+            var addedId = startWorkflow(withIndex, "wait", "order-2", WAIT_STEP);
+            assertThat(isInitialized()).isFalse();
+
+            // and: wait loads work again and segments are reclaimed, then claimed once more from the initialized index
+            failWaitLoads = false;
+            releaseAllSegments(withIndex);
+            await().atMost(10, TimeUnit.SECONDS).until(() -> isInitialized());
+            releaseAllSegments(withIndex);
+            await().atMost(10, TimeUnit.SECONDS)
+                   .until(() -> engineProcessor(withIndex).processingStatus().size() == SEGMENT_COUNT);
+
+            // then: both workflows kept their rows and waits, and complete when paid
+            publish(withIndex, "paid", "order-1", "");
+            publish(withIndex, "paid", "order-2", "");
+            awaitWorkflowStatus(withIndex, existingId, WorkflowStatus.COMPLETED);
+            awaitWorkflowStatus(withIndex, addedId, WorkflowStatus.COMPLETED);
+        }
+
+        @Test
+        void ofTheRowsAndTheOpenWaitsOnAnInitializedIndexStillHandsTheWorkflowItsEventAndKeepsOtherRows() {
+            // given: two waiting workflows on an already-initialized index
+            var initial = start(false);
+            var firstId = startWorkflow(initial, "wait", "order-1", WAIT_STEP);
+            var secondId = startWorkflow(initial, "wait", "order-2", WAIT_STEP);
+            await().atMost(10, TimeUnit.SECONDS)
+                   .untilAsserted(() -> assertThat(rows().runningWorkflowIds())
+                           .containsExactlyInAnyOrder(firstId, secondId));
+            stopProcessor(initial);
+            assertThat(isInitialized()).isTrue();
+
+            // when: the next node cannot read the rows or the open waits; the first workflow gets paid
+            var readable = index;
+            index = spy(readable);
+            doReturn(CompletableFuture.failedFuture(new IllegalStateException("The rows cannot be read.")))
+                    .when(index).load(any(), any(), any());
+            failWaitLoads = true;
+            var degraded = start(false);
+            await().atMost(10, TimeUnit.SECONDS)
+                   .until(() -> inMemory(degraded, firstId) && inMemory(degraded, secondId));
+            publish(degraded, "paid", "order-1", "");
+            awaitWorkflowStatus(degraded, firstId, WorkflowStatus.COMPLETED);
+            stopProcessor(degraded);
+
+            // then: once reads work again, the second workflow's row and wait stay intact and it completes from rows
+            index = readable;
+            failWaitLoads = false;
+            var recovered = start(false);
+            await().atMost(10, TimeUnit.SECONDS).until(() -> inMemory(recovered, secondId));
+            publish(recovered, "paid", "order-2", "");
+            awaitWorkflowStatus(recovered, secondId, WorkflowStatus.COMPLETED);
+            verify(workflowStore, never()).loadRunningWorkflows(any());
+            verify(workflowStore, never()).loadWaitAssociations(any());
+        }
+
+        @Test
+        void controlWithoutIndexOfTheOpenWaitsStillHandsTheWorkflowItsEvent() {
+            // given
+            indexed = false;
+            var stopped = start(false);
+            var workflowId = startWorkflow(stopped, "wait", "order-1", WAIT_STEP);
+            stopProcessor(stopped);
+
+            // when
+            failWaitLoads = true;
+            var restarted = start(false);
+            await().atMost(10, TimeUnit.SECONDS).until(() -> inMemory(restarted, workflowId));
+            publish(restarted, "paid", "order-1", "");
+
+            // then
+            awaitWorkflowStatus(restarted, workflowId, WorkflowStatus.COMPLETED);
+        }
+
+        private static void stopProcessor(AxonConfiguration configuration) {
+            engineProcessor(configuration).shutdown().orTimeout(10, TimeUnit.SECONDS).join();
         }
     }
 
