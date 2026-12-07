@@ -493,8 +493,8 @@ public class MongoTokenStore implements TokenStore {
             if (cause instanceof MongoException mongoException
                     && mongoException.hasErrorLabel(MongoException.TRANSIENT_TRANSACTION_ERROR_LABEL)) {
                 return CompletableFuture.failedFuture(new UnableToClaimTokenException(
-                        "The token was concurrently modified by another transaction, most likely a claim by "
-                                + "another node.", mongoException
+                        "The token was changed by another transaction, for example a claim by another node or "
+                                + "an overlapping transaction of this node.", mongoException
                 ));
             }
             return CompletableFuture.failedFuture(cause);

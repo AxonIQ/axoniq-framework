@@ -249,7 +249,7 @@ class MongoTokenStoreTest {
             // when / then
             assertThatThrownBy(() -> join(testSubject.storeToken(null, PROCESSOR, 0, context)))
                     .hasCauseInstanceOf(UnableToClaimTokenException.class)
-                    .hasMessageContaining("concurrently modified");
+                    .hasMessageContaining("changed by another transaction");
         }
     }
 
