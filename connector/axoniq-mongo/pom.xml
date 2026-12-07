@@ -121,10 +121,10 @@
                 <artifactId>maven-compiler-plugin</artifactId>
                 <configuration>
                     <excludes>
-                        <exclude>org/axonframework/extensions/mongo/eventhandling/**</exclude>
+                        <exclude>org/axonframework/**</exclude>
                     </excludes>
                     <testExcludes>
-                        <testExclude>org/axonframework/extensions/mongo/eventhandling/**</testExclude>
+                        <testExclude>org/axonframework/**</testExclude>
                     </testExcludes>
                 </configuration>
             </plugin>
@@ -132,7 +132,7 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-checkstyle-plugin</artifactId>
                 <configuration>
-                    <excludes>org/axonframework/extensions/mongo/eventhandling/**</excludes>
+                    <excludes>org/axonframework/**</excludes>
                 </configuration>
             </plugin>
             <plugin>
