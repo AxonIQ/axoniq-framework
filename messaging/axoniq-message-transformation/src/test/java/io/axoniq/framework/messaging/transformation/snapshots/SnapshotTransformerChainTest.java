@@ -44,11 +44,18 @@ class SnapshotTransformerChainTest {
 
     record LegacyAccount(String accountId, long amount) {}
 
+    record Balance(String id, long cents) {}
+
+    record Holder(String id) {}
+
     private static final VersionedType ACCOUNT_V1 = VersionedType.of("account", "1.0.0");
     private static final VersionedType ACCOUNT_V2 = VersionedType.of("account", "2.0.0");
     private static final VersionedType LEDGER_V2 = VersionedType.of("ledger", "2.0.0");
     private static final VersionedType AGGREGATE_ACCOUNT = VersionedType.of("com.example.Account", "0.0.0");
     private static final VersionedType AGGREGATE_ACCOUNT_REVISION_1 = VersionedType.of("com.example.Account", "1");
+    private static final VersionedType BALANCE_V1 = VersionedType.of("balance", "1.0.0");
+    private static final VersionedType BALANCE_V2 = VersionedType.of("balance", "2.0.0");
+    private static final VersionedType HOLDER_V1 = VersionedType.of("holder", "1.0.0");
 
     private static final Converter CONVERTER = new JacksonConverter();
     private static final GeneralConverter GENERAL_CONVERTER = new DelegatingGeneralConverter(CONVERTER);
@@ -279,17 +286,90 @@ class SnapshotTransformerChainTest {
     }
 
     @Nested
+    class Splitting {
+
+        private static SnapshotTransformerChain splitAccount() {
+            return SnapshotTransformerChain.builder()
+                    .register(SnapshotTransformation.from(ACCOUNT_V1)
+                                                    .to(BALANCE_V1)
+                                                    .transform(AccountV1.class, a -> new Balance(a.id(), a.cents())))
+                    .register(SnapshotTransformation.from(BALANCE_V1)
+                                                    .to("2.0.0")
+                                                    .transform(Balance.class, b -> new Balance(b.id(), b.cents() * 2)))
+                    .register(SnapshotTransformation.from(ACCOUNT_V1)
+                                                    .to(HOLDER_V1)
+                                                    .transform(AccountV1.class, a -> new Holder(a.id())))
+                    .build();
+        }
+
+        @Test
+        void shouldLookUpTheSplitIdentityForEveryEntityItIsSplitInto() {
+            // given
+            SnapshotTransformerChain chain = splitAccount();
+
+            // when / then
+            assertThat(chain.widen(BALANCE_V2).queries()).containsExactly(query(BALANCE_V1), query(ACCOUNT_V1));
+            assertThat(chain.widen(HOLDER_V1).queries()).containsExactly(query(ACCOUNT_V1));
+        }
+
+        @Test
+        void shouldTransformASplitSnapshotAlongThePathToTheRequestedType() {
+            // given
+            SnapshotTransformerChain chain = splitAccount();
+            AccountV1 account = new AccountV1("a", 1250);
+
+            // when
+            Object balance = chain.transform(ACCOUNT_V1, false, account, BALANCE_V2, GENERAL_CONVERTER, null);
+            Object holder = chain.transform(ACCOUNT_V1, false, account, HOLDER_V1, GENERAL_CONVERTER, null);
+
+            // then
+            assertThat(balance).isEqualTo(new Balance("a", 2500));
+            assertThat(holder).isEqualTo(new Holder("a"));
+        }
+
+        @Test
+        void shouldTransformASplitAggregateBasedSnapshotIntoEveryEntityItIsSplitInto() {
+            // given
+            SnapshotTransformerChain chain = SnapshotTransformerChain.builder()
+                    .register(SnapshotTransformation.fromAggregateBased(AGGREGATE_ACCOUNT)
+                                                    .storedBy(CONVERTER)
+                                                    .to(BALANCE_V1)
+                                                    .transform(LegacyAccount.class,
+                                                               a -> new Balance(a.accountId(), a.amount())))
+                    .register(SnapshotTransformation.fromAggregateBased(AGGREGATE_ACCOUNT)
+                                                    .storedBy(CONVERTER)
+                                                    .to(HOLDER_V1)
+                                                    .transform(LegacyAccount.class, a -> new Holder(a.accountId())))
+                    .build();
+            byte[] stored = json("{\"accountId\":\"a\",\"amount\":12}");
+
+            // when
+            Object balance = chain.transform(AGGREGATE_ACCOUNT, true, stored, BALANCE_V1, GENERAL_CONVERTER, null);
+            Object holder = chain.transform(AGGREGATE_ACCOUNT, true, stored, HOLDER_V1, GENERAL_CONVERTER, null);
+
+            // then
+            assertThat(chain.widen(BALANCE_V1).aggregateBasedQuery()).isNotNull();
+            assertThat(chain.widen(HOLDER_V1).aggregateBasedQuery()).isNotNull();
+            assertThat(balance).isEqualTo(new Balance("a", 12));
+            assertThat(holder).isEqualTo(new Holder("a"));
+        }
+    }
+
+    @Nested
     class Configuration {
 
         @Test
-        void shouldRejectTwoTransformationsFromTheSameIdentity() {
+        void shouldRejectTwoPathsFromOneIdentityToAnother() {
             // given
-            SnapshotTransformerChain.Builder builder = accountToLedger();
-            SnapshotTransformation competing =
-                    SnapshotTransformation.rename(ACCOUNT_V1, VersionedType.of("other", "1.0.0"));
+            SnapshotTransformerChain.Builder builder = SnapshotTransformerChain.builder()
+                    .register(SnapshotTransformation.rename(ACCOUNT_V1, BALANCE_V1))
+                    .register(SnapshotTransformation.rename(ACCOUNT_V1, HOLDER_V1))
+                    .register(SnapshotTransformation.rename(BALANCE_V1, LEDGER_V2))
+                    .register(SnapshotTransformation.rename(HOLDER_V1, LEDGER_V2));
 
             // when / then
-            assertThatThrownBy(() -> builder.register(competing)).isInstanceOf(ChainConfigurationException.class);
+            assertThatThrownBy(builder::build).isInstanceOf(ChainConfigurationException.class)
+                                              .hasMessageContaining("more than one path");
         }
 
         @Test

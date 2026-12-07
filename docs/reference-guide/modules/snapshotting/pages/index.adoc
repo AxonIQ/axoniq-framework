@@ -215,6 +215,8 @@ The mapper receives the state converted to the given input type.
 
 Transformations are joined where one leads to the name and version another starts from, so a snapshot stored under `account` `1.0.0` in the example is transformed to `ledger` `2.0.0` through both.
 
+Several transformations may also start from the same name and version, as described in <<splitting_a_large_entity>>.
+
 When an entity is sourced, its snapshot is also looked up under every earlier name and version that a registered transformation leads from, in a single call to the snapshot store, nearest first.
 A snapshot found under one of them is transformed into the entity's current name and version before the entity receives it.
 The transformed snapshot is not stored; the entity takes snapshots of its own type as its `SnapshotPolicy` decides.
@@ -226,4 +228,38 @@ The entity is sourced from its full event stream instead when:
 * a mapper throws an exception, which is also logged as a warning;
 * the stored state cannot be converted to a mapper's input type.
 
-`SnapshotTransformerChain.Builder` rejects a set of transformations with a `ChainConfigurationException` when two transformations start from the same name and version, when the transformations form a cycle, when snapshots of one entity type can be transformed from aggregate-based snapshots of more than one payload type, or when the payload type and revision of an aggregate-based snapshot coincide with a name and version a regular snapshot of the same entity may be stored under.
+`SnapshotTransformerChain.Builder` rejects a set of transformations with a `ChainConfigurationException` when a snapshot can be transformed into one name and version along more than one path, when the transformations form a cycle, when snapshots of one entity type can be transformed from aggregate-based snapshots of more than one payload type, or when the payload type and revision of an aggregate-based snapshot coincide with a name and version a regular snapshot of the same entity may be stored under.
+
+[#splitting_a_large_entity]
+=== Splitting a large entity
+
+An entity that grew too large, such as an Axon Framework 4 aggregate holding everything about an order for example, can be split into several smaller Axon Framework 5 entities without giving up its existing snapshots.
+Each new entity declares a transformation from the same stored snapshot, taking the part of the state it needs:
+
+[source,java,role=pseudocode]
+----
+VersionedType order = VersionedType.of("com.example.order.Order", "0.0.0");
+
+SnapshotTransformerChain chain = SnapshotTransformerChain.builder()
+        .register(SnapshotTransformation.fromAggregateBased(order)
+                .storedBy(xStreamConverter)
+                .to(VersionedType.of("orderLines", "1.0.0"))
+                .transform(LegacyOrder.class, legacy -> new OrderLines(legacy.orderId, legacy.lines)))
+        .register(SnapshotTransformation.fromAggregateBased(order)
+                .storedBy(xStreamConverter)
+                .to(VersionedType.of("shipment", "1.0.0"))
+                .transform(LegacyOrder.class, legacy -> new Shipment(legacy.orderId, legacy.address)))
+        .build();
+----
+
+When an `orderLines` entity is sourced, the Axon Framework 4 `Order` snapshot is transformed into `OrderLines`, and when a `shipment` entity is sourced, the same snapshot is transformed into `Shipment`.
+Each new entity takes snapshots of its own type from then on, while the original snapshot keeps serving the entities that have not.
+
+A large Axon Framework 5 entity is split the same way, starting with `from(...)` instead, for example `from(VersionedType.of("order", "3.0.0")).to(VersionedType.of("orderLines", "1.0.0"))`.
+
+A split relies on two things:
+
+* The new entities use the identifier of the entity they split from, as snapshots are looked up by the identifier of the entity being sourced.
+An `orderLines` entity with identifier `order-17` finds the `Order` snapshot of `order-17`.
+* Every event a new entity sources up to the position of the snapshot was also applied to the original entity, as the snapshot takes the place of those events.
+A new entity whose events include ones the original entity never received should not start from its snapshots.
