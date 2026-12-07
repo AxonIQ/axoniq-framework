@@ -31,6 +31,11 @@ import java.util.concurrent.CompletableFuture;
  * with an index refuses to start when its processor has ordinary event handling components, stores its tokens in
  * another way, or keeps them in memory while the index survives a restart.
  * <p>
+ * An index that does not {@link #storesWithToken() store with the token} lacks the owner check of the token. A node
+ * that lost its segment can then still write the rows of events another node has handled since, such as the row of a
+ * workflow that ended there. The next claim of that segment removes such a row: it restores the workflow, finds it
+ * ended, and stores its end.
+ * <p>
  * The workflow manager cannot read the tokens without claiming them, so the index keeps a copy of the position of each
  * stored token, written with it. A query for live workflows reads the rows of its candidates and the events after the
  * lowest of those positions, see {@link #loadWorkflows(String, Collection, ProcessingContext) loadWorkflows}.
