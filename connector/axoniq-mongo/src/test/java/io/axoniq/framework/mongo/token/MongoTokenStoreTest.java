@@ -38,24 +38,21 @@ import org.axonframework.messaging.eventhandling.processing.streaming.token.Trac
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.UnableToClaimTokenException;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.UnableToInitializeTokenException;
 import org.bson.BsonDocument;
-import org.bson.types.Binary;
-import org.bson.BsonDocumentReader;
 import org.bson.Document;
 import org.bson.conversions.Bson;
+import org.bson.types.Binary;
 import org.junit.jupiter.api.*;
-import org.mockito.ArgumentCaptor;
+import org.mockito.*;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Collection;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 /**
  * Test class validating how the {@link MongoTokenStore} uses its collection and the session of the processing
@@ -142,6 +139,17 @@ class MongoTokenStoreTest {
             assertThatThrownBy(() -> join(testSubject.fetchToken(PROCESSOR, 0, contextWithoutSession)))
                     .hasCauseInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("ClientSessionTransactionManager");
+        }
+
+        @Test
+        void failureMessagePointsToTheTokenStoreOfTheTechnologyTheProjectionsLiveIn() {
+            // given
+            ProcessingContext contextWithoutSession = new StubProcessingContext();
+
+            // when / then
+            assertThatThrownBy(() -> join(testSubject.fetchToken(PROCESSOR, 0, contextWithoutSession)))
+                    .hasMessageContaining("JPA or JDBC")
+                    .hasMessageContaining("token store of that technology");
         }
     }
 

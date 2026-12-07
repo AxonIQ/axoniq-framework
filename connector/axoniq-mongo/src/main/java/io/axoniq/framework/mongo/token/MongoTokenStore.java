@@ -80,7 +80,8 @@ import static org.axonframework.common.BuilderUtils.assertNonNull;
  * that is stored while handling events is committed or rolled back together with everything else the event handlers
  * write through the same session, such as a projection. This provides exactly-once processing semantics for projections
  * in MongoDB. An operation for which no session is bound to the processing context fails, as it would not be part of
- * that transaction. Note that MongoDB only supports transactions on a replica set or sharded cluster.
+ * that transaction. Hence, if the projections live in a JPA or JDBC store, use the token store of that technology
+ * instead. Note that MongoDB only supports transactions on a replica set or sharded cluster.
  * <p>
  * The storage identifier is the exception, as it is metadata of the store itself instead of the progress of a
  * processor. It is established with a session of its own.
@@ -423,7 +424,10 @@ public class MongoTokenStore implements TokenStore {
                             + ClientSessionTransactionManager.class.getSimpleName()
                             + " (in Spring: a SpringMongoTransactionManager) as the TransactionManager, so token "
                             + "operations take part in the transaction of the event handling that they belong to. "
-                            + "Note that only one TransactionManager serves an application."
+                            + "Note that only one TransactionManager serves an application. If your projections "
+                            + "live in JPA or JDBC, use the token store of that technology instead: the token and "
+                            + "the projection have to commit together, or a crash between the two writes can replay "
+                            + "or skip events."
             ));
         }
         return execute(executor, action);
