@@ -438,10 +438,25 @@ public class MongoTokenStore implements TokenStore {
     }
 
     private static Segment toSegment(Document document) {
-        return new Segment(
-                document.getInteger(SEGMENT_PROPERTY_NAME),
-                document.getInteger(MASK_PROPERTY_NAME)
-        );
+        return new Segment(document.getInteger(SEGMENT_PROPERTY_NAME), requireMask(document));
+    }
+
+    /**
+     * @deprecated purely a migration aid from Axon Framework 4. It becomes dead code once users have run the token mask
+     * migration, so remove it, and read the mask directly, together with the migration documentation
+     */
+    @Deprecated(forRemoval = true, since = "5.5.0")
+    private static int requireMask(Document document) {
+        Integer mask = document.getInteger(MASK_PROPERTY_NAME);
+        if (mask == null) {
+            throw new IllegalStateException(format(
+                    "The token document of processor [%s] and segment [%s] has no mask, which is the case for "
+                            + "documents written by Axon Framework 4. Run the token mask migration before using "
+                            + "the MongoTokenStore of Axoniq Framework.",
+                    document.getString(PROCESSOR_NAME_PROPERTY_NAME), document.getInteger(SEGMENT_PROPERTY_NAME)
+            ));
+        }
+        return mask;
     }
 
     /**
