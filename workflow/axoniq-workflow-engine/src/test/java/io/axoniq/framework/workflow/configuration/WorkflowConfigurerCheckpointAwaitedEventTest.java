@@ -13,7 +13,6 @@ import io.axoniq.framework.workflow.dsl.api.PayloadMapping;
 import io.axoniq.framework.workflow.dsl.api.PrimitiveMetadata;
 import io.axoniq.framework.workflow.dsl.api.Timing;
 import io.axoniq.framework.workflow.dsl.api.WaitForStepDefinition;
-import io.axoniq.framework.workflow.dsl.api.WorkflowStatus;
 import io.axoniq.framework.workflow.runtime.execution.DefaultEventNameCustomizer;
 import io.axoniq.framework.workflow.runtime.execution.EventSourcedWorkflowState;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowEngine;
@@ -62,8 +61,7 @@ import static org.awaitility.Awaitility.await;
  * Drives the default {@link WorkflowConfigurer} wiring, with a real event processor, token store and event store, to
  * check that a wait step's awaited event is only passed by the stored token once the wake is durable.
  * <p>
- * The oracle is the stored token of the single segment compared with the position of the awaited event, and after a
- * restart the durable status of the workflow: a restored wait that never sees its event again stays non-terminal.
+ * The oracle is the stored token of the single segment compared with the position of the awaited event.
  *
  * @author Mateusz Nowak
  */
@@ -83,7 +81,6 @@ class WorkflowConfigurerCheckpointAwaitedEventTest {
     );
     private static final Consumer<TestContext> AWAIT_PAID_BODY = ctx -> ctx.awaitEvent(AWAIT_PAID);
 
-    private final InMemoryTokenStore tokenStore = new InMemoryTokenStore();
     private GatedStorageEngine storageEngine = new GatedStorageEngine(new InMemoryEventStorageEngine());
     private final List<AxonConfiguration> configurations = new ArrayList<>();
 
@@ -101,12 +98,11 @@ class WorkflowConfigurerCheckpointAwaitedEventTest {
             // given / when
             // 100 nodes each receive the awaited event while the completed step append is held, then crash
             var covered = 0;
-            var stuckAfterRestart = 0;
             for (int i = 0; i < 100; i++) {
                 storageEngine = new GatedStorageEngine(new InMemoryEventStorageEngine());
                 var nodeTokenStore = new InMemoryTokenStore();
                 var crashed = start(nodeTokenStore, AWAIT_PAID_BODY);
-                var workflowId = startWorkflow(crashed);
+                startWorkflow(crashed);
                 storageEngine.stallNextCompletedAppendOf(WAIT_STEP);
                 publish(crashed, "paid");
                 var paidPosition = latestToken();
@@ -118,28 +114,12 @@ class WorkflowConfigurerCheckpointAwaitedEventTest {
                 configurations.remove(crashed);
                 if (covers(tokenAtCrash, paidPosition)) {
                     covered++;
-                    var restartedTokenStore = new InMemoryTokenStore();
-                    UNIT_OF_WORK_FACTORY.create()
-                                        .executeWithResult(ctx -> restartedTokenStore.initializeTokenSegments(
-                                                PROCESSOR, 1, tokenAtCrash, ctx
-                                        ))
-                                        .orTimeout(5, TimeUnit.SECONDS)
-                                        .join();
-                    var restarted = start(restartedTokenStore, AWAIT_PAID_BODY);
-                    try {
-                        await().atMost(2, TimeUnit.SECONDS)
-                               .ignoreExceptions()
-                               .until(() -> durableStatus(restarted, workflowId) == WorkflowStatus.COMPLETED);
-                    } catch (RuntimeException notCompleted) {
-                        stuckAfterRestart++;
-                    }
                 }
             }
 
             // then
             assertThat(covered)
-                    .as("nodes whose stored token covered the awaited event while the completed step was not durable"
-                                + " (of those, %d stayed non-terminal after a restart)", stuckAfterRestart)
+                    .as("nodes whose stored token covered the awaited event while the completed step was not durable")
                     .isZero();
         }
     }
@@ -206,10 +186,6 @@ class WorkflowConfigurerCheckpointAwaitedEventTest {
 
     private static boolean covers(@Nullable TrackingToken stored, TrackingToken position) {
         return stored != null && stored.covers(position);
-    }
-
-    private static WorkflowStatus durableStatus(AxonConfiguration configuration, String workflowId) {
-        return durableState(configuration, workflowId).workflowStatus();
     }
 
     @SuppressWarnings("unchecked")
