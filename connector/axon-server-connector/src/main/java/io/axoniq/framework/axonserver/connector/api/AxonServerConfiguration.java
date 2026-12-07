@@ -1703,7 +1703,7 @@ public class AxonServerConfiguration {
          *     <li>SequentialPerAggregatePolicy (default)</li>
          *     <li>FullConcurrencyPolicy</li>
          *     <li>PropertySequencingPolicy</li>
-         *     <li>MetadataSequencingPolicy</li>
+         *     <li>MetaDataSequencingPolicy</li>
          * </ul>
          * </p>
          * <p>This value is only used for creating the persistent stream.</p>
@@ -1726,7 +1726,7 @@ public class AxonServerConfiguration {
         /**
          * Sets the parameters specified for the sequencing policy.
          * <p>
-         * The <em>PropertySequencingPolicy</em> and <em>MetadataSequencingPolicy</em> require parameters.
+         * The <em>PropertySequencingPolicy</em> and <em>MetaDataSequencingPolicy</em> require parameters.
          * </p>
          * <p>This value is only used for creating the persistent stream.</p>
          *
