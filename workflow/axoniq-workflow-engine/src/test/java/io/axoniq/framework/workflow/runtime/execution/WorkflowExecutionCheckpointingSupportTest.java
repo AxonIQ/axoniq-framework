@@ -51,6 +51,23 @@ class WorkflowExecutionCheckpointingSupportTest {
     }
 
     @Test
+    void staysUnsafeWhileATaskIsTakenFromTheQueueButNotRunYet() {
+        // given
+        var taskQueue = new InlineExecutionTaskQueue();
+        var support = new WorkflowExecutionCheckpointingSupport(taskQueue, CheckpointWorkStateListener.NO_OP);
+        support.appendTask(ignored -> {
+        });
+
+        // when
+        var taken = taskQueue.tasks.remove();
+
+        // then
+        assertThat(support.hasUnsafeCheckpointWork()).isTrue();
+        support.runTask(taken, mock(WorkflowExecution.class));
+        assertThat(support.hasUnsafeCheckpointWork()).isFalse();
+    }
+
+    @Test
     void invokesTheCallbackImmediatelyWhenTheTaskQueueIsNotRunning() {
         var taskQueue = new InlineExecutionTaskQueue();
         taskQueue.running = false;
@@ -254,7 +271,9 @@ class WorkflowExecutionCheckpointingSupportTest {
                                                }))
                                                .toList();
             await().atMost(5, TimeUnit.SECONDS).until(() -> operations.stream().allMatch(
-                    thread -> thread.getState() == Thread.State.WAITING || thread.getState() == Thread.State.BLOCKED
+                    thread -> thread.getState() == Thread.State.WAITING
+                            || thread.getState() == Thread.State.BLOCKED
+                            || thread.getState() == Thread.State.TERMINATED
             ));
 
             // when
