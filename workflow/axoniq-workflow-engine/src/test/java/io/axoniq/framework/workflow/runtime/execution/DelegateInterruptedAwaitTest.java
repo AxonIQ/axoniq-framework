@@ -10,10 +10,10 @@ package io.axoniq.framework.workflow.runtime.execution;
 import io.axoniq.framework.workflow.dsl.api.EventCondition;
 import io.axoniq.framework.workflow.dsl.api.EventNameCustomizer;
 import io.axoniq.framework.workflow.dsl.api.PayloadProcessor;
+import io.axoniq.framework.workflow.dsl.api.StepInterruptedException;
 import io.axoniq.framework.workflow.dsl.api.StepStatus;
 import io.axoniq.framework.workflow.dsl.api.WorkflowState;
 import io.axoniq.framework.workflow.dsl.api.WorkflowStep;
-import io.axoniq.framework.workflow.dsl.api.WorkflowStepResult;
 import io.axoniq.framework.workflow.dsl.api.retry.RetryPolicy;
 import io.axoniq.framework.workflow.runtime.api.execution.context.PrimitiveCommands;
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowExecution;
@@ -33,6 +33,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -101,33 +102,25 @@ class DelegateInterruptedAwaitTest {
     }
 
     @Test
-    void waitForEventReturnsCanceledResultAndRestoresInterruptWhenStartedAwaitIsInterrupted() {
+    void waitForEventThrowsStepInterruptedExceptionAndRestoresInterruptWhenStartedAwaitIsInterrupted() {
         String stepName = "waitForApproval";
         when(state.containsStep(stepName)).thenReturn(false);
 
-        WorkflowStepResult result = waitForDelegate.waitForEvent(waitForCommand(stepName));
-
+        assertThatThrownBy(() -> waitForDelegate.waitForEvent(waitForCommand(stepName)))
+                .isInstanceOf(StepInterruptedException.class)
+                .hasCauseInstanceOf(InterruptedException.class);
         assertThat(Thread.currentThread().isInterrupted()).isTrue();
-        assertThat(result.getStepName()).isEqualTo(stepName);
-        assertThat(result.isCompleted()).isTrue();
-        assertThat(result.canceled()).isTrue();
-        assertThat(result.failure()).isFalse();
-        assertThat(result.error()).isEmpty();
     }
 
     @Test
-    void executeReturnsCanceledResultAndRestoresInterruptWhenStartedAwaitIsInterrupted() {
+    void executeThrowsStepInterruptedExceptionAndRestoresInterruptWhenStartedAwaitIsInterrupted() {
         String stepName = "chargePayment";
         when(state.containsStep(stepName)).thenReturn(false);
 
-        WorkflowStepResult result = executeDelegate.execute(executeCommand(stepName));
-
+        assertThatThrownBy(() -> executeDelegate.execute(executeCommand(stepName)))
+                .isInstanceOf(StepInterruptedException.class)
+                .hasCauseInstanceOf(InterruptedException.class);
         assertThat(Thread.currentThread().isInterrupted()).isTrue();
-        assertThat(result.getStepName()).isEqualTo(stepName);
-        assertThat(result.isCompleted()).isTrue();
-        assertThat(result.canceled()).isTrue();
-        assertThat(result.failure()).isFalse();
-        assertThat(result.error()).isEmpty();
     }
 
     @Test
@@ -141,7 +134,8 @@ class DelegateInterruptedAwaitTest {
         when(state.containsStep(stepName)).thenAnswer(invocation -> stepIsStarted.get());
         when(state.getStep(stepName)).thenAnswer(invocation -> stepIsStarted.get() ? startedStep : null);
 
-        executeDelegate.execute(executeCommand(stepName));
+        assertThatThrownBy(() -> executeDelegate.execute(executeCommand(stepName)))
+                .isInstanceOf(StepInterruptedException.class);
         Thread.interrupted();
         stepIsStarted.set(true);
 
