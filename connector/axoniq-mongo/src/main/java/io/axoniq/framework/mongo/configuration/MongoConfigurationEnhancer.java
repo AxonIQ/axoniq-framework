@@ -20,7 +20,6 @@ import org.axonframework.common.configuration.ConfigurationEnhancer;
 import org.axonframework.common.configuration.SearchScope;
 import org.axonframework.conversion.GeneralConverter;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.TokenStore;
-import org.axonframework.messaging.eventhandling.processing.streaming.token.store.inmemory.InMemoryTokenStore;
 
 /**
  * A {@link ConfigurationEnhancer} that is auto-loadable by the {@link ApplicationConfigurer}, making the
@@ -29,9 +28,7 @@ import org.axonframework.messaging.eventhandling.processing.streaming.token.stor
  * The enhancer only acts when a {@link MongoTemplate} component has been registered, as that is what tells it where
  * the MongoDB collections live. A {@code MongoTemplate} is therefore always required: the Spring Boot
  * auto-configuration registers one for you, whereas a declarative setup registers its own, for example a
- * {@link DefaultMongoTemplate}. The framework registers an {@link InMemoryTokenStore} as default, which this
- * enhancer replaces. A {@code TokenStore} registered explicitly, other than the default {@code InMemoryTokenStore}
- * itself, is left untouched.
+ * {@link DefaultMongoTemplate}. A {@code TokenStore} registered explicitly is left untouched.
  * <p>
  * The {@code MongoTokenStore} executes every operation through the
  * {@link io.axoniq.framework.mongo.transaction.MongoTransactionalExecutorProvider}, so it takes part in the MongoDB
@@ -77,13 +74,6 @@ public class MongoConfigurationEnhancer implements ConfigurationEnhancer {
                                       config -> MongoTokenStoreConfiguration.DEFAULT,
                                       SearchScope.ALL);
         registry.registerIfNotPresent(TokenStore.class, MongoConfigurationEnhancer::mongoTokenStore, SearchScope.ALL);
-        registry.registerDecorator(
-                TokenStore.class,
-                ENHANCER_ORDER,
-                (config, name, delegate) -> delegate.getClass() == InMemoryTokenStore.class
-                        ? mongoTokenStore(config)
-                        : delegate
-        );
     }
 
     private static MongoTokenStore mongoTokenStore(Configuration config) {
