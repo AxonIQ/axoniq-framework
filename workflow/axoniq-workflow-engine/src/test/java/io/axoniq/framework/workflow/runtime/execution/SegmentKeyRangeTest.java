@@ -10,6 +10,8 @@ package io.axoniq.framework.workflow.runtime.execution;
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
 import org.junit.jupiter.api.*;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Random;
 import java.util.stream.Stream;
@@ -126,6 +128,59 @@ class SegmentKeyRangeTest {
                                     .toList();
                 assertThat(owners).singleElement()
                                   .satisfies(owner -> assertThat(owner.matches(workflowId)).isTrue());
+            }
+        }
+    }
+
+    @Nested
+    class UnbalancedSegmentTrees {
+
+        private static final int[] EDGE_HASHES = {0, -1, 1, Integer.MIN_VALUE, Integer.MAX_VALUE};
+
+        @Test
+        void everyKeyIsOwnedByExactlyOneLiveSegmentWhileAutoscalingSplitsAndMerges() {
+            // given -- split the largest segment or merge the smallest one, as autoscaling does, with a fixed seed
+            var random = new Random(7);
+            List<Segment> live = new ArrayList<>(List.of(Segment.ROOT_SEGMENT));
+            var workflowIds = workflowIds();
+
+            for (int step = 0; step < 500; step++) {
+                // when
+                if (live.size() < 2 || (live.size() < 64 && random.nextBoolean())) {
+                    var largest = live.stream().min(Comparator.comparingInt(s -> Integer.bitCount(s.getMask())))
+                                      .orElseThrow();
+                    live.remove(largest);
+                    live.addAll(List.of(largest.split()));
+                } else {
+                    var smallest = live.stream().max(Comparator.comparingInt(s -> Integer.bitCount(s.getMask())))
+                                       .orElseThrow();
+                    var partner = live.stream().filter(smallest::isMergeableWith).findFirst();
+                    if (partner.isPresent()) {
+                        live.remove(smallest);
+                        live.remove(partner.get());
+                        live.add(smallest.mergedWith(partner.get()));
+                    }
+                }
+
+                // then
+                var ranges = live.stream().map(SegmentKeyRange::of).toList();
+                assertThat(ranges.stream().mapToLong(range -> range.to() - range.from() + 1).sum())
+                        .as("ranges cover the key space once at step %d: %s", step, live)
+                        .isEqualTo(0x1_0000_0000L);
+                for (String workflowId : workflowIds) {
+                    long key = SegmentKeyRange.keyOf(workflowId);
+                    assertThat(live.stream().filter(segment -> segment.matches(workflowId)))
+                            .as("owners of %s at step %d", workflowId, step).hasSize(1);
+                    assertThat(live.stream().filter(segment -> SegmentKeyRange.of(segment).contains(key)))
+                            .as("ranges holding %s at step %d", workflowId, step)
+                            .containsExactlyElementsOf(live.stream().filter(s -> s.matches(workflowId)).toList());
+                }
+                for (int hash : EDGE_HASHES) {
+                    long key = Integer.toUnsignedLong(Integer.reverse(hash));
+                    assertThat(live.stream().filter(segment -> SegmentKeyRange.of(segment).contains(key)))
+                            .as("ranges holding hash %d at step %d", hash, step)
+                            .containsExactlyElementsOf(live.stream().filter(s -> s.matches(hash)).toList());
+                }
             }
         }
     }
