@@ -26,6 +26,7 @@ import org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory;
 import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.GapAwareTrackingToken;
+import org.axonframework.messaging.eventhandling.processing.streaming.token.GlobalSequenceTrackingToken;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.TrackingToken;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.TrackingTokenUtils;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.WrappedToken;
@@ -365,14 +366,24 @@ final class WorkflowEngineIndexSupport {
     }
 
     /**
-     * Returns the lowest position the given token may still have to consume. Starting early is safe, late is not.
+     * Returns the lowest {@link GlobalIndexPosition} the given token may still have to consume, or empty when the
+     * token does not carry a single event-store global index (for example a multi-source or multi-tenant token whose
+     * {@link TrackingToken#position()} combines several sources). Starting early is safe, late is not.
      */
     private static OptionalLong tailStart(TrackingToken claimedFrom) {
-        var lowerBound = WrappedToken.unwrapLowerBound(claimedFrom);
-        if (lowerBound instanceof GapAwareTrackingToken gapAware && gapAware.hasGaps()) {
-            return OptionalLong.of(gapAware.getGaps().first());
+        TrackingToken lowerBound = claimedFrom;
+        while (lowerBound instanceof WrappedToken wrapped) {
+            lowerBound = wrapped.lowerBound();
         }
-        return lowerBound == null ? claimedFrom.position() : lowerBound.position();
+        if (lowerBound instanceof GapAwareTrackingToken gapAware) {
+            return gapAware.hasGaps()
+                    ? OptionalLong.of(gapAware.getGaps().first())
+                    : gapAware.position();
+        }
+        if (lowerBound instanceof GlobalSequenceTrackingToken globalSequence) {
+            return globalSequence.position();
+        }
+        return OptionalLong.empty();
     }
 
     /**

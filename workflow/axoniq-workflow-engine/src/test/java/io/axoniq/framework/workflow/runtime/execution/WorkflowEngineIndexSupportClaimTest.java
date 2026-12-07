@@ -7,6 +7,7 @@
  */
 package io.axoniq.framework.workflow.runtime.execution;
 
+import io.axoniq.framework.messaging.eventstreaming.MultiSourceTrackingToken;
 import io.axoniq.framework.workflow.dsl.api.WorkflowStatus;
 import io.axoniq.framework.workflow.index.inmemory.InMemoryWorkflowIndex;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowStarted;
@@ -23,12 +24,18 @@ import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventhandling.GenericEventMessage;
 import org.axonframework.messaging.eventhandling.SimpleEventBus;
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
+import org.axonframework.messaging.eventhandling.processing.streaming.token.GapAwareTrackingToken;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.GlobalSequenceTrackingToken;
+import org.axonframework.messaging.eventhandling.processing.streaming.token.MergedTrackingToken;
+import org.axonframework.messaging.eventhandling.processing.streaming.token.ReplayToken;
+import org.axonframework.messaging.eventhandling.processing.streaming.token.TrackingToken;
 import org.junit.jupiter.api.*;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -114,6 +121,60 @@ class WorkflowEngineIndexSupportClaimTest {
         // then: the start noted before the segment was lost does not bring the row of the ended workflow back
         var rows = index.load(MODULE, Segment.ROOT_SEGMENT, null).orTimeout(5, TimeUnit.SECONDS).join();
         assertThat(rows).hasValueSatisfying(stored -> assertThat(stored.runningWorkflowIds()).isEmpty());
+    }
+
+    @Test
+    void sourcesInsteadOfReadingTheTailWhenClaimedWithAMultiSourceToken() {
+        // given: initialized rows and an event appended after the workflow source's token while another source is ahead
+        publish(lifecycle("order-1", WorkflowStatus.STARTED));
+        long positionOfTheRows = storageEngine.latestToken()
+                                              .orTimeout(5, TimeUnit.SECONDS)
+                                              .join()
+                                              .position()
+                                              .orElseThrow();
+        publish(lifecycle("order-2", WorkflowStatus.STARTED));
+        index.initialize(MODULE, Set.of(), List.of()).orTimeout(5, TimeUnit.SECONDS).join();
+        index.store(MODULE, new WorkflowIndexChanges(List.of(new WorkflowStarted("order-1"))), null)
+             .orTimeout(5, TimeUnit.SECONDS)
+             .join();
+        var multiSource = new MultiSourceTrackingToken(Map.of(
+                "workflows", new GlobalSequenceTrackingToken(positionOfTheRows),
+                "other", new GlobalSequenceTrackingToken(50)
+        ));
+
+        // when / then: unwrapped and wrapped multi-source tokens cannot give an event-store position, so claim sources
+        assertThat(claimWith(multiSource)).isEmpty();
+        assertThat(claimWith(new MergedTrackingToken(multiSource, multiSource))).isEmpty();
+        assertThat(claimWith(ReplayToken.createReplayToken(multiSource, multiSource))).isEmpty();
+        assertThat(claimWith(ReplayToken.createReplayToken(new GlobalSequenceTrackingToken(positionOfTheRows)))).isEmpty();
+    }
+
+    @Test
+    void readsTheTailForGapAwareAndReplayingGlobalSequenceTokens() {
+        // given: rows hold order-1, and order-2 started at position 1 after a gap
+        publish(lifecycle("order-1", WorkflowStatus.STARTED), lifecycle("order-2", WorkflowStatus.STARTED));
+        index.initialize(MODULE, Set.of(), List.of()).orTimeout(5, TimeUnit.SECONDS).join();
+        index.store(MODULE, new WorkflowIndexChanges(List.of(new WorkflowStarted("order-1"))), null)
+             .orTimeout(5, TimeUnit.SECONDS)
+             .join();
+        var gapAware = new GapAwareTrackingToken(10, new TreeSet<>(Set.of(1L)));
+        var replaying = ReplayToken.createReplayToken(new GlobalSequenceTrackingToken(10),
+                                                      new GlobalSequenceTrackingToken(1));
+
+        // when / then: both tokens carry a real event-store index and read the tail from the rows
+        assertThat(claimWith(gapAware)).hasValueSatisfying(
+                rows -> assertThat(rows.runningWorkflowIds()).containsExactlyInAnyOrder("order-1", "order-2")
+        );
+        assertThat(claimWith(replaying)).hasValueSatisfying(
+                rows -> assertThat(rows.runningWorkflowIds()).containsExactlyInAnyOrder("order-1", "order-2")
+        );
+    }
+
+    private Optional<WorkflowEngineIndexSupport.ClaimedRows> claimWith(TrackingToken token) {
+        return unitOfWorkFactory.create()
+                                .executeWithResult(context -> testSubject.claim(Segment.ROOT_SEGMENT, token, context))
+                                .orTimeout(5, TimeUnit.SECONDS)
+                                .join();
     }
 
     private void publish(EventMessage... events) {
