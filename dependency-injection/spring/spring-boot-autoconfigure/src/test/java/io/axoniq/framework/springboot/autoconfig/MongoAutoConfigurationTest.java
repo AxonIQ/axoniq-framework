@@ -15,24 +15,38 @@ import io.axoniq.framework.mongo.transaction.MongoTransactionalExecutorProvider;
 import io.axoniq.framework.springboot.mongo.MockMongoDatabaseFactory;
 import io.axoniq.framework.springboot.mongo.SpringMongoTemplate;
 import io.axoniq.framework.springboot.mongo.SpringMongoTransactionManager;
+import org.axonframework.common.configuration.AxonConfiguration;
 import org.axonframework.messaging.core.unitofwork.transaction.NoTransactionManager;
 import org.axonframework.messaging.core.unitofwork.transaction.TransactionManager;
+import org.axonframework.messaging.eventhandling.processing.streaming.token.store.TokenStore;
+import org.axonframework.messaging.eventhandling.processing.streaming.token.store.inmemory.InMemoryTokenStore;
 import org.junit.jupiter.api.*;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.autoconfigure.data.jpa.JpaRepositoriesAutoConfiguration;
+import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
+import org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration;
 import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.EnableMBeanExport;
 import org.springframework.data.mongodb.MongoDatabaseFactory;
 import org.springframework.data.mongodb.MongoTransactionManager;
+import org.springframework.jmx.support.RegistrationPolicy;
+import org.springframework.test.context.ContextConfiguration;
 
 import java.time.Duration;
+import javax.sql.DataSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.*;
 
 /**
  * Test class validating the {@link MongoAxonAutoConfiguration} and the {@link MongoTransactionAutoConfiguration}
  * without a MongoDB instance. The components that the
  * {@link io.axoniq.framework.mongo.configuration.MongoConfigurationEnhancer} builds from them are validated by the
- * {@link MongoSpringBootAutoConfigurationIT}.
+ * {@link MongoSpringBootAutoConfigurationIT}. The {@code TokenStoreSelection} tests run against a complete Spring Boot
+ * auto-configuration to validate which {@link TokenStore} the Axon configuration ends up with.
  *
  * @author Steven van Beelen
  */
@@ -182,6 +196,57 @@ class MongoAutoConfigurationTest {
     }
 
     @Nested
+    class TokenStoreSelection {
+
+        private ApplicationContextRunner selectionContext;
+
+        @BeforeEach
+        void setUp() {
+            selectionContext = new ApplicationContextRunner()
+                    .withUserConfiguration(SelectionTestContext.class)
+                    .withBean(MongoDatabaseFactory.class, () -> MockMongoDatabaseFactory.create("db"))
+                    .withPropertyValues("axon.axonserver.enabled=false",
+                                        "axon.postgresql.enabled=false",
+                                        "axon.workflow.enabled=false",
+                                        "axon.mongo.token-store.ensure-indexes=false");
+        }
+
+        @Test
+        void usesTheMongoTokenStoreByDefault() {
+            selectionContext.run(context -> assertThat(
+                    context.getBean(AxonConfiguration.class).getComponent(TokenStore.class)
+            ).isInstanceOf(MongoTokenStore.class));
+        }
+
+        @Test
+        void keepsAnInMemoryTokenStoreBeanTheUserDeclared() {
+            selectionContext.withUserConfiguration(InMemoryTokenStoreContext.class)
+                       .run(context -> assertThat(
+                               context.getBean(AxonConfiguration.class).getComponent(TokenStore.class)
+                       ).isInstanceOf(InMemoryTokenStore.class));
+        }
+
+        @Test
+        void ignoresTheAxonFramework4PropertyThatDisabledTheMongoTokenStore() {
+            selectionContext.withPropertyValues("axon.mongo.token-store.enabled=false")
+                       .run(context -> assertThat(
+                               context.getBean(AxonConfiguration.class).getComponent(TokenStore.class)
+                       ).isInstanceOf(MongoTokenStore.class));
+        }
+
+        @Test
+        void yieldsToTheJdbcTokenStoreWhenADataSourceIsPresent() {
+            selectionContext.withBean(DataSource.class, () -> mock(DataSource.class))
+                       .run(context -> assertThat(
+                               context.getBean(AxonConfiguration.class)
+                                      .getComponent(TokenStore.class)
+                                      .getClass()
+                                      .getSimpleName()
+                       ).isEqualTo("JdbcTokenStore"));
+        }
+    }
+
+    @Nested
     class WithoutMongoDatabaseFactory {
 
         @Test
@@ -197,6 +262,25 @@ class MongoAutoConfigurationTest {
         void backsOffWhenMongoTokenStoreClassIsAbsent() {
             withDatabaseFactory().withClassLoader(new FilteredClassLoader(MongoTokenStore.class))
                                  .run(context -> assertThat(context).doesNotHaveBean(MongoTemplate.class));
+        }
+    }
+
+    @ContextConfiguration
+    @EnableAutoConfiguration(exclude = {
+            JpaRepositoriesAutoConfiguration.class,
+            HibernateJpaAutoConfiguration.class,
+            DataSourceAutoConfiguration.class
+    })
+    @EnableMBeanExport(registration = RegistrationPolicy.IGNORE_EXISTING)
+    private static class SelectionTestContext {
+
+    }
+
+    private static class InMemoryTokenStoreContext {
+
+        @Bean
+        public TokenStore tokenStore() {
+            return new InMemoryTokenStore();
         }
     }
 }
