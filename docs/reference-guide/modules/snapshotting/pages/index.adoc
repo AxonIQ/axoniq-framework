@@ -233,7 +233,7 @@ The entity is sourced from its full event stream instead when:
 [#splitting_a_large_entity]
 === Splitting a large entity
 
-An entity that grew too large, such as an Axon Framework 4 aggregate holding everything about an order, can be split into several smaller Axon Framework 5 entities without giving up its existing snapshots.
+An entity that grew too large, such as an Axon Framework 4 aggregate holding everything about an order for example, can be split into several smaller Axon Framework 5 entities without giving up its existing snapshots.
 Each new entity declares a transformation from the same stored snapshot, taking the part of the state it needs:
 
 [source,java,role=pseudocode]
