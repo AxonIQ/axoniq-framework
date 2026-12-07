@@ -424,6 +424,8 @@ include::example$workflows/configuration/ConfigurationExamples.java[tag=workflow
 ----
 
 The engine then writes the rows in a transaction of their own, before the processor stores the token.
+Without the owner check of the token, a node that lost its segment claim can still write rows, such as the row of a workflow that ended on another node since.
+The next claim of that segment removes such a row.
 A segment claim still reads its running workflows and open waits from the rows.
 The rows hold no wake time, so a segment claim replays the hibernated workflows of the segment, as it does without a workflow index.
 
