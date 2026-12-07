@@ -17,6 +17,7 @@ import com.mongodb.client.ClientSession;
 import com.mongodb.client.FindIterable;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoCollection;
+import com.mongodb.client.MongoIterable;
 import com.mongodb.client.model.FindOneAndUpdateOptions;
 import com.mongodb.client.result.DeleteResult;
 import com.mongodb.client.result.UpdateResult;
@@ -174,6 +175,33 @@ class MongoTokenStoreTest {
 
             // then
             assertThat(result).isEqualTo(new GlobalSequenceTrackingToken(5));
+        }
+
+        @Test
+        @SuppressWarnings("unchecked")
+        void aTokenDocumentWithoutMaskFailsWithAHintToTheTokenMaskMigration() {
+            // given
+            Document withoutMask = new Document("processorName", PROCESSOR).append("segment", 0);
+            FindIterable<Document> found = mock(FindIterable.class);
+            when(found.sort(any(Bson.class))).thenReturn(found);
+            when(found.map(any())).thenAnswer(invocation -> {
+                com.mongodb.Function<Document, Object> mapper = invocation.getArgument(0);
+                MongoIterable<Object> mapped = mock(MongoIterable.class);
+                when(mapped.into(any())).thenAnswer(into -> {
+                    Collection<Object> target = into.getArgument(0);
+                    target.add(mapper.apply(withoutMask));
+                    return target;
+                });
+                return mapped;
+            });
+            when(collection.find(any(ClientSession.class), any(Bson.class))).thenReturn(found);
+
+            // when / then
+            assertThatThrownBy(() -> join(testSubject.fetchAvailableSegments(PROCESSOR, context)))
+                    .hasCauseInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("has no mask")
+                    .hasMessageContaining("token mask migration")
+                    .hasMessageContaining(PROCESSOR);
         }
     }
 
