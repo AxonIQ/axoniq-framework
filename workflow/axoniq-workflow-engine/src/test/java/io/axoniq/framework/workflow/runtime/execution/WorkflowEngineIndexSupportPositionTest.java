@@ -7,6 +7,7 @@
  */
 package io.axoniq.framework.workflow.runtime.execution;
 
+import io.axoniq.framework.messaging.eventstreaming.MultiSourceTrackingToken;
 import io.axoniq.framework.workflow.dsl.api.WorkflowStatus;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChanges.SegmentPosition;
 import io.axoniq.framework.workflow.runtime.util.MetadataUtils;
@@ -20,6 +21,7 @@ import org.axonframework.messaging.eventhandling.GenericEventMessage;
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.GlobalSequenceTrackingToken;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.MergedTrackingToken;
+import org.axonframework.messaging.eventhandling.processing.streaming.token.ReplayToken;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.TrackingToken;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.*;
@@ -88,6 +90,24 @@ class WorkflowEngineIndexSupportPositionTest {
 
         // then
         assertThat(index.positions).containsExactly(position(5L), position(7L));
+    }
+
+    @Test
+    void omitsThePositionWhenTheTokenCombinesMultipleSources() {
+        // given
+        var multiSource = new MultiSourceTrackingToken(Map.of(
+                "workflows", new GlobalSequenceTrackingToken(5),
+                "other", new GlobalSequenceTrackingToken(50)
+        ));
+        recordStart("order-1", multiSource);
+
+        // when
+        store(multiSource);
+        store(new MergedTrackingToken(multiSource, multiSource));
+        store(ReplayToken.createReplayToken(multiSource, multiSource));
+
+        // then
+        assertThat(index.positions).isEmpty();
     }
 
     private void recordStart(String workflowId, TrackingToken token) {
