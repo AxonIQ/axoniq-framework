@@ -453,7 +453,7 @@ Their first segment claims initialize it.
 * An application that resets the tokens of the workflow processor must empty the tables of the workflow index too, its initialization included.
 
 A workflow module with a workflow index refuses to start when its processor could store a token past changes the rows do not hold.
-That is the case when the processor has event handling components of its own, uses another progress strategy, or keeps its tokens in an `InMemoryTokenStore` while the workflow index survives a restart.
+That is the case when the processor has event handling components of its own, uses another progress strategy, keeps its tokens in an `InMemoryTokenStore` while the workflow index survives a restart, or keeps its tokens in any other token store while the workflow index is an `InMemoryWorkflowIndex`.
 
 [[spring-boot]]
 == Spring Boot

@@ -462,6 +462,10 @@ class SimpleWorkflowModule<C extends WorkflowContext>
      * the position of the index: after a restart, a processor without stored tokens starts at the head of the stream,
      * while the index is still initialized, so its claims would miss the workflows whose start the index did not store
      * yet. Every index other than an {@link InMemoryWorkflowIndex} is taken to survive a restart.
+     * <p>
+     * Also fails when an {@link InMemoryWorkflowIndex} is combined with any other token store: such a token store may be
+     * shared by several nodes, and the rows of one node do not hold the changes another node made before it advanced
+     * the token of a segment.
      */
     private void requireDurableTokenStore(WorkflowIndex index, @Nullable TokenStore tokenStore) {
         if (!(index instanceof InMemoryWorkflowIndex) && tokenStore instanceof InMemoryTokenStore) {
@@ -472,6 +476,16 @@ class SimpleWorkflowModule<C extends WorkflowContext>
                             + "workflows whose start the index did not store yet. Register a durable TokenStore, such "
                             + "as a JpaTokenStore, or set one through the processorConfiguration of the workflow "
                             + "module."
+            );
+        }
+        if (index instanceof InMemoryWorkflowIndex && tokenStore != null
+                && !(tokenStore instanceof InMemoryTokenStore)) {
+            throw new AxonConfigurationException(
+                    "The event processor of workflow module " + name + " keeps its tokens in a "
+                            + tokenStore.getClass().getName() + ", while the workflow engine keeps its workflow "
+                            + "index in an InMemoryWorkflowIndex. Another node may advance a segment past changes "
+                            + "the rows of this node do not hold, so a later claim would miss running workflows. "
+                            + "Register a JpaWorkflowIndex or a JdbcWorkflowIndex in the database of the token store."
             );
         }
     }
