@@ -171,7 +171,11 @@ For the other conditions that stall a segment, and how to bound their impact, se
 == Configuration
 
 Dead-letter queue configuration happens through the `DeadLetterQueueConfiguration` class, which provides a fluent API for enabling and customizing the queue.
-`DeadLetterQueueConfiguration` is a configuration extension of the `PooledStreamingEventProcessorConfiguration`, so you register it using the `extend` method, passing `DeadLetterQueueConfiguration.class` together with a supplier that builds the configuration.
+`DeadLetterQueueConfiguration` is a configuration extension of the `EventProcessorConfiguration`, so you register it using the `extend` method, passing `DeadLetterQueueConfiguration.class` together with a supplier that builds the configuration.
+As an extension of the `EventProcessorConfiguration`, it supports both the pooled streaming event processors and subscribing event processors.
+
+The examples below use a pooled streaming processor.
+When you use the subscribing processor instead, because you're for example using xref:connector:persistent-streams.adoc#_persistent_streams_and_the_dead_letter_queue[persistent streams], you can use `EventProcessorModule.subscribing(...)` and its `customized` method in the same way.
 
 [tabs]
 ====
@@ -253,6 +257,12 @@ To speed up event processing, the framework caches the sequence identifiers of s
 Before processing each event, it checks this cache to determine whether the event's sequence is already dead-lettered. If it is, the event must be enqueued rather than processed normally.
 This avoids a database round-trip for every healthy event that is _not_ dead-lettered.
 Internally, the dead-letter queue is wrapped with a `CachingSequencedDeadLetterQueue` to provide this optimization.
+
+.Pooled streaming processors only!
+[NOTE]
+====
+Note that the cache is **only** used by pooled streaming processors. A subscribing processor does not claim segments and as such this setting is ignored.
+====
 
 Size the cache to match the maximum number of distinct failing sequences you expect at any given time.
 Increase it if you regularly have more concurrent failing sequences than the default of 1024.

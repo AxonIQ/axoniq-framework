@@ -8,28 +8,29 @@
 
 package io.axoniq.framework.springboot.autoconfig;
 
-import io.axoniq.framework.springboot.DeadLetterQueueProcessorProperties;
 import io.axoniq.framework.messaging.eventhandling.deadletter.DeadLetterQueueConfiguration;
 import io.axoniq.framework.messaging.eventhandling.deadletter.SequencedDeadLetterQueueFactory;
+import io.axoniq.framework.springboot.DeadLetterQueueProcessorProperties;
 import org.axonframework.messaging.eventhandling.processing.streaming.pooled.PooledStreamingEventProcessorModule;
+import org.axonframework.messaging.eventhandling.processing.subscribing.SubscribingEventProcessorModule;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 
 /**
- * Spring Boot autoconfiguration that provides a
- * {@link PooledStreamingEventProcessorModule.Customization} for Dead Letter Queue support.
+ * Spring Boot autoconfiguration that provides a {@link PooledStreamingEventProcessorModule.Customization} and a
+ * {@link SubscribingEventProcessorModule.Customization} for Dead Letter Queue support.
  * <p>
  * This configuration is implementation-agnostic — it reads per-processor DLQ settings from
- * {@link DeadLetterQueueProcessorProperties} and configures the {@link DeadLetterQueueConfiguration}
- * extension. The actual queue backend (JPA, JDBC, etc.) is provided by a separate autoconfiguration
- * that registers a {@link SequencedDeadLetterQueueFactory} bean.
+ * {@link DeadLetterQueueProcessorProperties} and configures the {@link DeadLetterQueueConfiguration} extension. The
+ * actual queue backend (JPA, JDBC, etc.) is provided by a separate autoconfiguration that registers a
+ * {@link SequencedDeadLetterQueueFactory} bean.
  *
  * @author Mateusz Nowak
- * @since 5.1.0
  * @see JpaDeadLetterQueueAutoConfiguration
  * @see JdbcDeadLetterQueueAutoConfiguration
+ * @since 5.1.0
  */
 @AutoConfiguration(
         afterName = {
@@ -43,12 +44,12 @@ import org.springframework.context.annotation.Bean;
 public class DeadLetterQueueAutoConfiguration {
 
     /**
-     * Creates a {@link PooledStreamingEventProcessorModule.Customization} that enables the Dead Letter Queue
-     * extension on each processor where {@code axon.eventhandling.processors.<name>.dlq.enabled=true}.
+     * Creates a {@link PooledStreamingEventProcessorModule.Customization} that enables the Dead Letter Queue extension
+     * on each processor where {@code axon.eventhandling.processors.<name>.dlq.enabled=true}.
      *
-     * @param properties The DLQ processor properties.
-     * @param factory    The {@link SequencedDeadLetterQueueFactory} to use for queue creation.
-     * @return A customization that applies DLQ extension settings per processor.
+     * @param properties the DLQ processor properties
+     * @param factory    the {@link SequencedDeadLetterQueueFactory} to use for queue creation
+     * @return a customization that applies DLQ extension settings per processor
      */
     @Bean
     PooledStreamingEventProcessorModule.Customization dlqCustomization(
@@ -56,37 +57,43 @@ public class DeadLetterQueueAutoConfiguration {
             SequencedDeadLetterQueueFactory factory
     ) {
         return (axonConfig, processorConfig) -> {
-            // FIXME #4392 - workaround, it should not be needed to unwrap the processor name
-            var processorName = unwrapProcessorName(processorConfig.processorName());
-            var dlqProps = properties.forProcessor(processorName);
+            var dlqProps = properties.forProcessor(processorConfig.processorName());
             if (dlqProps.getDlq().isEnabled()) {
-                return processorConfig.extend(DeadLetterQueueConfiguration.class,
+                return processorConfig.extend(
+                        DeadLetterQueueConfiguration.class,
                         () -> new DeadLetterQueueConfiguration().enabled()
-                                .factory(factory)
-                                .cacheMaxSize(dlqProps.getDlq().getCache().getSize()));
+                                                                .factory(factory)
+                                                                .cacheMaxSize(dlqProps.getDlq().getCache().getSize())
+                );
             }
             return processorConfig;
         };
     }
 
     /**
-     * Extracts the bare processor name from a Spring-registered configuration name.
+     * Creates a {@link SubscribingEventProcessorModule.Customization} that enables the Dead Letter Queue extension on
+     * each subscribing processor where {@code axon.eventhandling.processors.<name>.dlq.enabled=true}.
      * <p>
-     * In Spring, processor configurations are registered under names of the form
-     * {@code EventProcessor[processorName]}. The properties keys, however, use the bare
-     * {@code processorName}, so the wrapper must be stripped before looking up properties.
-     * If the input does not match the wrapped form, it is returned unchanged.
+     * Subscribing processors do not claim segments, so the cache size property is not applied.
      *
-     * @param name the configuration name as registered, possibly wrapped as
-     *             {@code EventProcessor[processorName]}
-     * @return the bare processor name
+     * @param properties the DLQ processor properties
+     * @param factory    the {@link SequencedDeadLetterQueueFactory} to use for queue creation
+     * @return a customization that applies DLQ extension settings per subscribing processor
      */
-    private static String unwrapProcessorName(String name) {
-        if (name.startsWith(EVENT_PROCESSOR_PREFIX) && name.endsWith("]")) {
-            return name.substring(EVENT_PROCESSOR_PREFIX.length(), name.length() - 1);
-        }
-        return name;
+    @Bean
+    SubscribingEventProcessorModule.Customization subscribingDlqCustomization(
+            DeadLetterQueueProcessorProperties properties,
+            SequencedDeadLetterQueueFactory factory
+    ) {
+        return (axonConfig, processorConfig) -> {
+            if (properties.forProcessor(processorConfig.processorName()).getDlq().isEnabled()) {
+                return processorConfig.extend(
+                        DeadLetterQueueConfiguration.class,
+                        () -> new DeadLetterQueueConfiguration().enabled()
+                                                                .factory(factory)
+                );
+            }
+            return processorConfig;
+        };
     }
-
-    private static final String EVENT_PROCESSOR_PREFIX = "EventProcessor[";
 }
