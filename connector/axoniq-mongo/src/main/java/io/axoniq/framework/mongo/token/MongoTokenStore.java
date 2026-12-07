@@ -173,9 +173,11 @@ public class MongoTokenStore implements TokenStore {
         createIndexes();
     }
 
+    /**
+     * Creates the unique index. Index creation is schema management instead of progress of a processor. Like the
+     * storage identifier, it therefore runs with a session of its own, outside of any processing context.
+     */
     private void createIndexes() {
-        // Index creation is schema management, not progress of a processor. Like the storage identifier, it runs with
-        // a session of its own, outside of any processing context.
         execute(
                 transactionalExecutorProvider.getTransactionalExecutor(null),
                 session -> collection.createIndex(
@@ -442,11 +444,15 @@ public class MongoTokenStore implements TokenStore {
         );
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>
+     * The storage identifier is metadata about the store itself instead of progress of a processor. It is established
+     * with a session of its own, so a concurrent initialization (which surfaces as a duplicate key) cannot abort the
+     * transaction of the processing context.
+     */
     @Override
     public CompletableFuture<String> retrieveStorageIdentifier(ProcessingContext context) {
-        // The storage identifier is metadata about the store itself, not progress of a processor. It is established
-        // with a session of its own, so a concurrent initialization (which surfaces as a duplicate key) cannot abort
-        // the transaction of the processing context.
         return execute(transactionalExecutorProvider.getTransactionalExecutor(null), session -> {
             try {
                 Document document = collection.find(session, segmentFilter(CONFIG_TOKEN_ID, CONFIG_SEGMENT))
