@@ -16,6 +16,7 @@ import io.axoniq.framework.workflow.dsl.api.WaitForStepDefinition;
 import io.axoniq.framework.workflow.runtime.execution.DefaultEventNameCustomizer;
 import io.axoniq.framework.workflow.runtime.execution.EventSourcedWorkflowState;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowEngine;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowEngineCheckpointingSupport;
 import io.axoniq.framework.workflow.runtime.execution.payload.GlobalOnlyPayloadReducer;
 import io.axoniq.framework.workflow.runtime.execution.payload.LocalOnlyPayloadReducer;
 import io.axoniq.framework.workflow.runtime.util.MetadataUtils;
@@ -36,6 +37,7 @@ import org.axonframework.messaging.core.unitofwork.SimpleUnitOfWorkFactory;
 import org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory;
 import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventhandling.GenericEventMessage;
+import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.TrackingToken;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.TokenStore;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.inmemory.InMemoryTokenStore;
@@ -49,7 +51,9 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
@@ -101,17 +105,23 @@ class WorkflowConfigurerCheckpointAwaitedEventIT {
             for (int i = 0; i < 100; i++) {
                 storageEngine = new GatedStorageEngine(new InMemoryEventStorageEngine());
                 var nodeTokenStore = new InMemoryTokenStore();
-                var crashed = start(nodeTokenStore, AWAIT_PAID_BODY);
-                startWorkflow(crashed);
+                var checkpoints = new RecordingCheckpointing();
+                var node = start(nodeTokenStore, checkpoints, AWAIT_PAID_BODY);
+                startWorkflow(node);
                 storageEngine.stallNextCompletedAppendOf(WAIT_STEP);
-                publish(crashed, "paid");
+                publish(node, "paid");
                 var paidPosition = latestToken();
                 await().atMost(5, TimeUnit.SECONDS).until(storageEngine::completedAppendStalled);
-                await().pollDelay(Duration.ofMillis(50)).until(() -> true);
+                // the checkpoint of the awaited event is requested, and is then held back or already stored
+                await().atMost(5, TimeUnit.SECONDS)
+                       .until(() -> checkpoints.requestedAt(paidPosition)
+                                               .map(held -> !held.isDone() || covers(storedToken(nodeTokenStore),
+                                                                                     paidPosition))
+                                               .orElse(false));
                 var tokenAtCrash = storedToken(nodeTokenStore);
                 storageEngine.failStalledAppend();
-                crashed.shutdown();
-                configurations.remove(crashed);
+                node.shutdown();
+                configurations.remove(node);
                 if (covers(tokenAtCrash, paidPosition)) {
                     covered++;
                 }
@@ -125,6 +135,7 @@ class WorkflowConfigurerCheckpointAwaitedEventIT {
     }
 
     private AxonConfiguration start(TokenStore tokenStore,
+                                    RecordingCheckpointing checkpointing,
                                     Consumer<TestContext> body) {
         var module = WorkflowModule.configure(MODULE, TestContext.class)
                                    .definition(d -> d
@@ -135,6 +146,10 @@ class WorkflowConfigurerCheckpointAwaitedEventIT {
                                    )
                                    .processorConfiguration(pc -> pc.initialSegmentCount(1))
                                    .contextFactory(c -> TestContext::new);
+        ((SimpleWorkflowModule<TestContext>) module).componentRegistry(cr -> cr.registerComponent(
+                WorkflowEngineCheckpointingSupport.class,
+                c -> checkpointing.delegatingTo(c.getComponent(WorkflowEngine.class, "WorkflowEngine[" + MODULE + "]"))
+        ));
         var configurer = WorkflowConfigurer.create();
         configurer.componentRegistry(cr -> cr
                 .registerComponent(EventStorageEngine.class, cfg -> storageEngine)
@@ -206,6 +221,41 @@ class WorkflowConfigurerCheckpointAwaitedEventIT {
     }
 
     /**
+     * Records every checkpoint the event processor asks the workflow engine to make, with the future that says when the
+     * engine let it through.
+     */
+    private static final class RecordingCheckpointing {
+
+        private final List<Request> requests = new CopyOnWriteArrayList<>();
+
+        private WorkflowEngineCheckpointingSupport delegatingTo(WorkflowEngine engine) {
+            return new WorkflowEngineCheckpointingSupport(engine, 0L) {
+                @Override
+                public CompletableFuture<TrackingToken> onCheckpointAdvanced(Segment segment,
+                                                                             TrackingToken requested) {
+                    var result = super.onCheckpointAdvanced(segment, requested);
+                    requests.add(new Request(requested, result));
+                    return result;
+                }
+            };
+        }
+
+        /**
+         * The outcome of the first checkpoint request that covers the given position, once one was made.
+         */
+        private Optional<CompletableFuture<TrackingToken>> requestedAt(TrackingToken position) {
+            return requests.stream()
+                           .filter(request -> request.token().covers(position))
+                           .findFirst()
+                           .map(Request::result);
+        }
+
+        private record Request(TrackingToken token, CompletableFuture<TrackingToken> result) {
+
+        }
+    }
+
+    /**
      * Holds back the first append of a given step's completed event until the test releases it, the way a slow or
      * crashing event store leaves a wake without its durable result.
      */
@@ -228,6 +278,10 @@ class WorkflowConfigurerCheckpointAwaitedEventIT {
 
         private boolean completedAppendStalled() {
             return stalled.get();
+        }
+
+        private void releaseStalledAppend() {
+            gate.complete(null);
         }
 
         private void failStalledAppend() {
