@@ -40,8 +40,10 @@ import java.util.Map;
  */
 public class EventMessageDeadLetterMongoConverter implements DeadLetterMongoConverter<EventMessage> {
 
-    // Concrete HashMap i.o. Map: with Jackson default typing, a non-concrete target type expects a type id,
-    // which writing a concrete Metadata never adds.
+    /**
+     * Concrete {@link HashMap} instead of {@link Map}: with Jackson default typing, a non-concrete target type expects
+     * a type id, which writing a concrete {@link Metadata} never adds.
+     */
     private static final TypeReference<HashMap<String, String>> METADATA_MAP_TYPE_REF = new TypeReference<>() {
     };
 

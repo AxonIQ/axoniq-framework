@@ -427,6 +427,8 @@ public class DeadLetterEntry {
      * <p>
      * When a {@code processingStartedLimit} is given, only the sequences of which that first letter can be claimed are
      * returned.
+     * <p>
+     * Only the lightweight fields are projected, to keep the sort within memory limits.
      *
      * @param processingGroup        the processing group
      * @param processingStartedLimit the processing started limit, or {@code null} to include claimed letters as well
@@ -436,7 +438,6 @@ public class DeadLetterEntry {
                                                          @Nullable Instant processingStartedLimit) {
         List<Bson> pipeline = new ArrayList<>();
         pipeline.add(Aggregates.match(processingGroupFilter(processingGroup)));
-        // Only the lightweight fields are kept, to keep the sort within memory limits.
         pipeline.add(Aggregates.project(Projections.include(SEQUENCE_IDENTIFIER_KEY,
                                                             INDEX_KEY,
                                                             LAST_TOUCHED_KEY,

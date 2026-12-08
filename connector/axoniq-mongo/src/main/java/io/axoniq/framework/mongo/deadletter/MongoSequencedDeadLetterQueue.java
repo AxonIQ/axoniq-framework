@@ -116,8 +116,10 @@ public class MongoSequencedDeadLetterQueue<M extends EventMessage> implements Se
     private static final Logger logger = LoggerFactory.getLogger(MethodHandles.lookup().lookupClass());
 
     private static final Duration QUERY_TIMEOUT = Duration.ofSeconds(30);
-    // Concrete HashMap i.o. Map: with Jackson default typing, a non-concrete target type expects a type id,
-    // which writing a concrete Metadata never adds.
+    /**
+     * Concrete {@link HashMap} instead of {@link Map}: with Jackson default typing, a non-concrete target type expects
+     * a type id, which writing a concrete {@link Metadata} never adds.
+     */
     private static final TypeReference<HashMap<String, String>> DIAGNOSTICS_MAP_TYPE_REF = new TypeReference<>() {
     };
 
@@ -137,6 +139,9 @@ public class MongoSequencedDeadLetterQueue<M extends EventMessage> implements Se
      * Instantiate a MongoDB {@link SequencedDeadLetterQueue} with the given {@code configuration}. Use the
      * {@link MongoSequencedDeadLetterQueueConfiguration#DEFAULT default configuration} when no settings need to
      * differ.
+     * <p>
+     * When the {@code configuration} ensures indexes, they are created with a session of their own, as index creation
+     * is schema management that belongs outside of any processing context.
      *
      * @param processingGroup               the processing group, used for storing and querying which event processor
      *                                      the dead-lettered item belonged to
@@ -190,8 +195,6 @@ public class MongoSequencedDeadLetterQueue<M extends EventMessage> implements Se
         this.allowDiskUse = configuration.allowDiskUse();
 
         if (configuration.ensureIndexes()) {
-            // Index creation is schema management, so it runs with a session of its own, outside of any processing
-            // context.
             FutureUtils.joinAndUnwrap(transactionalExecutorProvider.getTransactionalExecutor(null).accept(
                     session -> DeadLetterEntry.ensureDeadLetterIndexes(session, deadLetterCollection)
             ), QUERY_TIMEOUT);
@@ -377,7 +380,16 @@ public class MongoSequencedDeadLetterQueue<M extends EventMessage> implements Se
         });
     }
 
-    @SuppressWarnings("unchecked") // Safe: M extends EventMessage, and the converter restores the actual runtime type
+    /**
+     * Converts the given {@code entry} into a {@link MongoDeadLetter}.
+     * <p>
+     * The unchecked cast of the message entry is safe, as {@code M} extends {@link EventMessage} and the converter
+     * restores the actual runtime type of the message.
+     *
+     * @param entry the stored entry to convert
+     * @return the {@link MongoDeadLetter} the {@code entry} represents
+     */
+    @SuppressWarnings("unchecked")
     private MongoDeadLetter<M> toLetter(DeadLetterEntry entry) {
         Map<String, String> diagnosticsMap =
                 genericConverter.convert(entry.getDiagnostics(), DIAGNOSTICS_MAP_TYPE_REF.getType());
