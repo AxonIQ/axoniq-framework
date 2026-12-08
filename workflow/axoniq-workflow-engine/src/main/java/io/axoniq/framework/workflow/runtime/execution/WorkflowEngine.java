@@ -469,6 +469,7 @@ public class WorkflowEngine implements
      */
     public CompletableFuture<Void> releaseWorkflowsFor(Segment segment) {
         waitIndex.segmentReleased(segment);
+        catchUpSupport.release(segment);
         var released = workflowExecutionRepository.findAll(ownedBy(segment));
         if (released.isEmpty()) {
             return CompletableFuture.completedFuture(null);
@@ -478,7 +479,6 @@ public class WorkflowEngine implements
         released.forEach(WorkflowExecution::stopForShutdown);
         // An execution stopped for recovery skips the termination handler, so the release does its cleanup.
         released.forEach(execution -> removeExecution(execution.workflowId()));
-        catchUpSupport.release(segment);
         return CompletableFuture.completedFuture(null);
     }
 
