@@ -65,7 +65,7 @@ import static org.awaitility.Awaitility.await;
  *
  * @author Mateusz Nowak
  */
-class WorkflowConfigurerCheckpointAwaitedEventTest {
+class WorkflowConfigurerCheckpointAwaitedEventIT {
 
     private static final SimpleUnitOfWorkFactory UNIT_OF_WORK_FACTORY =
             new SimpleUnitOfWorkFactory(EmptyApplicationContext.INSTANCE);
