@@ -160,7 +160,6 @@ public sealed interface SnapshotTransformation permits SnapshotTransformation.De
          * @return the mapping step, never {@code null}
          * @throws NullPointerException     if {@code target} is {@code null}
          * @throws IllegalArgumentException if {@code target} is the source itself
-         * @since 5.5.0
          */
         public MapStep to(VersionedType target) {
             return new MapStep(source, false, null, renameTarget(source, target));
