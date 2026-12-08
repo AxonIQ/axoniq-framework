@@ -613,7 +613,7 @@ public class WorkflowEngine implements
         var openWaits = waits.stream().collect(Collectors.groupingBy(
                 WaitAssociation::workflowId, Collectors.mapping(WaitAssociation::stepName, Collectors.toSet())
         ));
-        return workflowId -> recorded.hibernated(workflowId, openWaits.getOrDefault(workflowId, Set.of()))
+        return workflowId -> java.util.Optional.ofNullable(recorded.workflows().get(workflowId))
                                      .map(workflow -> hibernationSupport.adopt(workflowId, segment, workflow, claim))
                                      .orElse(false);
     }
