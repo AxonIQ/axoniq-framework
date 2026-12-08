@@ -42,11 +42,16 @@ import org.axonframework.messaging.eventhandling.gateway.EventAppender;
 import org.axonframework.messaging.eventhandling.processing.subscribing.SubscribingEventProcessorModule;
 import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.Collections;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
@@ -80,7 +85,8 @@ class PersistentStreamAxonServerIT {
         INFRASTRUCTURE.purgeData();
         streamName = "stream-" + UUID.randomUUID();
         received = new CopyOnWriteArrayList<>();
-        configuration = buildConfiguration();
+        configuration = buildConfiguration(PersistentStreamSequencingPolicy.SEQUENTIAL_POLICY,
+                                           Collections.emptyList());
     }
 
     @AfterEach
@@ -140,7 +146,8 @@ class PersistentStreamAxonServerIT {
             received.clear();
 
             // start a fresh second configuration (new connection, new beans)
-            configuration = buildConfiguration();
+            configuration = buildConfiguration(PersistentStreamSequencingPolicy.SEQUENTIAL_POLICY,
+                                               Collections.emptyList());
 
             // publish two new events via the second configuration
             publishEvents(new StreamTestEvent("after-restart-1"), new StreamTestEvent("after-restart-2"));
@@ -151,9 +158,42 @@ class PersistentStreamAxonServerIT {
         }
     }
 
+    @Nested
+    class SequencingPolicies {
+
+        static Stream<Arguments> sequencingPolicies() {
+            return Stream.of(
+                    Arguments.of(PersistentStreamSequencingPolicy.SEQUENTIAL_POLICY, List.of()),
+                    Arguments.of(PersistentStreamSequencingPolicy.SEQUENTIAL_PER_AGGREGATE_POLICY, List.of()),
+                    Arguments.of(PersistentStreamSequencingPolicy.FULL_CONCURRENCY_POLICY, List.of()),
+                    Arguments.of(PersistentStreamSequencingPolicy.METADATA_SEQUENCING_POLICY, List.of("tenant")),
+                    // format, payload type pattern, property expression, fallback policy
+                    Arguments.of(PersistentStreamSequencingPolicy.PROPERTY_SEQUENCING_POLICY,
+                                 List.of("JSON", ".*", "$.id", PersistentStreamSequencingPolicy.SEQUENTIAL_POLICY))
+            );
+        }
+
+        @ParameterizedTest
+        @MethodSource("sequencingPolicies")
+        void axonServerAcceptsSequencingPolicyConstant(String sequencingPolicy, List<String> parameters) {
+            // given - a new stream, as Axon Server only applies the policy on creation and rejects unknown names
+            configuration.shutdown();
+            streamName = "policy-test-" + UUID.randomUUID();
+            configuration = buildConfiguration(sequencingPolicy, parameters);
+
+            // when
+            publishEvents(new StreamTestEvent("event-1"), new StreamTestEvent("event-2"));
+
+            // then
+            await().atMost(15, TimeUnit.SECONDS)
+                   .untilAsserted(() -> assertThat(received).hasSize(2));
+        }
+    }
+
     // ----- helpers -------------------------------------------------------
-    private @NonNull AxonConfiguration buildConfiguration() {
-        var module = buildProcessorModule();
+    private @NonNull AxonConfiguration buildConfiguration(String sequencingPolicy,
+                                                          List<String> sequencingPolicyParameters) {
+        var module = buildProcessorModule(sequencingPolicy, sequencingPolicyParameters);
         return EventSourcingConfigurer.create()
                                       .componentRegistry(INFRASTRUCTURE::configureInfrastructure)
                                       .messaging(msg -> msg.eventProcessing(
@@ -165,13 +205,14 @@ class PersistentStreamAxonServerIT {
                                       .start();
     }
 
-    private @NonNull SubscribingEventProcessorModule buildProcessorModule() {
+    private @NonNull SubscribingEventProcessorModule buildProcessorModule(String sequencingPolicy,
+                                                                          List<String> sequencingPolicyParameters) {
         return EventProcessorModule.subscribing("persistent-stream-test-module")
                                    .eventHandlingComponents(components -> components.declarative(
                                            "persistent-streams-handling-component",
                                            cfg -> buildPersistentStreamsTestComponent()
                                    )).customized((c, subscribing) -> subscribing.eventSource(
-                        buildPersistentStreamSource(streamName, c)
+                        buildPersistentStreamSource(streamName, sequencingPolicy, sequencingPolicyParameters, c)
                 ));
     }
 
@@ -198,19 +239,28 @@ class PersistentStreamAxonServerIT {
      * Constructs a persistent stream event source for the given {@code streamName} using the same pattern as
      * the declarative configuration documented in the connector reference guide.
      *
-     * @param streamName the unique persistent stream identifier in Axon Server
-     * @param c the running application configuration
+     * @param streamName                 the unique persistent stream identifier in Axon Server
+     * @param sequencingPolicy           the name of the sequencing policy Axon Server creates the stream with
+     * @param sequencingPolicyParameters the parameters of the sequencing policy
+     * @param c                          the running application configuration
      * @return a ready-to-subscribe {@link SubscribableEventSource}
      */
-    private SubscribableEventSource buildPersistentStreamSource(String streamName, Configuration c) {
+    private SubscribableEventSource buildPersistentStreamSource(String streamName,
+                                                                String sequencingPolicy,
+                                                                List<String> sequencingPolicyParameters,
+                                                                Configuration c) {
         int segmentCount = 1;
         int batchSize = 100;
 
         PersistentStreamProperties properties = new PersistentStreamProperties(
                 streamName,
                 segmentCount,
-                PersistentStreamSequencingPolicy.SEQUENTIAL_POLICY,
-                Collections.emptyList(),
+                sequencingPolicy,
+                sequencingPolicyParameters,
+                // Properties are only considered when Axon Server creates the stream. Opening the stream does not wait
+                // for that, so with HEAD the stream could start after the events a test publishes right after
+                // startup, and miss them. TAIL loses nothing: the context is purged before every test and the
+                // stream name is unique, so the stream only ever sees this test's events.
                 "HEAD",
                 null  // no server-side filter
         );
