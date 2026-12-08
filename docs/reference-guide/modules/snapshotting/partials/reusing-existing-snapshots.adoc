@@ -44,7 +44,7 @@ Registering the chain is all that is needed: when an entity is sourced, Axon Fra
 Although the sample above contains a class change between the Axon Framework 4 and Axon Framework 5 entity, note that this is not mandatory for a snapshot migration to succeed.
 When the Axon Framework 4 aggregate class remains the entity class, the transformation simply has no state to change: the mapper returns the state it read.
 It is then purely a mapping on the framework's side, and its purpose is to hand the snapshot over under the new name and version of the entity, as in the example above.
-The version change is what makes the transformation work, so it is never optional.
+The version change is what ensures your application differentiates between the Axon Framework 4 and 5 snapshots correctly and consistently, so it is never optional.
 
 When the state changed shape, read the stored state into a class that matches how it was serialized, and map it to the new one:
 
@@ -53,7 +53,7 @@ When the state changed shape, read the stored state into a class that matches ho
 include::example$snapshotting/index/aggregatebased/AggregateBasedSnapshotTransformations.java[tag=changed-shape-chain,indent=0]
 ----
 
-How much you change, if any at all, differs for any application.
+How much you change, if anything at all, differs for each application.
 
 === Rules for aggregate-based snapshots
 
@@ -93,7 +93,7 @@ A snapshot replaces the events up to its position.
 It is only correct when it holds exactly the state sourcing those events would have produced, so be careful with versions:
 
 * **Do not overlap versions while Axon Framework 4 still runs.**
-As long as an Axon Framework 4 application, or any other application sharing the domain, keeps running against the context, choose an entity version Axon Framework 4 never used.
+As long as an Axon Framework 4 application, or any other application sharing the domain, keeps running against the context, choose an entity version Axon Framework 4 will **never** use.
 Otherwise revision `5.0` of a class in Axon Framework 4 can hold something different than version `5.0` of that class in Axon Framework 5, and a snapshot of one is mistaken for the other.
 * **Use Axon Framework 4 revisions.**
 Without a revision, every snapshot of an aggregate is stored as `0.0.0`, whatever the class looked like when it was taken.
