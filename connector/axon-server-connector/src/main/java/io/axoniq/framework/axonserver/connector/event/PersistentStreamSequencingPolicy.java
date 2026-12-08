@@ -25,6 +25,10 @@ import org.axonframework.messaging.core.sequencing.SequentialPolicy;
 
 /**
  * Interface defining the available persistent stream sequencing policies as string constants.
+ * <p>
+ * <strong>Important:</strong> each constant must match exactly (case-sensitively) the {@code id()} of the
+ * corresponding sequencing policy in Axon Server. Axon Server rejects any other name as an unknown policy when it
+ * creates the stream.
  *
  * @author Jakob Hatzl
  * @since 5.2.0
@@ -42,7 +46,7 @@ public interface PersistentStreamSequencingPolicy {
      * A {@link String} constant representing the "metadata" sequencing policy. The policy utilizes values present in
      * the metadata of an event to define the sequence identifier.
      */
-    String METADATA_SEQUENCING_POLICY = "MetadataSequencingPolicy";
+    String METADATA_SEQUENCING_POLICY = "MetaDataSequencingPolicy";
 
     /**
      * A {@link String} constant representing the sequential policy. This means all events are handled sequentially. The

@@ -45,11 +45,11 @@ The `PersistentStreamEventSource` requires a `PersistentStreamProperties` to def
 * `streamName`: the unique identifier of the persistent stream in Axon Server; reusing an existing name joins the same server-side stream.
 * `segments`: the initial number of segments for parallel processing.
 * `sequencingPolicyName`: the name of the sequencing policy; use the constants on `PersistentStreamSequencingPolicy` (for example, `SEQUENTIAL_PER_AGGREGATE_POLICY`).
-* `sequencingPolicyParameters`: list of parameters for the sequencing policy; required for `PropertySequencingPolicy` and `MetadataSequencingPolicy`.
+* `sequencingPolicyParameters`: list of parameters for the sequencing policy; required for `PropertySequencingPolicy` and `MetaDataSequencingPolicy`.
 * `initialPosition`: the position to start reading from, which is either a global event sequence number, `"HEAD"` (start from the latest event), or `"TAIL"` (start from the beginning of the event store).
 * `filter`: an optional server-side filter expression in link:https://docs.axoniq.io/axon-server-query-language-guide/latest[Axon Server Query Language]; use `null` to receive all events.
 
-For the `MetadataSequencingPolicy`, the `sequencingPolicyParameters` must contain the name of one or more event metadata fields.
+For the `MetaDataSequencingPolicy`, the `sequencingPolicyParameters` must contain the name of one or more event metadata fields.
 Events with the same value for these fields are routed to the same segment.
 
 The `PropertySequencingPolicy` requires 4 values in the `sequencingPolicyParameters` list:
