@@ -33,6 +33,7 @@ import org.junit.jupiter.api.*;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -123,6 +124,25 @@ class EventSourcedWorkflowStateTest {
         rehydratedState.setStatus(WorkflowStatus.COMPLETED, null, true, processingContext);
 
         verify(listener).onWorkflowStatus(WorkflowStatus.COMPLETED, workflowContext, processingContext);
+    }
+
+    @Test
+    void anEventRepeatingTheCurrentStatusDoesNotNotifyTheListenersAgain() {
+        // given
+        var notified = new ArrayList<WorkflowStatus>();
+        WorkflowStatusChangeListener listener = (status, context, processing) -> notified.add(status);
+        var running = new EventSourcedWorkflowState(
+                new EventSourcedWorkflowState(WORKFLOW_ID, Map.of("key", "value"), DEFINITION_ID),
+                mock(WorkflowContext.class),
+                Map.of(WorkflowStatus.STARTED, listener)
+        );
+        running.setStatus(WorkflowStatus.STARTED, null, true, processingContext);
+
+        // when: an older STARTED event reaches the instance while it runs
+        running.setStatus(WorkflowStatus.STARTED, null, true, processingContext);
+
+        // then
+        assertThat(notified).containsExactly(WorkflowStatus.STARTED);
     }
 
     @Test
