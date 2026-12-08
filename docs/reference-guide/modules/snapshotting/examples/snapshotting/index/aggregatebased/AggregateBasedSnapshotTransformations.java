@@ -8,7 +8,6 @@
 
 package snapshotting.index.aggregatebased;
 
-// tag::aggregate-based-chain[]
 import com.thoughtworks.xstream.XStream;
 import io.axoniq.framework.messaging.transformation.snapshots.SnapshotTransformation;
 import io.axoniq.framework.messaging.transformation.snapshots.SnapshotTransformerChain;
@@ -17,7 +16,27 @@ import org.axonframework.messaging.core.VersionedType;
 
 public final class AggregateBasedSnapshotTransformations {
 
+    // tag::aggregate-based-chain[]
     public static SnapshotTransformerChain chain() {
+        XStream xStream = new XStream();
+        xStream.allowTypes(new Class<?>[]{Account.class});
+        xStream.alias("com.example.bank.BankAccount", Account.class);
+
+        // The aggregate class is the entity class, so the state is handed over as is, under a new version.
+        SnapshotTransformation bankAccountToAccount =
+                SnapshotTransformation.fromAggregateBased(VersionedType.of("com.example.bank.BankAccount", "0.0.0"))
+                                      .storedBy(new XStreamConverter(xStream))
+                                      .to(VersionedType.of("com.example.bank.BankAccount", "1.0.0"))
+                                      .transform(Account.class, account -> account);
+
+        return SnapshotTransformerChain.builder()
+                                       .register(bankAccountToAccount)
+                                       .build();
+    }
+    // end::aggregate-based-chain[]
+
+    // tag::changed-shape-chain[]
+    public static SnapshotTransformerChain changedShapeChain() {
         XStream xStream = new XStream();
         xStream.allowTypes(new Class<?>[]{LegacyAccount.class});
         xStream.alias("com.example.bank.BankAccount", LegacyAccount.class);
@@ -25,15 +44,17 @@ public final class AggregateBasedSnapshotTransformations {
         SnapshotTransformation bankAccountToAccount =
                 SnapshotTransformation.fromAggregateBased(VersionedType.of("com.example.bank.BankAccount", "0.0.0"))
                                       .storedBy(new XStreamConverter(xStream))
-                                      .to(VersionedType.of("com.example.bank.Account", "1.0.0"))
-                                      .transform(
-                                              LegacyAccount.class,
-                                              legacy -> new Account(legacy.id, legacy.balance)
-                                      );
+                                      .to(VersionedType.of("com.example.bank.BankAccount", "1.0.0"))
+                                      .transform(LegacyAccount.class, legacy -> {
+                                          Account account = new Account();
+                                          account.id = legacy.id;
+                                          account.balance = legacy.balanceInCents / 100;
+                                          return account;
+                                      });
 
         return SnapshotTransformerChain.builder()
                                        .register(bankAccountToAccount)
                                        .build();
     }
+    // end::changed-shape-chain[]
 }
-// end::aggregate-based-chain[]

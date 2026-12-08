@@ -9,7 +9,10 @@
 package snapshotting.index.aggregatebased;
 
 /**
- * The Axon Framework 5 entity state the Axon Framework 4 snapshots are transformed into.
+ * The Axon Framework 5 entity state, which is also the class of the Axon Framework 4 {@code BankAccount} aggregate.
  */
-public record Account(String id, long balance) {
+public class Account {
+
+    public String id;
+    public long balance;
 }
