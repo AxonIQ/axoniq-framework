@@ -266,7 +266,7 @@ class PostgresqlSnapshotStore implements SnapshotStore {
      * has migrated. It deliberately carries no @Override, so Axon Framework can remove the method first without
      * breaking this class; remove it afterwards.
      */
-    @Deprecated(since = "5.5.0", forRemoval = true)
+    @Deprecated(since = "5.4.3", forRemoval = true)
     public CompletableFuture<@Nullable Snapshot> load(QualifiedName qualifiedName, Object identifier,
                                                       @Nullable ProcessingContext context) {
         Objects.requireNonNull(qualifiedName, "qualifiedName");
