@@ -185,22 +185,44 @@ An entity only uses a snapshot of its own name and version.
 When the entity is renamed, or its version changes because its state changed shape, existing snapshots no longer match, and every entity is sourced from its full event stream until new snapshots have been taken.
 A snapshot transformation declares how snapshots stored under an earlier name or version are transformed into the current one, so they can be used instead.
 
-Snapshot transformation is part of the `axoniq-message-transformation` module, described in xref:message-transformation:index.adoc#_adding_the_module[Adding the module].
-It is enabled by registering a `SnapshotTransformerChain` as a component:
+Snapshot transformation is part of the `axoniq-message-transformation` module, as described in xref:message-transformation:index.adoc#adding_the_module[Adding the Message Transformation module].
+It is enabled by registering a `SnapshotTransformerChain` as a component.
+The chain below transforms `account` snapshots from version `1.0.0` to `2.0.0`, and renames them to `ledger`:
 
-[source,java,role=pseudocode]
+[source,java]
 ----
-SnapshotTransformerChain chain = SnapshotTransformerChain.builder()
-        .register(SnapshotTransformation
-                .from(VersionedType.of("account", "1.0.0"))
-                .to("2.0.0")
-                .transform(AccountV1.class, v1 -> new AccountV2(v1.id(), v1.balanceInCents() / 100)))
-        .register(SnapshotTransformation.rename(VersionedType.of("account", "2.0.0"),
-                                                VersionedType.of("ledger", "2.0.0")))
-        .build();
+include::example$snapshotting/index/snapshottransformation/AccountSnapshotTransformations.java[tag=account-chain,indent=0]
+----
 
-configurer.componentRegistry(registry -> registry.registerComponent(SnapshotTransformerChain.class, c -> chain));
+Then make the chain available to your configuration as a `SnapshotTransformerChain` component.
+The framework detects the chain and decorates the event store with it, so there is nothing to wire on the event store itself.
+How you register the component depends on your setup:
+
+[tabs]
+====
+Configuration API::
++
+--
+Register the chain as a component on your `EventSourcingConfigurer`:
+
+[source,java]
 ----
+include::example$snapshotting/index/snapshottransformation/ComponentRegistration.java[tag=register-declarative,indent=0]
+----
+--
+
+Spring Boot::
++
+--
+Expose the chain as a bean of type `SnapshotTransformerChain`.
+Axon's Spring Boot integration registers it as a component:
+
+[source,java]
+----
+include::example$snapshotting/index/snapshottransformation/SpringConfiguration.java[tag=register-spring,indent=0]
+----
+--
+====
 
 A transformation leads from the name and version snapshots are stored under to a new name or version:
 
@@ -236,20 +258,9 @@ The entity is sourced from its full event stream instead when:
 An entity that grew too large, such as an Axon Framework 4 aggregate holding everything about an order for example, can be split into several smaller Axon Framework 5 entities without giving up its existing snapshots.
 Each new entity declares a transformation from the same stored snapshot, taking the part of the state it needs:
 
-[source,java,role=pseudocode]
+[source,java]
 ----
-VersionedType order = VersionedType.of("com.example.order.Order", "0.0.0");
-
-SnapshotTransformerChain chain = SnapshotTransformerChain.builder()
-        .register(SnapshotTransformation.fromAggregateBased(order)
-                .storedBy(xStreamConverter)
-                .to(VersionedType.of("orderLines", "1.0.0"))
-                .transform(LegacyOrder.class, legacy -> new OrderLines(legacy.orderId, legacy.lines)))
-        .register(SnapshotTransformation.fromAggregateBased(order)
-                .storedBy(xStreamConverter)
-                .to(VersionedType.of("shipment", "1.0.0"))
-                .transform(LegacyOrder.class, legacy -> new Shipment(legacy.orderId, legacy.address)))
-        .build();
+include::example$snapshotting/index/snapshottransformation/OrderSplitTransformations.java[tag=order-split,indent=0]
 ----
 
 When an `orderLines` entity is sourced, the Axon Framework 4 `Order` snapshot is transformed into `OrderLines`, and when a `shipment` entity is sourced, the same snapshot is transformed into `Shipment`.
