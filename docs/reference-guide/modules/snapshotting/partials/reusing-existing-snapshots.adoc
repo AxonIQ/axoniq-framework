@@ -1,12 +1,27 @@
 [.axoniq-feature]
 [#reusing_existing_snapshots]
-== Reusing existing Axon Framework 4 snapshots
+== Reusing existing Axon Framework 4 snapshots contained in Axon Server
 
 When a context runs on Dynamic Consistency Boundary (DCB) storage, Axon Server keeps the snapshots Axon Framework 4 takes, both those taken before the context was migrated and those taken by Axon Framework 4 applications still running against it.
 Axon Server stores such an _aggregate-based snapshot_ under the identifier of its aggregate, positioned in the context-wide event stream, and identified by its payload type (the aggregate class) and revision.
 
-An Axon Framework 5 application can start from these snapshots instead of replaying an entity's full history.
-An aggregate-based snapshot holds Axon Framework 4 aggregate state, in the format it was serialized with, so it is transformed into the entity type explicitly, through a snapshot transformation starting at `fromAggregateBased(...)`:
+Although Axon Server migrates the aggregate-based snapshots for you, Axon Framework 5 cannot use these without a `SnapshotTransformation`.
+The transformation is needed due to index differences between DCB and none-DCB snapshots within Axon Server.
+By adding a snapshot transformation this index difference becomes evident to Axon Framework, as well as opening the door for aggregate-to-entity renames, the mandatory version change, and potential format difference.
+
+To reuse your existing snapshots, you **must** do both of the following:
+
+* Declare a snapshot transformation that starts at the Axon Framework 4 snapshot, through `fromAggregateBased(...)`.
+* Give the Axon Framework 5 entity a version and/or name that differs from the payload type and revision of that snapshot.
+
+To confirm again, without a snapshot transformer in place, migrated snapshots will be ignored.
+Furthermore, without the version change, you wouldn't be able to differentiate between the old and new snapshots.
+Henceforth, if these steps aren't taken, the application would instead rebuild your entities from their full event stream, with fresh snapshots as a result.
+The cost of this is further described <<without_a_transformation,here>>.
+
+With all that said, let's look at an example `SnapshotTransformation`.
+An aggregate-based snapshot holds Axon Framework 4 aggregate state, in the format it was serialized with.
+The transformation therefore reads that state, and maps it to the state of the Axon Framework 5 entity, identified by its new name and version:
 
 [source,java]
 ----
@@ -24,13 +39,30 @@ Axon Framework 4 serializes snapshots with XStream by default, which the `XStrea
 
 Registering the chain is all that is needed: when an entity is sourced, Axon Framework 5 also asks Axon Server for the aggregate-based snapshot of its identifier, and transforms it before the entity sees it.
 
-Rules for aggregate-based snapshots:
+=== When the aggregate class stays the same
+
+Although the sample above contains a class change between the Axon Framework 4 and Axon Framework 5 entity, note that this is not mandatory for a snapshot migration to succeed.
+When the Axon Framework 4 aggregate class remains the entity class, the transformation simply has no state to change: the mapper returns the state it read.
+It is then purely a mapping on the framework's side, and its purpose is to hand the snapshot over under the new name and version of the entity, as in the example above.
+The version change is what makes the transformation work, so it is never optional.
+
+When the state changed shape, read the stored state into a class that matches how it was serialized, and map it to the new one:
+
+[source,java]
+----
+include::example$snapshotting/index/aggregatebased/AggregateBasedSnapshotTransformations.java[tag=changed-shape-chain,indent=0]
+----
+
+How much you change, if any at all, differs for any application.
+
+=== Rules for aggregate-based snapshots
 
 * An aggregate-based snapshot is only used when its payload type and revision match a declared transformation.
 Any other snapshot stored under the same aggregate identifier, such as one of a revision you did not declare, is passed over, and the entity is sourced in full.
 * An aggregate-based snapshot is only looked for when the entity has no snapshot of its own.
 Once sourced, the entity writes and uses snapshots of its own type, even when Axon Framework 4 keeps writing newer ones.
-* Give the entity a name or version that differs from the payload type and revision of the Axon Framework 4 snapshots, so a snapshot of either cannot be mistaken for the other.
+* The version and/or name of the entity must differ from the payload type and revision of the Axon Framework 4 snapshots, so a snapshot of either cannot be mistaken for the other.
+When they coincide, sourcing the entity fails with a `ChainConfigurationException`, as a snapshot found under that identity would be ambiguous.
 * The lookup requires an Axon Server version that supports snapshot-aware sourcing.
 Against an older Axon Server, aggregate-based snapshots are not found, and entities rebuild from their event streams.
 
@@ -43,6 +75,7 @@ Axon Server tags the events Axon Framework 4 appends with the aggregate type as 
 An Axon Framework 5 entity sources those events through the aggregate type tag.
 For Axon Framework 4 to see the events Axon Framework 5 appends to the same entity, tag them the same way, including `AGGREGATE_ID`.
 
+[#without_a_transformation]
 === Without a transformation
 
 Without a declared transformation, existing Axon Framework 4 snapshots are not used: affected entities rebuild from a full event replay, and fresh snapshots are written from then on.
@@ -53,3 +86,20 @@ Until fresh snapshots accumulate, each affected entity is sourced from its full 
 For short streams this is negligible, but an entity with a long stream, hundreds of thousands or millions of events, can suffer a significant response-time hit.
 Assess the impact against your longest-lived entities, and declare a transformation for those whose replay would be too slow.
 For the storage engine choices that decide whether a context runs in aggregate-based or DCB mode, see the xref:migration:paths/event-store.adoc[Event Store migration].
+
+=== Versioning pitfalls
+
+A snapshot replaces the events up to its position.
+It is only correct when it holds exactly the state sourcing those events would have produced, so be careful with versions:
+
+* **Do not overlap versions while Axon Framework 4 still runs.**
+As long as an Axon Framework 4 application, or any other application sharing the domain, keeps running against the context, choose an entity version Axon Framework 4 never used.
+Otherwise revision `5.0` of a class in Axon Framework 4 can hold something different than version `5.0` of that class in Axon Framework 5, and a snapshot of one is mistaken for the other.
+* **Use Axon Framework 4 revisions.**
+Without a revision, every snapshot of an aggregate is stored as `0.0.0`, whatever the class looked like when it was taken.
+A small change to the aggregate without a new revision leaves snapshots that look suitable, but hold something different than a full sourcing would produce.
+That risk is easily underestimated.
+Declare a transformation for the revisions you know are sound, and have a mapper return `null` for state it cannot vouch for, so that the entity is sourced in full instead.
+* **An entity may source fewer events than the aggregate did.**
+Axon Framework 5 can derive several entities from a subset of the events of one stream, which Axon Framework 4 never did.
+A transformed snapshot must only be used by an entity for which every event up to its position was relevant, as described in xref:snapshotting:index.adoc#splitting_a_large_entity[Splitting a large entity].

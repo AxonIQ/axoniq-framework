@@ -9,10 +9,11 @@
 package snapshotting.index.aggregatebased;
 
 /**
- * The state of the Axon Framework 4 {@code BankAccount} aggregate, as it was serialized into its snapshots.
+ * The state of an Axon Framework 4 aggregate as it was serialized into its snapshots, in a shape that differs from
+ * the entity that replaces it.
  */
 public class LegacyAccount {
 
     public String id;
-    public long balance;
+    public long balanceInCents;
 }
