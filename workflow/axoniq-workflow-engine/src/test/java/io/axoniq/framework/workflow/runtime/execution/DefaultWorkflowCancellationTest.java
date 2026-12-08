@@ -121,8 +121,9 @@ class DefaultWorkflowCancellationTest {
             assertThat(request).isCompletedExceptionally();
             assertThatThrownBy(request::join)
                     .isInstanceOf(CancellationException.class)
-                    .rootCause()
-                    .hasMessageContaining("request it again");
+                    .satisfies(error -> assertThat(error.getCause() == null ? error : error.getCause())
+                            .isInstanceOf(CancellationException.class)
+                            .hasMessageContaining("request it again"));
         }
 
         @Test
@@ -141,8 +142,9 @@ class DefaultWorkflowCancellationTest {
             assertThat(request).isCompletedExceptionally();
             assertThatThrownBy(request::join)
                     .isInstanceOf(CancellationException.class)
-                    .rootCause()
-                    .hasMessageContaining("request it again");
+                    .satisfies(error -> assertThat(error.getCause() == null ? error : error.getCause())
+                            .isInstanceOf(CancellationException.class)
+                            .hasMessageContaining("request it again"));
         }
 
         @Test
@@ -159,8 +161,9 @@ class DefaultWorkflowCancellationTest {
             assertThat(later).isCompletedExceptionally();
             assertThatThrownBy(later::join)
                     .isInstanceOf(CancellationException.class)
-                    .rootCause()
-                    .hasMessageContaining("request it again");
+                    .satisfies(error -> assertThat(error.getCause() == null ? error : error.getCause())
+                            .isInstanceOf(CancellationException.class)
+                            .hasMessageContaining("request it again"));
             assertThat(replaced.hasPendingWorkflowCancellation()).isFalse();
         }
 
