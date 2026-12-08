@@ -19,7 +19,7 @@ public final class AggregateBasedSnapshotTransformations {
     // tag::aggregate-based-chain[]
     public static SnapshotTransformerChain chain() {
         XStream xStream = new XStream();
-        xStream.allowTypes(new Class<?>[]{Account.class});
+        xStream.allowTypes(new Class<?>[] {Account.class});
         xStream.alias("com.example.bank.BankAccount", Account.class);
 
         // The aggregate class is the entity class, so the state is handed over as is, under a new version.

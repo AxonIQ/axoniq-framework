@@ -6,7 +6,7 @@ When a context runs on Dynamic Consistency Boundary (DCB) storage, Axon Server k
 Axon Server stores such an _aggregate-based snapshot_ under the identifier of its aggregate, positioned in the context-wide event stream, and identified by its payload type (the aggregate class) and revision.
 
 Although Axon Server migrates the aggregate-based snapshots for you, Axon Framework 5 cannot use these without a `SnapshotTransformation`.
-The transformation is needed due to index differences between DCB and none-DCB snapshots within Axon Server.
+The transformation is needed due to index differences between DCB and non-DCB snapshots within Axon Server.
 By adding a snapshot transformation this index difference becomes evident to Axon Framework, as well as opening the door for aggregate-to-entity renames, the mandatory version change, and potential format difference.
 
 To reuse your existing snapshots, you **must** do both of the following:
@@ -58,12 +58,12 @@ How much you change, if any at all, differs for any application.
 === Rules for aggregate-based snapshots
 
 * An aggregate-based snapshot is only used when its payload type and revision match a declared transformation.
-Any other snapshot stored under the same aggregate identifier, such as one of a revision you did not declare, is passed over, and the entity is sourced in full.
-* An aggregate-based snapshot is only looked for when the entity has no snapshot of its own.
+Any other snapshot stored under the same aggregate identifier, such as one of a revision you did not declare, is ignored, and the entity is sourced in full.
+* An aggregate-based snapshot is only used when the entity has no snapshot of its own.
 Once sourced, the entity writes and uses snapshots of its own type, even when Axon Framework 4 keeps writing newer ones.
 * The version and/or name of the entity must differ from the payload type and revision of the Axon Framework 4 snapshots, so a snapshot of either cannot be mistaken for the other.
 When they coincide, sourcing the entity fails with a `ChainConfigurationException`, as a snapshot found under that identity would be ambiguous.
-* The lookup requires an Axon Server version that supports snapshot-aware sourcing.
+* The lookup requires a Axon Server version 2026.1.9 or higher, which support snapshot-aware sourcing.
 Against an older Axon Server, aggregate-based snapshots are not found, and entities rebuild from their event streams.
 
 === Running Axon Framework 4 and 5 side by side
