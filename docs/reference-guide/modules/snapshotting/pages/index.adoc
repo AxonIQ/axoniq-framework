@@ -211,6 +211,8 @@ See xref:migration:paths/snapshotting.adoc#reusing_existing_snapshots[Reusing ex
 It is only needed when they were not written with the application's generic `Converter` (the `GeneralConverter`), and is required for aggregate-based snapshots.
 * `to(...)` followed by `transform(...)` maps the state into the shape of the new version or name.
 The mapper receives the state converted to the given input type.
+Pass a `Class` for a non-generic input type, or a `TypeReference` when the input type carries type parameters, such as `Map<String, Object>`, so the generic information is preserved.
+This mirrors xref:message-transformation:defining-transformations.adoc#_working_with_generic_payloads[working with generic payloads] for event transformations.
 * `rename(...)` changes the name or version only, and carries the state over untouched.
 
 Transformations are joined where one leads to the name and version another starts from, so a snapshot stored under `account` `1.0.0` in the example is transformed to `ledger` `2.0.0` through both.

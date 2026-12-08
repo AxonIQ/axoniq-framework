@@ -8,6 +8,8 @@
 
 package io.axoniq.framework.messaging.transformation.snapshots;
 
+import io.axoniq.framework.messaging.transformation.DeclaredInputType;
+import org.axonframework.common.TypeReference;
 import org.axonframework.conversion.Converter;
 import org.axonframework.conversion.GeneralConverter;
 import org.axonframework.messaging.core.VersionedType;
@@ -257,7 +259,8 @@ public sealed interface SnapshotTransformation permits SnapshotTransformation.De
         }
 
         /**
-         * Supplies the function transforming the state into its new shape.
+         * Supplies the function transforming the state into its new shape, for a non-generic input type. Use
+         * {@link #transform(TypeReference, BiFunction)} when the input type carries type parameters.
          * <p>
          * The mapper sees the entity state alone; the position, timestamp and metadata of the snapshot are preserved.
          * It may drop the snapshot by returning {@code null}, in which case the entity is sourced in full. If it
@@ -272,15 +275,12 @@ public sealed interface SnapshotTransformation permits SnapshotTransformation.De
          */
         public <T, U> Declaration transform(Class<T> inputType,
                                             BiFunction<T, @Nullable ProcessingContext, @Nullable U> mapper) {
-            return new Declaration(new MappingSnapshotTransformation<>(
-                    source, aggregateBased, converter, target,
-                    requireNonNull(inputType, "inputType may not be null"),
-                    requireNonNull(mapper, "mapper may not be null")
-            ));
+            return transform(TypeReference.fromClass(requireNonNull(inputType, "inputType may not be null")), mapper);
         }
 
         /**
-         * Supplies the function transforming the state into its new shape, when it needs no {@link ProcessingContext}.
+         * Context-free variant of {@link #transform(Class, BiFunction)}, for a mapper that needs no
+         * {@link ProcessingContext}.
          *
          * @param <T>       the shape of the state before the transformation
          * @param <U>       the shape produced
@@ -290,13 +290,58 @@ public sealed interface SnapshotTransformation permits SnapshotTransformation.De
          * @throws NullPointerException if any argument is {@code null}
          * @see #transform(Class, BiFunction)
          */
-        public <T, U> Declaration transform(Class<T> inputType, Function<T, @Nullable U> mapper) {
+        public <T, U> Declaration transform(Class<T> inputType,
+                                            Function<T, @Nullable U> mapper) {
+            requireNonNull(inputType, "inputType may not be null");
+            requireNonNull(mapper, "mapper may not be null");
+
+            return transform(inputType, (T state, @Nullable ProcessingContext context) -> mapper.apply(state));
+        }
+
+        /**
+         * Generic-type overload of {@link #transform(Class, BiFunction)}. Use this when {@code inputType} carries type
+         * parameters (e.g. {@code Map<String, Object>}, {@code List<Foo>}), so the state is converted to the full
+         * generic type before mapping.
+         * <p>
+         * The mapper sees the entity state alone; the position, timestamp and metadata of the snapshot are preserved.
+         * It may drop the snapshot by returning {@code null}, in which case the entity is sourced in full. If it
+         * throws, the failure is logged as a warning and the entity is sourced in full as well.
+         *
+         * @param <T>       the shape of the state before the transformation
+         * @param <U>       the shape produced
+         * @param inputType the {@link TypeReference} the state is converted to before mapping, cannot be {@code null}
+         * @param mapper    the mapping function, cannot be {@code null}
+         * @return the declared transformation, never {@code null}
+         * @throws NullPointerException if any argument is {@code null}
+         */
+        public <T, U> Declaration transform(TypeReference<T> inputType,
+                                            BiFunction<T, @Nullable ProcessingContext, @Nullable U> mapper) {
+            return new Declaration(new MappingSnapshotTransformation<>(
+                    source, aggregateBased, converter, target,
+                    DeclaredInputType.of(requireNonNull(inputType, "inputType may not be null")),
+                    requireNonNull(mapper, "mapper may not be null")
+            ));
+        }
+
+        /**
+         * Context-free variant of {@link #transform(TypeReference, BiFunction)}. Use this when {@code inputType}
+         * carries type parameters (e.g. {@code Map<String, Object>}, {@code List<Foo>}) and the mapper has no use for
+         * the {@link ProcessingContext}.
+         *
+         * @param <T>       the shape of the state before the transformation
+         * @param <U>       the shape produced
+         * @param inputType the {@link TypeReference} the state is converted to before mapping, cannot be {@code null}
+         * @param mapper    the mapping function, cannot be {@code null}
+         * @return the declared transformation, never {@code null}
+         * @throws NullPointerException if any argument is {@code null}
+         */
+        public <T, U> Declaration transform(TypeReference<T> inputType, Function<T, @Nullable U> mapper) {
+            requireNonNull(inputType, "inputType may not be null");
             requireNonNull(mapper, "mapper may not be null");
 
             return transform(inputType, (T state, @Nullable ProcessingContext context) -> mapper.apply(state));
         }
     }
-
 
     /**
      * A declared snapshot transformation, to be registered with a {@link SnapshotTransformerChain}.
