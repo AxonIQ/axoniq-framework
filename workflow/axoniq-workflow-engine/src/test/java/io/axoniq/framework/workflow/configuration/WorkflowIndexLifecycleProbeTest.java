@@ -159,6 +159,32 @@ class WorkflowIndexLifecycleProbeTest {
     }
 
     @Test
+    void resetTokensOfTheWorkflowProcessor() {
+        for (boolean index : new boolean[]{true, false}) {
+            var storage = new InMemoryEventStorageEngine();
+            var emf = Persistence.createEntityManagerFactory("workflow-index", jdbcProperties());
+            var node = startNode("node-reset-" + index, index, 2, storage, emf);
+            try {
+                await().atMost(30, TimeUnit.SECONDS).until(() -> segmentIds(node).size() == 2);
+                stop(node);
+                var processor = processor(node);
+                String outcome;
+                try {
+                    processor.resetTokens().orTimeout(20, TimeUnit.SECONDS).join();
+                    outcome = "reset done";
+                } catch (Exception e) {
+                    outcome = e.getClass().getSimpleName() + ": " + e.getMessage();
+                }
+                System.out.println("PROBE resetTokens index=" + index + " supportsReset="
+                                           + processor.supportsReset() + " outcome=" + outcome);
+            } finally {
+                node.shutdown();
+                emf.close();
+            }
+        }
+    }
+
+    @Test
     void indexTurnedOffAndOnAgainWithoutEmptyingTheTables() throws Exception {
         runOffOn(true);
     }
