@@ -42,7 +42,7 @@ import java.util.Map;
  * engine, so both translate a snapshot lookup identically; not intended for other use.
  *
  * @author John Hendrikx
- * @since 5.5.0
+ * @since 5.4.3
  */
 @Internal
 public final class AxonServerSnapshotLookup {
