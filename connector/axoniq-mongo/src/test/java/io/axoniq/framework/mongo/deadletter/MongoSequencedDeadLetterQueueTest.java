@@ -8,34 +8,32 @@
 
 package io.axoniq.framework.mongo.deadletter;
 
-import com.mongodb.MongoClientSettings;
-import com.mongodb.client.AggregateIterable;
 import com.mongodb.client.ClientSession;
-import com.mongodb.client.DistinctIterable;
-import com.mongodb.client.FindIterable;
 import com.mongodb.client.MongoClient;
+import com.mongodb.client.MongoClients;
 import com.mongodb.client.MongoCollection;
-import com.mongodb.client.MongoCursor;
-import com.mongodb.client.model.IndexOptions;
-import com.mongodb.client.result.DeleteResult;
-import com.mongodb.client.result.UpdateResult;
+import com.mongodb.client.model.Filters;
 import io.axoniq.framework.messaging.deadletter.DeadLetter;
-import io.axoniq.framework.messaging.deadletter.DeadLetterQueueOverflowException;
+import io.axoniq.framework.messaging.deadletter.Decisions;
 import io.axoniq.framework.messaging.deadletter.GenericDeadLetter;
-import io.axoniq.framework.messaging.deadletter.NoSuchDeadLetterException;
+import io.axoniq.framework.messaging.deadletter.SequencedDeadLetterQueue;
+import io.axoniq.framework.messaging.deadletter.SequencedDeadLetterQueueTest;
 import io.axoniq.framework.messaging.deadletter.WrongDeadLetterTypeException;
 import io.axoniq.framework.mongo.MongoAxoniqAddon;
+import io.axoniq.framework.mongo.DefaultMongoTemplate;
+import io.axoniq.framework.mongo.MongoTemplate;
 import io.axoniq.framework.mongo.transaction.MongoSessionContexts;
 import io.axoniq.framework.mongo.transaction.MongoTransactionalExecutorProvider;
-import io.axoniq.framework.mongo.util.MongoMocks;
+import io.axoniq.framework.mongo.util.MongoTestImage;
 import io.axoniq.license.entitlement.AxoniqAddonNotGrantedException;
 import io.axoniq.license.entitlement.EntitlementManager;
 import io.axoniq.license.entitlement.EntitlementMessageType;
 import org.axonframework.common.AxonConfigurationException;
+import org.axonframework.common.FutureUtils;
 import org.axonframework.conversion.Converter;
 import org.axonframework.conversion.jackson.JacksonConverter;
 import org.axonframework.messaging.core.Context;
-import org.axonframework.messaging.core.Metadata;
+import org.axonframework.messaging.core.LegacyResources;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.core.unitofwork.StubProcessingContext;
 import org.axonframework.messaging.core.unitofwork.transaction.TransactionalExecutorProvider;
@@ -43,63 +41,72 @@ import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventhandling.EventTestUtils;
 import org.axonframework.messaging.eventhandling.conversion.DelegatingEventConverter;
 import org.axonframework.messaging.eventhandling.conversion.EventConverter;
-import org.bson.BsonDocument;
+import org.axonframework.messaging.eventhandling.processing.streaming.token.GlobalSequenceTrackingToken;
+import org.axonframework.messaging.eventhandling.processing.streaming.token.TrackingToken;
 import org.bson.Document;
-import org.bson.conversions.Bson;
 import org.junit.jupiter.api.*;
-import org.mockito.ArgumentCaptor;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mongodb.MongoDBContainer;
 
+import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyList;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 /**
  * Test class validating the {@link MongoSequencedDeadLetterQueue} and its
- * {@link MongoSequencedDeadLetterQueueConfiguration}: the construction checks, the registration of the addon, and how
- * the queue uses its collection and the session of the processing context. The behavior of the queue against a real
- * MongoDB instance is validated by the {@link MongoDeadLetteringIT}.
+ * {@link MongoSequencedDeadLetterQueueConfiguration} against a real MongoDB. It runs the
+ * {@link SequencedDeadLetterQueueTest} contract that every {@link SequencedDeadLetterQueue} implementation has to
+ * satisfy, and adds what that contract does not cover: the requirement of a MongoDB session, the rejection of dead
+ * letters from another implementation, the construction checks and index creation, the registration of the addon, the
+ * hand-over of every letter to exactly one of several concurrent processors, and the paging of a sequence larger than
+ * the query page size.
  *
  * @author Steven van Beelen
  */
-class MongoSequencedDeadLetterQueueTest {
+@Testcontainers
+class MongoSequencedDeadLetterQueueTest extends SequencedDeadLetterQueueTest<EventMessage> {
 
-    private static final String PROCESSING_GROUP = "testGroup";
-    private static final String SEQUENCE = "sequence";
+    private static final int MAX_SEQUENCES_AND_SEQUENCE_SIZE = 16;
+    private static final String DATABASE = "dead-letter-contract-test";
+    private static final String PROCESSING_GROUP = "some-processing-group";
+
+    @Container
+    private static final MongoDBContainer MONGO_CONTAINER = new MongoDBContainer(MongoTestImage.NAME).withReplicaSet();
 
     private final JacksonConverter jacksonConverter = new JacksonConverter();
-    private final EventConverter eventConverter = new DelegatingEventConverter(jacksonConverter);
-    private ClientSession session;
-    private ProcessingContext context;
-    private MongoTransactionalExecutorProvider provider;
+    private final DelegatingEventConverter eventConverter = new DelegatingEventConverter(jacksonConverter);
+    private final AtomicLong sequenceCounter = new AtomicLong(0);
+    private MongoClient mongoClient;
     private MongoCollection<Document> collection;
 
-    @BeforeEach
-    void setUp() {
-        session = mock(ClientSession.class);
-        MongoClient mongoClient = mock(MongoClient.class);
-        when(mongoClient.startSession()).thenReturn(session);
-        provider = new MongoTransactionalExecutorProvider(mongoClient);
-        context = MongoSessionContexts.withSession(mongoClient);
-        collection = MongoMocks.collection();
+    @Override
+    protected SequencedDeadLetterQueue<EventMessage> buildTestSubject() {
+        mongoClient = MongoClients.create(MONGO_CONTAINER.getReplicaSetUrl(DATABASE));
+        MongoTemplate mongoTemplate = DefaultMongoTemplate.builder().mongoDatabase(mongoClient, DATABASE).build();
+        collection = mongoTemplate.deadLetterCollection();
+        collection.deleteMany(Filters.empty());
+        return construct(PROCESSING_GROUP,
+                         collection,
+                         new MongoTransactionalExecutorProvider(mongoClient),
+                         eventConverter,
+                         jacksonConverter,
+                         MongoSequencedDeadLetterQueueConfiguration.DEFAULT
+                                 .maxSequences(MAX_SEQUENCES_AND_SEQUENCE_SIZE)
+                                 .maxSequenceSize(MAX_SEQUENCES_AND_SEQUENCE_SIZE));
     }
 
     private MongoSequencedDeadLetterQueue<EventMessage> construct(String processingGroup,
@@ -116,350 +123,210 @@ class MongoSequencedDeadLetterQueueTest {
                                                    config);
     }
 
-    private MongoSequencedDeadLetterQueue<EventMessage> queue(MongoSequencedDeadLetterQueueConfiguration config) {
-        return new MongoSequencedDeadLetterQueue<>(PROCESSING_GROUP,
-                                                   collection,
-                                                   provider,
-                                                   eventConverter,
-                                                   jacksonConverter,
-                                                   config.ensureIndexes(false));
+    private MongoTransactionalExecutorProvider provider() {
+        return new MongoTransactionalExecutorProvider(mongoClient);
     }
 
-    private MongoSequencedDeadLetterQueue<EventMessage> queue() {
-        return queue(MongoSequencedDeadLetterQueueConfiguration.DEFAULT);
+    @AfterEach
+    void closeClient() {
+        mongoClient.close();
     }
 
-    private static DeadLetter<EventMessage> letter() {
-        return new GenericDeadLetter<EventMessage>(SEQUENCE, EventTestUtils.asEventMessage("payload"))
-                .withCause(new IllegalStateException("boom"));
+    @Override
+    protected long maxSequences() {
+        return MAX_SEQUENCES_AND_SEQUENCE_SIZE;
     }
 
-    private static MongoDeadLetter<EventMessage> storedLetter(long index) {
-        Instant now = Instant.now();
-        return new MongoDeadLetter<>(index,
-                                     SEQUENCE,
-                                     now,
-                                     now,
-                                     null,
-                                     Metadata.emptyInstance(),
-                                     EventTestUtils.asEventMessage("payload"),
-                                     Context.empty());
+    @Override
+    protected long maxSequenceSize() {
+        return MAX_SEQUENCES_AND_SEQUENCE_SIZE;
     }
 
-    private void sequenceHasLetters(long count) {
-        when(collection.countDocuments(any(ClientSession.class), any(Bson.class))).thenReturn(count);
+    @Override
+    public DeadLetter<EventMessage> generateInitialLetter() {
+        return new GenericDeadLetter<>("sequenceIdentifier", generateEvent(), generateThrowable(), buildTestContext());
     }
 
-    @SuppressWarnings("unchecked")
-    private void sequencesPresent(String... identifiers) {
-        DistinctIterable<String> distinct = mock(DistinctIterable.class);
-        doAnswer(invocation -> {
-            Consumer<String> consumer = invocation.getArgument(0);
-            List.of(identifiers).forEach(consumer);
-            return null;
-        }).when(distinct).forEach(any(Consumer.class));
-        when(collection.distinct(any(ClientSession.class), anyString(), any(Bson.class), eq(String.class)))
-                .thenReturn(distinct);
+    @Override
+    protected DeadLetter<EventMessage> generateFollowUpLetter() {
+        return new GenericDeadLetter<>("sequenceIdentifier", generateEvent(), (Throwable) null, buildTestContext());
     }
 
-    @SuppressWarnings("unchecked")
-    private void highestIndexOfSequenceIs(Document highest) {
-        FindIterable<Document> find = mock(FindIterable.class);
-        when(find.sort(any(Bson.class))).thenReturn(find);
-        when(find.limit(anyInt())).thenReturn(find);
-        when(find.first()).thenReturn(highest);
-        when(collection.find(any(ClientSession.class), any(Bson.class))).thenReturn(find);
+    private Context buildTestContext() {
+        long seqNo = sequenceCounter.getAndIncrement();
+        return Context.with(TrackingToken.RESOURCE_KEY, new GlobalSequenceTrackingToken(seqNo))
+                      .withResource(LegacyResources.AGGREGATE_TYPE_KEY, "TestAggregate")
+                      .withResource(LegacyResources.AGGREGATE_IDENTIFIER_KEY, "aggregate-" + seqNo)
+                      .withResource(LegacyResources.AGGREGATE_SEQUENCE_NUMBER_KEY, seqNo);
     }
 
-    private static BsonDocument render(Bson bson) {
-        return bson.toBsonDocument(BsonDocument.class, MongoClientSettings.getDefaultCodecRegistry());
+    @Override
+    protected DeadLetter<EventMessage> mapToQueueImplementation(DeadLetter<EventMessage> deadLetter) {
+        if (deadLetter instanceof MongoDeadLetter) {
+            return deadLetter;
+        }
+        DeadLetterEntry entry = new DeadLetterEntry(PROCESSING_GROUP,
+                                                    "no-such-sequence",
+                                                    0L,
+                                                    new Document(),
+                                                    deadLetter.enqueuedAt(),
+                                                    deadLetter.lastTouched(),
+                                                    deadLetter.cause().orElse(null),
+                                                    deadLetter.diagnostics(),
+                                                    jacksonConverter);
+        return new MongoDeadLetter<>(entry, deadLetter.diagnostics(), deadLetter.message(), deadLetter.context());
     }
 
-    private static <T> T join(CompletableFuture<T> future) throws Exception {
-        return future.get(10, TimeUnit.SECONDS);
+    @Override
+    protected void setClock(Clock clock) {
+        GenericDeadLetter.clock = clock;
+    }
+
+    @Override
+    protected ProcessingContext toProcessingContext(Context context) {
+        return super.toProcessingContext(context) == null ? null : MongoSessionContexts.withSession(mongoClient);
+    }
+
+    @Override
+    protected void assertLetter(DeadLetter<? extends EventMessage> expected,
+                                DeadLetter<? extends EventMessage> actual) {
+        assertMessage(expected.message(), actual.message());
+        assertThat(actual.cause()).isEqualTo(expected.cause());
+        assertThat(actual.enqueuedAt()).isEqualTo(expected.enqueuedAt().truncatedTo(ChronoUnit.NANOS));
+        assertThat(actual.lastTouched()).isEqualTo(expected.lastTouched().truncatedTo(ChronoUnit.NANOS));
+        assertThat(actual.diagnostics()).isEqualTo(expected.diagnostics());
+        assertContext(expected.context(), actual.context());
+    }
+
+    @Override
+    protected void assertMessage(EventMessage expected, EventMessage actual) {
+        assertThat(actual.identifier()).isEqualTo(expected.identifier());
+        assertThat(actual.type()).isEqualTo(expected.type());
+        assertThat(actual.metadata()).isEqualTo(expected.metadata());
+        assertThat(eventConverter.convertPayload(actual, expected.payloadType())).isEqualTo(expected.payload());
+    }
+
+    private MongoSequencedDeadLetterQueue<EventMessage> queueWith(MongoSequencedDeadLetterQueueConfiguration config) {
+        return construct(PROCESSING_GROUP, collection, provider(), eventConverter, jacksonConverter, config);
+    }
+
+    private static void enqueueLetter(MongoSequencedDeadLetterQueue<EventMessage> queue,
+                                      String sequence,
+                                      String payload) {
+        queue.enqueue(sequence,
+                      new GenericDeadLetter<>(sequence, EventTestUtils.asEventMessage(payload)),
+                      null).orTimeout(30, TimeUnit.SECONDS).join();
     }
 
     @Nested
-    class Enqueueing {
+    class WhenSeveralProcessorsRunAtTheSameTime {
 
         @Test
-        void insertsTheLetterWithTheSessionOfTheProcessingContext() throws Exception {
+        void everyLetterIsHandledExactlyOnce() throws Exception {
             // given
-            sequenceHasLetters(0);
-            sequencesPresent();
-            highestIndexOfSequenceIs(null);
+            MongoSequencedDeadLetterQueue<EventMessage> queue =
+                    queueWith(MongoSequencedDeadLetterQueueConfiguration.DEFAULT);
+            int sequences = 30;
+            for (int i = 0; i < sequences; i++) {
+                enqueueLetter(queue, "sequence-" + i, "letter-" + i);
+            }
+            ConcurrentHashMap<String, AtomicInteger> handled = new ConcurrentHashMap<>();
+            ExecutorService executor = Executors.newFixedThreadPool(8);
 
             // when
-            join(queue().enqueue(SEQUENCE, letter(), context));
+            List<Future<?>> processors = new ArrayList<>();
+            for (int processor = 0; processor < 8; processor++) {
+                processors.add(executor.submit(() -> {
+                    boolean processedALetter = true;
+                    while (processedALetter) {
+                        processedALetter = queue.process(letter -> {
+                            handled.computeIfAbsent(letter.message().identifier(), id -> new AtomicInteger())
+                                   .incrementAndGet();
+                            return CompletableFuture.completedFuture(Decisions.evict());
+                        }, null).orTimeout(30, TimeUnit.SECONDS).join();
+                    }
+                }));
+            }
+            for (Future<?> processor : processors) {
+                processor.get(60, TimeUnit.SECONDS);
+            }
+            executor.shutdown();
 
             // then
-            ArgumentCaptor<Document> inserted = ArgumentCaptor.forClass(Document.class);
-            verify(collection).insertOne(eq(session), inserted.capture());
-            assertThat(inserted.getValue()).containsEntry("processingGroup", PROCESSING_GROUP)
-                                           .containsEntry("sequenceIdentifier", SEQUENCE)
-                                           .containsEntry("index", 0L);
-        }
-
-        @Test
-        void usesTheIndexFollowingTheHighestIndexOfTheSequence() throws Exception {
-            // given
-            sequenceHasLetters(5);
-            highestIndexOfSequenceIs(new Document("index", 4L));
-
-            // when
-            join(queue().enqueue(SEQUENCE, letter(), context));
-
-            // then
-            ArgumentCaptor<Document> inserted = ArgumentCaptor.forClass(Document.class);
-            verify(collection).insertOne(eq(session), inserted.capture());
-            assertThat(inserted.getValue()).containsEntry("index", 5L);
-        }
-
-        @Test
-        void failsWhenTheSequenceIsFull() {
-            // given
-            sequenceHasLetters(2);
-
-            // when / then
-            MongoSequencedDeadLetterQueue<EventMessage> testSubject =
-                    queue(MongoSequencedDeadLetterQueueConfiguration.DEFAULT.maxSequenceSize(2));
-            assertThatThrownBy(() -> join(testSubject.enqueue(SEQUENCE, letter(), context)))
-                    .hasCauseInstanceOf(DeadLetterQueueOverflowException.class);
-            verify(collection, never()).insertOne(any(ClientSession.class), any(Document.class));
-        }
-
-        @Test
-        void failsWhenTheMaximumNumberOfSequencesIsReachedAndTheSequenceIsNew() {
-            // given
-            sequenceHasLetters(0);
-            sequencesPresent("other");
-
-            // when / then
-            MongoSequencedDeadLetterQueue<EventMessage> testSubject =
-                    queue(MongoSequencedDeadLetterQueueConfiguration.DEFAULT.maxSequences(1));
-            assertThatThrownBy(() -> join(testSubject.enqueue(SEQUENCE, letter(), context)))
-                    .hasCauseInstanceOf(DeadLetterQueueOverflowException.class);
-            verify(collection, never()).insertOne(any(ClientSession.class), any(Document.class));
-        }
-
-        @Test
-        void failsWhenNoMongoDbSessionIsBoundToTheProcessingContext() {
-            // given
-            ProcessingContext contextWithoutSession = new StubProcessingContext();
-
-            // when / then
-            assertThatThrownBy(() -> join(queue().enqueue(SEQUENCE, letter(), contextWithoutSession)))
-                    .hasCauseInstanceOf(IllegalStateException.class);
-            verify(collection, never()).insertOne(any(ClientSession.class), any(Document.class));
+            assertThat(handled).hasSize(sequences);
+            assertThat(handled.values()).allSatisfy(count -> assertThat(count).hasValue(1));
+            assertThat(queue.size(null).join()).isZero();
         }
     }
 
     @Nested
-    class Evicting {
+    class WhenASequenceIsLargerThanTheQueryPageSize {
 
         @Test
-        void failsForALetterThatDoesNotComeFromMongoDb() {
+        void sequenceIsReturnedCompleteAndInOrder() {
             // given
-            DeadLetter<EventMessage> foreign = letter();
-
-            // when / then
-            assertThatThrownBy(() -> join(queue().evict(foreign, context)))
-                    .hasCauseInstanceOf(WrongDeadLetterTypeException.class);
-        }
-
-        @Test
-        void deletesTheLetterWithTheSessionOfTheProcessingContext() throws Exception {
-            // given
-            when(collection.deleteOne(any(ClientSession.class), any(Bson.class)))
-                    .thenReturn(DeleteResult.acknowledged(1L));
+            MongoSequencedDeadLetterQueue<EventMessage> queue =
+                    queueWith(MongoSequencedDeadLetterQueueConfiguration.DEFAULT.queryPageSize(3));
+            List<String> expected = new ArrayList<>();
+            for (int i = 0; i < 10; i++) {
+                expected.add("letter-" + i);
+                enqueueLetter(queue, "sequence", "letter-" + i);
+            }
 
             // when
-            join(queue().evict(storedLetter(3), context));
+            List<String> payloads = new ArrayList<>();
+            queue.deadLetterSequence("sequence", null).orTimeout(30, TimeUnit.SECONDS).join().forEach(
+                    letter -> payloads.add(letter.message().payloadAs(String.class, eventConverter))
+            );
 
             // then
-            ArgumentCaptor<Bson> filter = ArgumentCaptor.forClass(Bson.class);
-            verify(collection).deleteOne(eq(session), filter.capture());
-            BsonDocument rendered = render(filter.getValue());
-            assertThat(rendered.toJson()).contains(PROCESSING_GROUP).contains(SEQUENCE);
-            assertThat(rendered.toJson()).contains("\"index\"");
+            assertThat(payloads).containsExactlyElementsOf(expected);
         }
     }
 
     @Nested
-    class Requeueing {
+    class ProcessingContextHandling {
 
         @Test
-        void failsForALetterThatDoesNotComeFromMongoDb() {
+        void enqueueFailsWhenNoMongoDbSessionIsBoundToTheProcessingContext() {
             // given
-            DeadLetter<EventMessage> foreign = letter();
+            MongoSequencedDeadLetterQueue<EventMessage> testSubject = construct(
+                    PROCESSING_GROUP, collection, provider(), eventConverter, jacksonConverter,
+                    MongoSequencedDeadLetterQueueConfiguration.DEFAULT
+            );
 
             // when / then
-            assertThatThrownBy(() -> join(queue().requeue(foreign, l -> l, context)))
-                    .hasCauseInstanceOf(WrongDeadLetterTypeException.class);
+            assertThatThrownBy(() -> FutureUtils.joinAndUnwrap(testSubject.enqueue(
+                    "sequenceIdentifier", generateInitialLetter(), new StubProcessingContext()
+            ))).isInstanceOf(IllegalStateException.class);
+            assertThat(collection.countDocuments()).isZero();
         }
 
         @Test
-        void updatesTheCauseAndDiagnosticsAndReleasesTheClaim() throws Exception {
+        void evictFailsForALetterThatDoesNotComeFromMongoDb() {
             // given
-            when(collection.updateOne(any(ClientSession.class), any(Bson.class), any(Bson.class)))
-                    .thenReturn(UpdateResult.acknowledged(1, 1L, null));
-
-            // when
-            join(queue().requeue(storedLetter(3),
-                                 l -> l.withCause(new IllegalArgumentException("again"))
-                                       .withDiagnostics(Metadata.with("key", "value")),
-                                 context));
-
-            // then
-            ArgumentCaptor<Bson> update = ArgumentCaptor.forClass(Bson.class);
-            verify(collection).updateOne(eq(session), any(Bson.class), update.capture());
-            BsonDocument set = render(update.getValue()).getDocument("$set");
-            assertThat(set.getString("causeType").getValue()).isEqualTo(IllegalArgumentException.class.getName());
-            assertThat(set.getString("causeMessage").getValue()).isEqualTo("again");
-            assertThat(set.get("processingStarted").isNull()).isTrue();
-        }
-
-        @Test
-        void clearsTheCauseWhenTheUpdatedLetterHasNone() throws Exception {
-            // given
-            when(collection.updateOne(any(ClientSession.class), any(Bson.class), any(Bson.class)))
-                    .thenReturn(UpdateResult.acknowledged(1, 1L, null));
-
-            // when
-            join(queue().requeue(storedLetter(3), l -> l, context));
-
-            // then
-            ArgumentCaptor<Bson> update = ArgumentCaptor.forClass(Bson.class);
-            verify(collection).updateOne(eq(session), any(Bson.class), update.capture());
-            BsonDocument set = render(update.getValue()).getDocument("$set");
-            assertThat(set.get("causeType").isNull()).isTrue();
-            assertThat(set.get("causeMessage").isNull()).isTrue();
-        }
-
-        @Test
-        void failsWhenTheLetterIsNoLongerInTheQueue() {
-            // given
-            when(collection.updateOne(any(ClientSession.class), any(Bson.class), any(Bson.class)))
-                    .thenReturn(UpdateResult.acknowledged(0, 0L, null));
+            MongoSequencedDeadLetterQueue<EventMessage> testSubject = construct(
+                    PROCESSING_GROUP, collection, provider(), eventConverter, jacksonConverter,
+                    MongoSequencedDeadLetterQueueConfiguration.DEFAULT
+            );
 
             // when / then
-            assertThatThrownBy(() -> join(queue().requeue(storedLetter(3), l -> l, context)))
-                    .hasCauseInstanceOf(NoSuchDeadLetterException.class);
-        }
-    }
-
-    @Nested
-    class Inspecting {
-
-        @Test
-        void sizeCountsTheLettersOfTheProcessingGroup() throws Exception {
-            // given
-            when(collection.countDocuments(any(ClientSession.class), any(Bson.class))).thenReturn(7L);
-
-            // when
-            Long size = join(queue().size(context));
-
-            // then
-            assertThat(size).isEqualTo(7L);
-            ArgumentCaptor<Bson> filter = ArgumentCaptor.forClass(Bson.class);
-            verify(collection).countDocuments(eq(session), filter.capture());
-            assertThat(render(filter.getValue()).toJson()).contains(PROCESSING_GROUP);
+            assertThatThrownBy(() -> FutureUtils.joinAndUnwrap(testSubject.evict(generateInitialLetter(), null)))
+                    .isInstanceOf(WrongDeadLetterTypeException.class);
         }
 
         @Test
-        void containsIsTrueWhenTheSequenceHasLetters() throws Exception {
+        void requeueFailsForALetterThatDoesNotComeFromMongoDb() {
             // given
-            sequenceHasLetters(1);
+            MongoSequencedDeadLetterQueue<EventMessage> testSubject = construct(
+                    PROCESSING_GROUP, collection, provider(), eventConverter, jacksonConverter,
+                    MongoSequencedDeadLetterQueueConfiguration.DEFAULT
+            );
 
             // when / then
-            assertThat(join(queue().contains(SEQUENCE, context))).isTrue();
-        }
-
-        @Test
-        void containsIsFalseWhenTheSequenceHasNoLetters() throws Exception {
-            // given
-            sequenceHasLetters(0);
-
-            // when / then
-            assertThat(join(queue().contains(SEQUENCE, context))).isFalse();
-        }
-
-        @Test
-        void amountOfSequencesCountsTheDistinctSequenceIdentifiers() throws Exception {
-            // given
-            sequencesPresent("one", "two", "three");
-
-            // when / then
-            assertThat(join(queue().amountOfSequences(context))).isEqualTo(3L);
-        }
-    }
-
-    @Nested
-    class Clearing {
-
-        @Test
-        void deletesAllLettersOfTheProcessingGroupWithTheSessionOfTheProcessingContext() throws Exception {
-            // given / when
-            join(queue().clear(context));
-
-            // then
-            ArgumentCaptor<Bson> filter = ArgumentCaptor.forClass(Bson.class);
-            verify(collection).deleteMany(eq(session), filter.capture());
-            assertThat(render(filter.getValue()).toJson()).contains(PROCESSING_GROUP);
-        }
-    }
-
-    @Nested
-    class Processing {
-
-        @Test
-        void completesWithFalseWhenNoLetterCanBeClaimed() throws Exception {
-            // given
-            aggregateWithoutResults();
-
-            // when
-            Boolean processed = join(queue().process(l -> CompletableFuture.failedFuture(new IllegalStateException()),
-                                                     context));
-
-            // then
-            assertThat(processed).isFalse();
-        }
-
-        @Test
-        void allowsDiskUseForTheAggregationByDefault() throws Exception {
-            // given
-            AggregateIterable<Document> aggregate = aggregateWithoutResults();
-
-            // when
-            join(queue().process(l -> CompletableFuture.failedFuture(new IllegalStateException()), context));
-
-            // then
-            verify(aggregate).allowDiskUse(true);
-        }
-
-        @Test
-        void disallowsDiskUseForTheAggregationWhenConfiguredSo() throws Exception {
-            // given
-            AggregateIterable<Document> aggregate = aggregateWithoutResults();
-
-            // when
-            join(queue(MongoSequencedDeadLetterQueueConfiguration.DEFAULT.allowDiskUse(false))
-                         .process(l -> CompletableFuture.failedFuture(new IllegalStateException()), context));
-
-            // then
-            verify(aggregate).allowDiskUse(false);
-        }
-
-        @SuppressWarnings("unchecked")
-        private AggregateIterable<Document> aggregateWithoutResults() {
-            AggregateIterable<Document> aggregate = mock(AggregateIterable.class);
-            MongoCursor<Document> cursor = mock(MongoCursor.class);
-            when(cursor.hasNext()).thenReturn(false);
-            when(aggregate.allowDiskUse(anyBoolean())).thenReturn(aggregate);
-            when(aggregate.batchSize(anyInt())).thenReturn(aggregate);
-            when(aggregate.iterator()).thenReturn(cursor);
-            when(collection.aggregate(any(ClientSession.class), anyList())).thenReturn(aggregate);
-            return aggregate;
+            assertThatThrownBy(() -> FutureUtils.joinAndUnwrap(
+                    testSubject.requeue(generateInitialLetter(), letter -> letter, null)
+            )).isInstanceOf(WrongDeadLetterTypeException.class);
         }
     }
 
@@ -467,64 +334,54 @@ class MongoSequencedDeadLetterQueueTest {
     class Construction {
 
         @Test
-        void constructsWithTheDefaultConfiguration() {
-            assertThatCode(() -> construct("my_processing_group",
-                                           collection,
-                                           provider,
-                                           eventConverter,
-                                           jacksonConverter,
-                                           MongoSequencedDeadLetterQueueConfiguration.DEFAULT))
-                    .doesNotThrowAnyException();
-        }
-
-        @Test
         void createsTheIndexesByDefault() {
             // given
-            ArgumentCaptor<IndexOptions> options = ArgumentCaptor.forClass(IndexOptions.class);
+            collection.drop();
 
             // when
-            construct("my_processing_group", collection, provider, eventConverter, jacksonConverter,
+            construct(PROCESSING_GROUP, collection, provider(), eventConverter, jacksonConverter,
                       MongoSequencedDeadLetterQueueConfiguration.DEFAULT);
 
             // then
-            verify(collection, times(3)).createIndex(any(ClientSession.class),
-                                                               any(Bson.class),
-                                                               options.capture());
-            assertThat(options.getAllValues()).extracting(IndexOptions::getName)
-                                              .containsExactly("processingGroupIdentifierIndex",
-                                                               "processingGroupAndSequenceIdentifierIndex",
-                                                               "uniqueDeadLetterEntryIndex");
+            assertThat(collection.listIndexes()).extracting(index -> index.getString("name"))
+                                                .contains("processingGroupIdentifierIndex",
+                                                          "processingGroupAndSequenceIdentifierIndex",
+                                                          "uniqueDeadLetterEntryIndex");
         }
 
         @Test
         void skipsCreatingTheIndexesWhenDisabled() {
-            // given / when
-            construct("my_processing_group", collection, provider, eventConverter, jacksonConverter,
+            // given
+            collection.drop();
+
+            // when
+            construct(PROCESSING_GROUP, collection, provider(), eventConverter, jacksonConverter,
                       MongoSequencedDeadLetterQueueConfiguration.DEFAULT.ensureIndexes(false));
 
             // then
-            verify(collection, never()).createIndex(any(ClientSession.class),
-                                                              any(Bson.class),
-                                                              any(IndexOptions.class));
+            assertThat(collection.listIndexes()).extracting(index -> index.getString("name"))
+                                                .doesNotContain("processingGroupIdentifierIndex",
+                                                                "processingGroupAndSequenceIdentifierIndex",
+                                                                "uniqueDeadLetterEntryIndex");
         }
 
         @Test
         void nullProcessingGroupThrowsAxonConfigurationException() {
-            assertThatThrownBy(() -> construct(null, collection, provider, eventConverter, jacksonConverter,
+            assertThatThrownBy(() -> construct(null, collection, provider(), eventConverter, jacksonConverter,
                                                MongoSequencedDeadLetterQueueConfiguration.DEFAULT))
                     .isInstanceOf(AxonConfigurationException.class);
         }
 
         @Test
         void emptyProcessingGroupThrowsAxonConfigurationException() {
-            assertThatThrownBy(() -> construct("", collection, provider, eventConverter, jacksonConverter,
+            assertThatThrownBy(() -> construct("", collection, provider(), eventConverter, jacksonConverter,
                                                MongoSequencedDeadLetterQueueConfiguration.DEFAULT))
                     .isInstanceOf(AxonConfigurationException.class);
         }
 
         @Test
         void nullDeadLetterCollectionThrowsAxonConfigurationException() {
-            assertThatThrownBy(() -> construct("group", null, provider, eventConverter, jacksonConverter,
+            assertThatThrownBy(() -> construct("group", null, provider(), eventConverter, jacksonConverter,
                                                MongoSequencedDeadLetterQueueConfiguration.DEFAULT))
                     .isInstanceOf(AxonConfigurationException.class);
         }
@@ -538,21 +395,21 @@ class MongoSequencedDeadLetterQueueTest {
 
         @Test
         void nullEventConverterThrowsAxonConfigurationException() {
-            assertThatThrownBy(() -> construct("group", collection, provider, null, jacksonConverter,
+            assertThatThrownBy(() -> construct("group", collection, provider(), null, jacksonConverter,
                                                MongoSequencedDeadLetterQueueConfiguration.DEFAULT))
                     .isInstanceOf(AxonConfigurationException.class);
         }
 
         @Test
         void nullGenericConverterThrowsAxonConfigurationException() {
-            assertThatThrownBy(() -> construct("group", collection, provider, eventConverter, null,
+            assertThatThrownBy(() -> construct("group", collection, provider(), eventConverter, null,
                                                MongoSequencedDeadLetterQueueConfiguration.DEFAULT))
                     .isInstanceOf(AxonConfigurationException.class);
         }
 
         @Test
         void nullConfigurationThrowsAxonConfigurationException() {
-            assertThatThrownBy(() -> construct("group", collection, provider, eventConverter, jacksonConverter,
+            assertThatThrownBy(() -> construct("group", collection, provider(), eventConverter, jacksonConverter,
                                                null))
                     .isInstanceOf(AxonConfigurationException.class);
         }
@@ -635,7 +492,7 @@ class MongoSequencedDeadLetterQueueTest {
         @Test
         void constructingTheQueueRegistersTheMongoAddonWithTheEntitlementManager() {
             // given / when
-            construct("my_processing_group", collection, provider, eventConverter, jacksonConverter,
+            construct("my_processing_group", collection, provider(), eventConverter, jacksonConverter,
                       MongoSequencedDeadLetterQueueConfiguration.DEFAULT);
 
             // then
