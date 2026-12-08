@@ -98,9 +98,9 @@ class WorkflowConfigurerCheckpointAwaitedEventIT {
     class StoredToken {
 
         @Test
-        void neverCoversTheAwaitedEventWhileItsCompletedStepAppendIsHeld() {
+        void neverCoversTheAwaitedEventWhileItsCompletedStepAppendIsHeldAndMovesPastItOnceReleased() {
             // given / when
-            // 100 nodes each receive the awaited event while the completed step append is held, then crash
+            // 100 nodes each receive the awaited event while the completed step append is held
             var covered = 0;
             for (int i = 0; i < 100; i++) {
                 storageEngine = new GatedStorageEngine(new InMemoryEventStorageEngine());
@@ -118,16 +118,20 @@ class WorkflowConfigurerCheckpointAwaitedEventIT {
                                                .map(held -> !held.isDone() || covers(storedToken(nodeTokenStore),
                                                                                      paidPosition))
                                                .orElse(false));
-                var tokenAtCrash = storedToken(nodeTokenStore);
-                storageEngine.failStalledAppend();
-                node.shutdown();
-                configurations.remove(node);
-                if (covers(tokenAtCrash, paidPosition)) {
+                if (covers(storedToken(nodeTokenStore), paidPosition)) {
                     covered++;
                 }
-            }
 
-            // then
+                // then
+                storageEngine.releaseStalledAppend();
+                await().atMost(5, TimeUnit.SECONDS)
+                       .untilAsserted(() -> assertThat(storedToken(nodeTokenStore)).satisfies(
+                               stored -> assertThat(covers(stored, paidPosition))
+                                       .as("stored token covers the awaited event once its completed step is durable")
+                                       .isTrue()));
+                node.shutdown();
+                configurations.remove(node);
+            }
             assertThat(covered)
                     .as("nodes whose stored token covered the awaited event while the completed step was not durable")
                     .isZero();
