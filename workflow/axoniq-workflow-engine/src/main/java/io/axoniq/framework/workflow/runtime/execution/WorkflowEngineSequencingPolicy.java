@@ -12,13 +12,8 @@ import org.axonframework.common.annotation.Internal;
 import org.axonframework.messaging.core.sequencing.SequencingPolicy;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.eventhandling.EventMessage;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
-import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
-import java.util.stream.Collectors;
 
 /**
  * Sequences events so that the streaming processor delivers each one to the segment owning the affected workflow
@@ -34,20 +29,6 @@ import java.util.stream.Collectors;
  */
 @Internal final class WorkflowEngineSequencingPolicy implements SequencingPolicy<EventMessage> {
 
-    private static final Logger logger = LoggerFactory.getLogger(WorkflowEngineSequencingPolicy.class);
-
-    private final WorkflowConfigurationRegistry<?> workflowConfigurationRegistry;
-
-    /**
-     * Creates the routing for the workflow definitions held by the given registry.
-     *
-     * @param workflowConfigurationRegistry registry consulted to derive start-candidate workflow ids from business
-     *                                      events
-     */
-    WorkflowEngineSequencingPolicy(WorkflowConfigurationRegistry<?> workflowConfigurationRegistry) {
-        this.workflowConfigurationRegistry = workflowConfigurationRegistry;
-    }
-
     /**
      * Determines the identifier by which the given event must be sequenced so that the streaming processor delivers it
      * to the segment owning the affected workflow instance. There are three routing cases:
@@ -59,9 +40,7 @@ import java.util.stream.Collectors;
      *   deliver them to one segment only and leave a publisher on another segment waiting forever.</li>
      *   <li>Every other engine-emitted event (carrying {@code workflowId} metadata) is sequenced by that id, the key
      *   {@link WorkflowSegmentOwnership} decides ownership on.</li>
-     *   <li>Business events are sequenced by the start-candidate workflow id when exactly one registered definition
-     *   would start from the event, so new instances are created on the segment that owns them.</li>
-     *   <li>All other events (no or multiple start candidates) may need to wake waiting instances resident in any
+     *   <li>All other events may need to wake waiting instances resident in any
      *   segment. A segment learns of a wait only when it handles the event that opens it, which can be after this
      *   event is sequenced, so the only correct routing is delivery to all segments: they are sequenced by
      *   {@link SequencingPolicy#BROADCAST}. Each segment then evaluates the wait conditions of the instances it
@@ -85,38 +64,6 @@ import java.util.stream.Collectors;
         if (MetadataUtils.hasWorkflowId().test(metadata)) {
             return Optional.of(MetadataUtils.getWorkflowId(metadata));
         }
-        var candidates = newInstanceCandidateIds(eventMessage, processingContext);
-        return candidates.size() == 1
-                ? Optional.of(candidates.iterator().next())
-                : Optional.of(SequencingPolicy.BROADCAST);
-    }
-
-    /**
-     * Base workflow ids of all definitions that would start a new instance from the given event: the highest registered
-     * version of each definition whose start condition matches. Mirrors the matching performed by the engine's start
-     * path.
-     */
-    private Set<String> newInstanceCandidateIds(EventMessage eventMessage,
-                                                ProcessingContext processingContext) {
-        try {
-            return workflowConfigurationRegistry
-                    .getHighestVersionConfigurations(eventMessage.type())
-                    .stream()
-                    .filter(configuration -> configuration.predicate().test(eventMessage, processingContext))
-                    .map(configuration -> configuration.configuration().workflowIdProvider().apply(eventMessage))
-                    // A provider that derives no id contributes no candidate. Dropping it explicitly keeps the
-                    // candidates of its healthy siblings, which the collector's own rejection of nulls would discard
-                    // together with the whole stream. The start path reports and skips that definition.
-                    .filter(Objects::nonNull)
-                    .collect(Collectors.toUnmodifiableSet());
-        } catch (RuntimeException e) {
-            // Sequencing runs before the event reaches a handler, so the payload conversion a start condition or
-            // workflowIdProvider needs is not always available yet. Routing must not fail the work package for that:
-            // reporting no candidate degrades this event to a broadcast, which every ownership guard then narrows
-            // back to exactly-once. Costs one delivery per segment for such events, never correctness.
-            logger.debug("Could not derive start candidates for event {}; broadcasting it to every segment.",
-                         eventMessage.type(), e);
-            return Set.of();
-        }
+        return Optional.of(SequencingPolicy.BROADCAST);
     }
 }

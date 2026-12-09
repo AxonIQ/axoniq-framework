@@ -95,7 +95,7 @@ class WorkflowEngineSegmentCheckpointTest {
         checkpointingSupport = new WorkflowEngineCheckpointingSupport(workflowEngine, 0L);
         workflowEngine.setCheckpointingSupport(checkpointingSupport);
         registerStartConfiguration(configurationRegistry);
-        // Delivered on the segment that owns it, exactly as the routing sequences a unique start candidate.
+        // Delivered on the owning segment only: every other segment skips the start through the ownership guard.
         workflowEngine.handle(startEvent(), processingContext(owningSegment(BUSY_WORKFLOW_ID)));
     }
 

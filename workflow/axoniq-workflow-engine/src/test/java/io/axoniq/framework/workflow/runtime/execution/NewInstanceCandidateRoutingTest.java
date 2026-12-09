@@ -35,7 +35,6 @@ import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -46,20 +45,17 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 /**
- * How many start candidates a business event has decides how it is routed, and only the one-candidate case is well
- * covered elsewhere. This covers the other counts, and the ways deriving the count can go wrong:
+ * Every business event is broadcast, whatever number of start candidates it has. This covers each count, and the ways
+ * deriving a start can go wrong:
  * <ul>
  *     <li><b>several distinct candidates</b> - no single owning segment exists, so the event is broadcast and each
  *     candidate is started by its owner alone;</li>
- *     <li><b>several definitions naming the same id</b> - the candidates are collected into a {@link java.util.Set},
- *     which dedups them back to one, so routing stays targeted. Asserted on the routing decision itself: an assertion
- *     that only counted instances would pass under broadcast too;</li>
  *     <li><b>no candidate</b> - nothing starts, but an instance resident on any segment may be waiting for the event,
  *     so it is broadcast;</li>
  *     <li><b>a derivation that throws</b> - degraded to a broadcast rather than allowed to fail the work package: a
  *     sequencing policy that throws stalls the segment, which is worse than an extra delivery;</li>
  *     <li><b>a {@code workflowIdProvider} deriving no id</b> - a misconfiguration, so that definition alone is
- *     dropped from the candidate set and skipped by the start path instead of stalling the segment, see
+ *     skipped by the start path instead of stalling the segment, see
  *     {@link #aDefinitionDerivingNoWorkflowIdIsSkippedInsteadOfFailingTheWorkPackage()};</li>
  *     <li><b>several registered versions</b> - only the highest contributes a candidate, so the count is per
  *     definition and not per registration.</li>
@@ -98,21 +94,6 @@ class NewInstanceCandidateRoutingTest {
     private InMemoryWorkflowExecutionRepository repository;
     private WorkflowEngineCheckpointingSupport checkpointingSupport;
 
-    /**
-     * Two ids owned by different segments, found by scanning rather than assumed: {@code String.hashCode} is specified
-     * by the JLS, so this is deterministic, and a scenario that happened to pick two ids on the same segment would pass
-     * while testing nothing.
-     */
-    private static List<String> twoIdsOnDifferentSegments() {
-        var first = "impure-0";
-        var second = IntStream.rangeClosed(1, 1_000)
-                              .mapToObj(index -> "impure-" + index)
-                              .filter(id -> owningSegment(id).getSegmentId() != owningSegment(first).getSegmentId())
-                              .findFirst()
-                              .orElseThrow(() -> new AssertionError("No second id landed on another segment"));
-        return List.of(first, second);
-    }
-
     // ---------------------------------------------------------------------------------------------------------
     // several candidates
     // ---------------------------------------------------------------------------------------------------------
@@ -124,10 +105,6 @@ class NewInstanceCandidateRoutingTest {
                         .findFirst()
                         .orElseThrow(() -> new AssertionError("No id landed on another segment"));
     }
-
-    // ---------------------------------------------------------------------------------------------------------
-    // several definitions, one id
-    // ---------------------------------------------------------------------------------------------------------
 
     /**
      * A business event published by the given workflow through the publish primitive: the start event's type, carrying
@@ -205,10 +182,6 @@ class NewInstanceCandidateRoutingTest {
         return eventMessage;
     }
 
-    // ---------------------------------------------------------------------------------------------------------
-    // a derivation that does not agree with itself
-    // ---------------------------------------------------------------------------------------------------------
-
     private static TrackingToken token(long position) {
         return new GlobalSequenceTrackingToken(position);
     }
@@ -223,7 +196,7 @@ class NewInstanceCandidateRoutingTest {
     @BeforeEach
     void setUp() {
         registry = new SimpleWorkflowConfigurationRegistry();
-        routing = new WorkflowEngineSequencingPolicy(registry);
+        routing = new WorkflowEngineSequencingPolicy();
         repository = new InMemoryWorkflowExecutionRepository();
         engine = new WorkflowEngine(registry,
                                     repository,
@@ -232,6 +205,19 @@ class NewInstanceCandidateRoutingTest {
                                     mock(UnitOfWorkFactory.class));
         checkpointingSupport = new WorkflowEngineCheckpointingSupport(engine, 0L);
         engine.setCheckpointingSupport(checkpointingSupport);
+    }
+
+    @Test
+    void anEventThatStartsOneWorkflowStillWakesAWaitingInstanceOnAnotherSegment() {
+        register("Alpha", "1.0.0", always(), event -> "alpha-1");
+        var waitingId = idOnAnotherSegmentThan("alpha-1");
+        var waiting = execution(waitingId);
+        repository.save(waitingId, () -> waiting);
+
+        deliver(startEvent());
+
+        assertThat(started).as("the event starts its one candidate exactly once").containsExactly("alpha-1");
+        verify(waiting, times(1)).onEvent(any(), any());
     }
 
     @Test
@@ -260,24 +246,6 @@ class NewInstanceCandidateRoutingTest {
     // ---------------------------------------------------------------------------------------------------------
     // several registered versions
     // ---------------------------------------------------------------------------------------------------------
-
-    @Test
-    void twoDefinitionsNamingTheSameIdStayTargetedRatherThanBroadcast() {
-        register("Alpha", "1.0.0", always(), event -> "shared-1");
-        register("Beta", "1.0.0", always(), event -> "shared-1");
-
-        var decision = routing.sequenceIdentifierFor(startEvent(), context(owningSegment("shared-1")));
-
-        assertThat(decision)
-                .as("""
-                            Routing decision for an event whose two definitions both name 'shared-1': %s. Expected the id \
-                            itself. The candidates are collected into a Set, so the duplicate collapses and a single owning \
-                            segment does exist. Broadcasting instead would still be correct in outcome, and an assertion that \
-                            only counted instances would not notice, but it would cost a delivery on every one of the %d \
-                            segments for an event that has one owner.""", decision, SEGMENT_COUNT)
-                .contains("shared-1");
-        assertThat(decision).isNotEqualTo(java.util.Optional.of(SequencingPolicy.BROADCAST));
-    }
 
     @Test
     void anEventNoDefinitionStartsOnIsBroadcastAndStillWakesAWaitingInstance() {
@@ -325,22 +293,6 @@ class NewInstanceCandidateRoutingTest {
                 .contains(SequencingPolicy.BROADCAST);
     }
 
-    @Test
-    void oneThrowingDefinitionDiscardsTheCandidatesOfItsHealthySiblingsToo() {
-        register("Alpha", "1.0.0", always(), event -> "alpha-1");
-        register("Beta", "1.0.0", always(), event -> {
-            throw new IllegalStateException("payload not converted yet");
-        });
-
-        assertThat(routing.sequenceIdentifierFor(startEvent(), context(SEGMENTS.getFirst())))
-                .as("""
-                            The catch surrounds the whole stream, so one definition that cannot derive its id discards the \
-                            candidates of every other definition on the same event and degrades it to a broadcast. Correct - \
-                            every ownership guard narrows it back to exactly-once - and cheap only while such events are \
-                            rare.""")
-                .contains(SequencingPolicy.BROADCAST);
-    }
-
     /**
      * An {@code idProperty} naming a field the event does not have makes {@code PayloadPropertyWorkflowIdProvider}
      * return {@code null}, on this event and on every later one of the same type. That is a misconfiguration, and the
@@ -364,8 +316,7 @@ class NewInstanceCandidateRoutingTest {
                 .isNull();
 
         assertThat(routing.sequenceIdentifierFor(startEvent(), context(segment)))
-                .as("a definition that derives no id contributes no candidate, and an event without a single "
-                            + "candidate is broadcast")
+                .as("every business event is broadcast")
                 .contains(SequencingPolicy.BROADCAST);
 
         assertThatCode(() -> engine.handle(startEvent(), context(segment)))
@@ -379,18 +330,9 @@ class NewInstanceCandidateRoutingTest {
     }
 
     @Test
-    void aDefinitionDerivingNoIdKeepsTheCandidateOfItsHealthySibling() {
+    void aDefinitionDerivingNoIdDoesNotStopItsHealthySiblingFromStarting() {
         register("Alpha", "1.0.0", always(), event -> "alpha-1");
         register("Beta", "1.0.0", always(), new PayloadPropertyWorkflowIdProvider("orderId")::apply);
-
-        assertThat(routing.sequenceIdentifierFor(startEvent(), context(SEGMENTS.getFirst())))
-                .as("""
-                            A definition that derives no id is dropped from the candidate set rather than collapsing it: the \
-                            collector's own rejection of nulls would discard 'alpha-1' too and broadcast an event that has \
-                            exactly one owner, on every event of this type. Contrast \
-                            oneThrowingDefinitionDiscardsTheCandidatesOfItsHealthySiblingsToo, where the derivation throws \
-                            and the whole stream is still lost.""")
-                .contains("alpha-1");
 
         SEGMENTS.forEach(candidate -> engine.handle(startEvent(), context(candidate)));
 
@@ -415,108 +357,6 @@ class NewInstanceCandidateRoutingTest {
                 .as("unsegmented there is no ownership to decide, so the guard still short-circuits; the stall this "
                             + "protects against is segment-specific")
                 .doesNotThrowAnyException();
-    }
-
-    /**
-     * The start condition and the {@code workflowIdProvider} of a definition are evaluated twice per event: once here
-     * while the event is sequenced, and again inside the engine's start path while it is handled. Nothing requires
-     * either to be a pure function of the event, and nothing compares the two answers.
-     * <p>
-     * A provider whose answer changes between the two therefore aims the event at the segment owning the first id and
-     * offers it, on that segment alone, an instance the segment does not own. The ownership guard rejects it, correctly
-     * from its own point of view, and the event is gone: no instance, no failed step, no error, and only a
-     * {@code DEBUG} line from the guard. A provider reading a clock, an RNG, a database sequence or falling back to
-     * {@code UUID.randomUUID()} for an event without an id is enough; the counter below only makes the disagreement
-     * observable.
-     */
-    @Test
-    void anImpureWorkflowIdProviderRoutesToOneSegmentAndIsRejectedByIt_asExpectedGap() {
-        var ids = twoIdsOnDifferentSegments();
-        var derived = new ArrayList<String>();
-        register("Alpha", "1.0.0", always(), event -> {
-            var id = ids.get(Math.min(derived.size(), ids.size() - 1));
-            derived.add(id);
-            return id;
-        });
-
-        // Sequencing derives the first id, so the processor delivers this event to the segment owning that id only.
-        var routed = routing.sequenceIdentifierFor(startEvent(), context(SEGMENTS.getFirst())).orElseThrow();
-        assertThat(routed).as("the routing decision is taken on the first answer the provider gives")
-                          .isEqualTo(ids.getFirst());
-        var deliveredTo = owningSegment((String) routed);
-
-        engine.handle(startEvent(), context(deliveredTo));
-
-        assertThat(derived).as("the derivation ran twice for one event, and disagreed with itself")
-                           .containsExactly(ids.getFirst(), ids.getLast());
-        assertThat(owningSegment(ids.getLast()).getSegmentId())
-                .as("precondition: the second answer is owned by another segment, which is the whole hazard")
-                .isNotEqualTo(deliveredTo.getSegmentId());
-        assertThat(started)
-                .as("""
-                            Instances created by the delivery: %s. The event was routed by '%s' to segment %d and the start \
-                            path then asked for '%s', which segment %d does not own, so the ownership guard skipped it. No \
-                            other segment is offered this event, so the start is lost outright - the outcome a purity \
-                            requirement stated nowhere buys.""",
-                    started, ids.getFirst(), deliveredTo.getSegmentId(), ids.getLast(),
-                    deliveredTo.getSegmentId())
-                .isEmpty();
-    }
-
-    /**
-     * The same disagreement in the start condition rather than the id: true while the event is sequenced, false while
-     * it is handled. The event is aimed at the candidate's owner and then no definition claims it there, so it is lost
-     * in the same silence.
-     */
-    @Test
-    void aStartConditionThatStopsMatchingAfterSequencingLosesTheEvent_asExpectedGap() {
-        var evaluations = new AtomicInteger();
-        register("Alpha", "1.0.0", (event, pc) -> evaluations.getAndIncrement() == 0, event -> "alpha-1");
-
-        var routed = routing.sequenceIdentifierFor(startEvent(), context(SEGMENTS.getFirst())).orElseThrow();
-        assertThat(routed).isEqualTo("alpha-1");
-
-        engine.handle(startEvent(), context(owningSegment("alpha-1")));
-
-        assertThat(evaluations).as("the start condition ran twice for one event: once to route it, once to act on it")
-                               .hasValue(2);
-        assertThat(started).as("a start condition that narrows between the two evaluations loses the event, because "
-                                       + "the routing has already narrowed the delivery to one segment")
-                           .isEmpty();
-    }
-
-    /**
-     * The precise negative of the two above, and the reason this is a purity requirement rather than an ordering bug: a
-     * disagreement in the other direction is harmless. A start condition that does not match while the event is
-     * sequenced contributes no candidate, so the event is broadcast to every segment, and the definition that has
-     * changed its mind by the time the event is handled still finds its owner among them. Only a derivation that
-     * <em>narrows</em> after sequencing loses work.
-     */
-    @Test
-    void aStartConditionThatOnlyStartsMatchingAfterSequencingStillStarts() {
-        var evaluations = new AtomicInteger();
-        register("Alpha", "1.0.0", (event, pc) -> evaluations.getAndIncrement() > 0, event -> "alpha-1");
-
-        assertThat(routing.sequenceIdentifierFor(startEvent(), context(SEGMENTS.getFirst())))
-                .as("no candidate at sequencing time, so the event goes to every segment")
-                .contains(SequencingPolicy.BROADCAST);
-
-        SEGMENTS.forEach(segment -> engine.handle(startEvent(), context(segment)));
-
-        assertThat(started).as("the broadcast reaches the owner, which is why widening after sequencing is safe")
-                           .containsExactly("alpha-1");
-    }
-
-    @Test
-    void onlyTheHighestRegisteredVersionOfADefinitionContributesACandidate() {
-        register("Alpha", "1.0.0", always(), event -> "alpha-v1");
-        register("Alpha", "2.0.0", always(), event -> "alpha-v2");
-
-        assertThat(routing.sequenceIdentifierFor(startEvent(), context(SEGMENTS.getFirst())))
-                .as("""
-                            Routing must see the single candidate the start path sees. Counting the superseded v1 as a second \
-                            candidate would broadcast an event that has exactly one owner, on every event of this type.""")
-                .contains("alpha-v2");
     }
 
     @Test
@@ -598,6 +438,18 @@ class NewInstanceCandidateRoutingTest {
                 return START_EVENT;
             }
         }, configuration);
+    }
+
+    /**
+     * Hands the event to the segments the processor would: every segment for a broadcast, else only the segment that
+     * owns the sequence identifier.
+     */
+    private void deliver(EventMessage event) {
+        var sequenceIdentifier = routing.sequenceIdentifierFor(event, context(SEGMENTS.getFirst())).orElseThrow();
+        SEGMENTS.stream()
+                .filter(segment -> sequenceIdentifier == SequencingPolicy.BROADCAST
+                        || WorkflowSegmentOwnership.ownedBy(segment, (String) sequenceIdentifier))
+                .forEach(segment -> engine.handle(event, context(segment)));
     }
 
     private ProcessingContext context(Segment segment) {

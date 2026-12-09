@@ -119,7 +119,7 @@ public class WorkflowEngine implements
         this.workflowStore = requireNonNull(workflowStore, "The WorkflowStore must not be null.");
         this.unitOfWorkFactory = requireNonNull(unitOfWorkFactory, "The UnitOfWorkFactory must not be null.");
         this.waitIndex = new WaitAssociationIndex(this::tracksWaitsOf);
-        this.segmentedRouting = new WorkflowEngineSequencingPolicy(workflowConfigurationRegistry);
+        this.segmentedRouting = new WorkflowEngineSequencingPolicy();
         EntitlementManager.INSTANCE.registerAddon(WorkflowAxoniqAddon.class);
     }
 
