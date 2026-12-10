@@ -8,7 +8,7 @@ This page covers what is specific to MongoDB.
 
 Note that the `MongoSequencedDeadLetterQueue` is part of Axoniq Framework and requires a xref:axoniq-platform-reference:ROOT:licensing/index.adoc[license] for production use.
 
-The queue is in the optional `axoniq-dead-letter` module, which you need to add next to `axoniq-mongo`.
+The queue requires the optional `axoniq-dead-letter` module, which you need to add next to `axoniq-mongo`.
 
 == Stored documents
 
