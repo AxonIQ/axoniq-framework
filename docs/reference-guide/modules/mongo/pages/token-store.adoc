@@ -9,7 +9,7 @@ For what a token store does in general, and how streaming processors claim token
 This page describes what is specific to the `MongoTokenStore`.
 
 If your application stores its projections in MongoDB, we strongly recommend using the `MongoTokenStore`.
-It stores a token in the same MongoDB transaction as the projection update of the events that token covers, so both are applied or discarded in one go, which gives you exactly-once processing semantics for your projections.
+It stores a token in the same MongoDB transaction as the projection update of the events that token covers, so both are applied or discarded in one go, which gives you exactly once processing semantics for your projections.
 It also keeps the tokens next to the projections they track, so you neither need a separate relational database just for tokens, nor a second storage system to operate, secure and back up.
 See <<Transactions>> for how to write your projections in that transaction.
 

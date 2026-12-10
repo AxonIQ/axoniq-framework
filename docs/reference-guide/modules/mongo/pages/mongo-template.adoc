@@ -1,11 +1,11 @@
 [.axoniq-feature]
-= MongoDB setup
+= MongoDB Setup
 :navtitle: MongoDB setup
 
 The Axoniq MongoDB module needs two things: the collections that hold its documents, and the MongoDB transactions its operations run in.
 This page covers the `MongoTemplate` that provides the collections and its configuration, the transaction components that the module provides for MongoDB, how those interact, and what to keep in mind when you mix MongoDB with relational components.
 
-== The MongoTemplate
+== The `MongoTemplate`
 
 The `MongoTemplate` is the single point through which the xref:mongo:token-store.adoc[`MongoTokenStore`] and the xref:mongo:dead-letter-queue.adoc[`MongoSequencedDeadLetterQueue`] reach MongoDB.
 It does not execute any operations itself.

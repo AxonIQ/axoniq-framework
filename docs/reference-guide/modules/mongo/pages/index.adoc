@@ -1,5 +1,5 @@
 [.axoniq-feature]
-= Mongo support module
+= Mongo Support Module
 :navtitle: Mongo support module
 
 The Axoniq MongoDB module stores the state of Axoniq Framework components in link:https://www.mongodb.com/[MongoDB].
