@@ -8,6 +8,7 @@
 package io.axoniq.framework.springboot.autoconfig;
 
 import io.axoniq.framework.springboot.WorkflowProperties;
+import io.axoniq.framework.workflow.index.inmemory.InMemoryWorkflowIndex;
 import io.axoniq.framework.workflow.index.jdbc.JdbcWorkflowIndex;
 import io.axoniq.framework.workflow.index.jdbc.JdbcWorkflowIndexConfiguration;
 import io.axoniq.framework.workflow.index.jdbc.WorkflowIndexSchema;
@@ -16,6 +17,7 @@ import io.axoniq.framework.workflow.runtime.execution.WorkflowIndex;
 import org.axonframework.conversion.GeneralConverter;
 import org.axonframework.messaging.core.unitofwork.transaction.jdbc.JdbcTransactionalExecutorProvider;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.TokenStore;
+import org.axonframework.messaging.eventhandling.processing.streaming.token.store.inmemory.InMemoryTokenStore;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.jdbc.JdbcTokenStore;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -34,7 +36,8 @@ import javax.sql.DataSource;
  * It runs after the {@link JpaWorkflowIndexAutoConfiguration}, so the JPA index wins when both apply, unless the token
  * store is a {@link JdbcTokenStore}. Set {@code axon.workflow.index.enabled=false} to turn it off, or declare your own
  * {@link WorkflowIndex} bean to replace it. The tables are not created: create them with
- * {@link JdbcWorkflowIndex#createSchema}, or with the migration tool of the application.
+ * {@link JdbcWorkflowIndex#createSchema}, or with the migration tool of the application. An {@link InMemoryTokenStore}
+ * bean gets an {@link InMemoryWorkflowIndex}, as its tokens start over after a restart.
  *
  * @author Stefan Dragisic
  * @since 5.5.0
@@ -72,7 +75,8 @@ public class JdbcWorkflowIndexAutoConfiguration {
      * @param workflowProperties the {@link WorkflowProperties} holding the workflow index settings
      * @param tokenStore         the token store, used when {@code axon.workflow.index.stores-with-token} is not set
      * @param schema             the table and column names of the index
-     * @return a {@link WorkflowIndex} backed by JDBC
+     * @return a {@link WorkflowIndex} backed by JDBC, or an {@link InMemoryWorkflowIndex} when the token store is an
+     * {@link InMemoryTokenStore}
      */
     @Bean
     @ConditionalOnMissingBean
@@ -82,6 +86,10 @@ public class JdbcWorkflowIndexAutoConfiguration {
                                            WorkflowProperties workflowProperties,
                                            ObjectProvider<TokenStore> tokenStore,
                                            WorkflowIndexSchema schema) {
+        if (tokenStore.getIfAvailable() instanceof InMemoryTokenStore) {
+            // Tokens in memory start over after a restart, so the rows have to as well.
+            return new InMemoryWorkflowIndex();
+        }
         Boolean configured = workflowProperties.getIndex().getStoresWithToken();
         // Not set: only a JDBC token store shares the transaction the index writes in.
         boolean storesWithToken = configured != null

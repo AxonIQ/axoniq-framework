@@ -441,16 +441,36 @@ final class WorkflowEngineIndexSupport {
         if (!pendingChanges.initializes()) {
             return CompletableFuture.completedFuture(null);
         }
-        return index.initialize(module, Set.copyOf(runningWorkflowIds), waits).handle((initialized, failure) -> {
-            if (failure != null) {
-                // The rows of this segment are still stored with the next token. A later claim initializes again.
-                logger.warn("Could not initialize the workflow index for module [{}].", module, failure);
-            } else {
-                logger.debug("Initialized the workflow index for module [{}] with {} running workflow(s).",
-                             module, runningWorkflowIds.size());
-            }
-            return null;
-        });
+        return index.initialize(module, Set.copyOf(runningWorkflowIds), waits)
+                    .handle((initialized, failure) -> {
+                        if (failure == null) {
+                            logger.debug("Initialized the workflow index for module [{}] with {} running "
+                                                 + "workflow(s).", module, runningWorkflowIds.size());
+                            return CompletableFuture.<Void>completedFuture(null);
+                        }
+                        return logFailedInitialization(segment, failure);
+                    })
+                    .thenCompose(logged -> logged);
+    }
+
+    /**
+     * Logs a failed initialization at debug level when the module is initialized anyway, as when the claims of two
+     * nodes initialize it at the same time, and as a warning otherwise.
+     */
+    private CompletableFuture<Void> logFailedInitialization(Segment segment, Throwable failure) {
+        return index.load(module, segment, null)
+                    .thenApply(Optional::isPresent)
+                    .exceptionally(loadFailure -> false)
+                    .thenAccept(initialized -> {
+                        if (initialized) {
+                            logger.debug("Another claim initialized the workflow index for module [{}] at the "
+                                                 + "same time.", module);
+                        } else {
+                            // The rows of this segment are still stored with the next token. A later claim
+                            // initializes again.
+                            logger.warn("Could not initialize the workflow index for module [{}].", module, failure);
+                        }
+                    });
     }
 
     void clear() {
@@ -708,15 +728,11 @@ final class WorkflowEngineIndexSupport {
 
         private ClaimedRows rows(boolean adoptHibernated) {
             var hibernated = new HashMap<String, HibernatedWorkflows.HibernatedWorkflow>();
-            if (adoptHibernated && !wakesAt.isEmpty()) {
-                var openWaits = new HashMap<String, Set<String>>();
-                waits.keySet().forEach(key -> openWaits.computeIfAbsent(key.workflowId(), id -> new HashSet<>())
-                                                       .add(key.stepName()));
+            if (adoptHibernated) {
+                // A wake time stored with the token holds while the workflow runs and the tail does not touch it.
                 wakesAt.forEach((workflowId, wakes) -> {
                     if (running.contains(workflowId) && !touched.contains(workflowId)) {
-                        hibernated.put(workflowId, new HibernatedWorkflows.HibernatedWorkflow(
-                                openWaits.getOrDefault(workflowId, Set.of()), wakes
-                        ));
+                        hibernated.put(workflowId, new HibernatedWorkflows.HibernatedWorkflow(wakes));
                     }
                 });
             }

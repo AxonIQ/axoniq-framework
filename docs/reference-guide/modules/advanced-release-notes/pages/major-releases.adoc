@@ -18,13 +18,21 @@ To keep it off, set `axon.workflow.index.enabled=false`.
 
 The workflow index is built once, by the first segment claim after the upgrade, from the events.
 Every node that runs a workflow module must run with the workflow index, so a rolling upgrade from a version without it is not supported: stop every node of the old version first.
-Resetting the tokens of the workflow processor means emptying the tables of the workflow index too, its initialization included.
+Its four tables are `WorkflowIndexEntry`, `WorkflowIndexWaitEntry`, `WorkflowIndexInitialization` and `WorkflowIndexSegmentEntry`, or `workflow_index_entry` and so on under the naming strategy of Spring Boot.
+Turning the workflow index off and on again means emptying these tables, its initialization included.
+Otherwise every workflow started while it was off misses its awaited events and its timeout.
+The workflow processor refuses a token reset.
+To build the workflow index again, stop every node, delete the rows of the workflow module from the four tables, and start again: the first segment claim builds it from the events.
 Use the JPA or the JDBC workflow index in production: the in-memory one builds its rows again on every start.
 
-The workflow engine no longer snapshots the list of running workflows and the list of open waits, as the workflow index replaces them.
+The workflow engine no longer snapshots the list of running workflows, as the workflow index replaces it.
 It neither takes nor reads such snapshots, and ignores the ones that exist.
-`WorkflowSnapshotConfiguration.runningWorkflows`, `WorkflowSnapshotConfiguration.waitAssociations`, their policy constants in `WorkflowConfigurationDefaults`, and the Spring Boot properties `axon.workflow.snapshots.running-workflows.*` and `axon.workflow.snapshots.wait-associations.*` are deprecated and have no effect.
+Without a workflow index, a segment claim reads the whole list of running workflows from the events.
+`WorkflowSnapshotConfiguration.runningWorkflows`, its policy constant in `WorkflowConfigurationDefaults` and the Spring Boot property `axon.workflow.snapshots.running-workflows.*` are deprecated and have no effect.
 The snapshot of the state of each workflow instance stays.
+
+`findMany(...).requestStepCancellation(...)` of the workflow manager answers `true` only when it recorded a step cancellation, as `findOne(...)` does.
+It answers `false` for an unknown step or a step that is cancelled already, even when a live workflow matched.
 
 [#release_5_4]
 == Release 5.4

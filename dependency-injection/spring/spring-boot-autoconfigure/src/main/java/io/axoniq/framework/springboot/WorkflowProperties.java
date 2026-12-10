@@ -317,7 +317,6 @@ public class WorkflowProperties {
         private boolean enabled = false;
         private final SnapshotPolicyProperties runningWorkflows = new SnapshotPolicyProperties();
         private final SnapshotPolicyProperties workflowState = new SnapshotPolicyProperties();
-        private final SnapshotPolicyProperties waitAssociations = new SnapshotPolicyProperties();
 
         /**
          * Returns whether snapshots are taken.
@@ -342,7 +341,8 @@ public class WorkflowProperties {
          * {@code axon.workflow.snapshots.running-workflows} prefix. They have no effect.
          *
          * @return the snapshot properties of the running-workflow list
-         * @deprecated the running-workflow list is no longer snapshotted; the workflow index replaces it
+         * @deprecated the running-workflow list is not snapshotted. Without a workflow index, a segment claim reads
+         * the whole running-workflow list from the event store; keep {@code axon.workflow.index.enabled} on to avoid that
          */
         @Deprecated(forRemoval = true, since = "5.5.0")
         @DeprecatedConfigurationProperty(reason = "The running-workflow list is no longer snapshotted.",
@@ -359,19 +359,6 @@ public class WorkflowProperties {
          */
         public SnapshotPolicyProperties getWorkflowState() {
             return workflowState;
-        }
-
-        /**
-         * The snapshot properties of the open-wait list, under the
-         * {@code axon.workflow.snapshots.wait-associations} prefix. They have no effect.
-         *
-         * @return the snapshot properties of the open-wait list
-         * @deprecated the open-wait list is no longer snapshotted; the workflow index replaces it
-         */
-        @Deprecated(forRemoval = true, since = "5.5.0")
-        @DeprecatedConfigurationProperty(reason = "The open-wait list is no longer snapshotted.", since = "5.5.0")
-        public SnapshotPolicyProperties getWaitAssociations() {
-            return waitAssociations;
         }
     }
 

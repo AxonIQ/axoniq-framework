@@ -8,7 +8,8 @@
 package io.axoniq.framework.workflow.index.jdbc;
 
 /**
- * A {@link WorkflowIndexTableFactory} for PostgreSQL, which has no {@code VARBINARY} type.
+ * A {@link WorkflowIndexTableFactory} for PostgreSQL, which has no {@code VARBINARY} type. Its statements skip the
+ * tables and indexes that exist, so creating the schema again changes nothing.
  *
  * @author Stefan Dragisic
  * @since 5.5.0
@@ -25,6 +26,11 @@ public class PostgresWorkflowIndexTableFactory extends GenericWorkflowIndexTable
      */
     protected PostgresWorkflowIndexTableFactory() {
         super();
+    }
+
+    @Override
+    protected String createIndex() {
+        return "CREATE INDEX IF NOT EXISTS ";
     }
 
     @Override

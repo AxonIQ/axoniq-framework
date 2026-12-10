@@ -312,7 +312,7 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
      *
      * @param workflowId the identifier of the workflow
      * @param segment    the claimed segment that owns it
-     * @param workflow   the hibernated workflow, whose open waits the caller found unchanged
+     * @param workflow   the hibernated workflow, as its row recorded it
      * @param claim      the claim {@link #claiming(Segment)} returned
      * @return {@code false}, so the claim restores the workflow, when hibernation stopped, the segment was released
      * since the claim started, or the workflow is already known here

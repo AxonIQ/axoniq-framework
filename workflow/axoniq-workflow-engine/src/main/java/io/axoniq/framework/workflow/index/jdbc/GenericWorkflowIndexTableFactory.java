@@ -62,13 +62,23 @@ public class GenericWorkflowIndexTableFactory implements WorkflowIndexTableFacto
                                    + schema.segmentPositionColumn() + " BIGINT NOT NULL,\n"
                                    + "PRIMARY KEY (" + schema.workflowModuleColumn() + ","
                                    + schema.segmentFromColumn() + "," + schema.segmentToColumn() + ")\n)");
-        statement.addBatch("CREATE INDEX " + schema.workflowTable() + "_segment ON " + schema.workflowTable()
+        statement.addBatch(createIndex() + schema.workflowTable() + "_segment ON " + schema.workflowTable()
                                    + " (" + schema.workflowModuleColumn() + "," + schema.segmentKeyColumn() + ")");
-        statement.addBatch("CREATE INDEX " + schema.waitTable() + "_segment ON " + schema.waitTable()
+        statement.addBatch(createIndex() + schema.waitTable() + "_segment ON " + schema.waitTable()
                                    + " (" + schema.workflowModuleColumn() + "," + schema.segmentKeyColumn() + ")");
-        statement.addBatch("CREATE INDEX " + schema.waitTable() + "_workflow ON " + schema.waitTable()
+        statement.addBatch(createIndex() + schema.waitTable() + "_workflow ON " + schema.waitTable()
                                    + " (" + schema.workflowModuleColumn() + "," + schema.workflowIdColumn() + ")");
         return statement;
+    }
+
+    /**
+     * Returns the start of each {@code CREATE INDEX} statement, up to the index name. Defaults to
+     * {@code CREATE INDEX }, which fails when the index exists, so the tables are created once.
+     *
+     * @return the start of each {@code CREATE INDEX} statement, ending with a space
+     */
+    protected String createIndex() {
+        return "CREATE INDEX ";
     }
 
     /**

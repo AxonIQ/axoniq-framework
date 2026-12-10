@@ -102,7 +102,7 @@ sealed interface WorkflowEngineHibernation
 
     /**
      * Keeps the given workflow of a claimed segment hibernated instead of restoring it. Its row in the
-     * {@link WorkflowIndex} carries a wake time, and its open waits did not change since it hibernated.
+     * {@link WorkflowIndex} carries a wake time stored with the token, and no event of it follows that token.
      *
      * @param workflowId the identifier of the workflow
      * @param segment    the claimed segment that owns it

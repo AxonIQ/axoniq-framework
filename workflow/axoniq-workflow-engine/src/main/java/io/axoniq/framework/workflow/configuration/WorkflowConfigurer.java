@@ -144,8 +144,18 @@ public class WorkflowConfigurer implements ApplicationConfigurer {
      * <p>
      * Example usage:
      * <pre>{@code
-     * WorkflowConfigurer.create().registerWorkflowIndex(config -> new InMemoryWorkflowIndex());
+     * WorkflowConfigurer.create()
+     *                   .registerWorkflowIndex(config -> new JpaWorkflowIndex(
+     *                           new JpaTransactionalExecutorProvider(entityManagerFactory),
+     *                           config.getComponent(Converter.class),
+     *                           JpaWorkflowIndexConfiguration.DEFAULT
+     *                   ));
      * }</pre>
+     * <p>
+     * An {@link io.axoniq.framework.workflow.index.inmemory.InMemoryWorkflowIndex} only fits a single node whose tokens
+     * are in an
+     * {@link org.axonframework.messaging.eventhandling.processing.streaming.token.store.inmemory.InMemoryTokenStore},
+     * and a workflow module refuses any other combination.
      *
      * @param indexBuilder builds the {@link WorkflowIndex} from the configuration
      * @return this configurer, for a fluent API

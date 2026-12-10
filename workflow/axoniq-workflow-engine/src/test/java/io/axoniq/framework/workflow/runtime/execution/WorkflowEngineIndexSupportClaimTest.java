@@ -12,12 +12,18 @@ import io.axoniq.framework.workflow.dsl.api.WorkflowStatus;
 import io.axoniq.framework.workflow.index.inmemory.InMemoryWorkflowIndex;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowStarted;
 import io.axoniq.framework.workflow.runtime.util.MetadataUtils;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.test.appender.ListAppender;
 import org.axonframework.eventsourcing.eventstore.EventStore;
 import org.axonframework.eventsourcing.eventstore.StorageEngineBackedEventStore;
 import org.axonframework.eventsourcing.eventstore.inmemory.InMemoryEventStorageEngine;
 import org.axonframework.messaging.core.ApplicationContext;
 import org.axonframework.messaging.core.MessageType;
 import org.axonframework.messaging.core.QualifiedName;
+import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.core.unitofwork.SimpleUnitOfWorkFactory;
 import org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory;
 import org.axonframework.messaging.eventhandling.EventMessage;
@@ -29,20 +35,23 @@ import org.axonframework.messaging.eventhandling.processing.streaming.token.Glob
 import org.axonframework.messaging.eventhandling.processing.streaming.token.MergedTrackingToken;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.ReplayToken;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.TrackingToken;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.*;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Tests that a claim through the {@link WorkflowEngineIndexSupport} applies the lifecycle events after the claimed
- * token to the rows of the segment.
+ * token to the rows of the segment, and how it reports a failed initialization of the module.
  *
  * @author Mateusz Nowak
  */
@@ -170,6 +179,77 @@ class WorkflowEngineIndexSupportClaimTest {
         );
     }
 
+    @Nested
+    class FailedInitialization {
+
+        @Test
+        void logsNoWarningWhenAnotherClaimInitializedTheModuleAtTheSameTime() {
+            // given: the claim of another node initializes the module while this claim initializes it too
+            var support = new WorkflowEngineIndexSupport(new FailingInitialization(index, true),
+                                                         MODULE,
+                                                         unitOfWorkFactory,
+                                                         workflowId -> true);
+            claimUninitialized(support);
+
+            // when
+            var warnings = warningsWhile(() -> support.sourced(Segment.ROOT_SEGMENT, Set.of("order-1"), List.of())
+                                                      .orTimeout(5, TimeUnit.SECONDS)
+                                                      .join());
+
+            // then: the module is initialized, so the failure is no reason for a warning
+            assertThat(index.load(MODULE, Segment.ROOT_SEGMENT, null).orTimeout(5, TimeUnit.SECONDS).join())
+                    .hasValueSatisfying(rows -> assertThat(rows.runningWorkflowIds()).containsExactly("order-1"));
+            assertThat(warnings).isEmpty();
+        }
+
+        @Test
+        void logsAWarningWhenTheModuleStaysUninitialized() {
+            // given
+            var support = new WorkflowEngineIndexSupport(new FailingInitialization(index, false),
+                                                         MODULE,
+                                                         unitOfWorkFactory,
+                                                         workflowId -> true);
+            claimUninitialized(support);
+
+            // when
+            var warnings = warningsWhile(() -> support.sourced(Segment.ROOT_SEGMENT, Set.of("order-1"), List.of())
+                                                      .orTimeout(5, TimeUnit.SECONDS)
+                                                      .join());
+
+            // then
+            assertThat(index.load(MODULE, Segment.ROOT_SEGMENT, null).orTimeout(5, TimeUnit.SECONDS).join())
+                    .isEmpty();
+            assertThat(warnings).hasSize(1);
+        }
+
+        private void claimUninitialized(WorkflowEngineIndexSupport support) {
+            var claimed = unitOfWorkFactory.create()
+                                           .executeWithResult(context -> support.claim(Segment.ROOT_SEGMENT,
+                                                                                       null,
+                                                                                       context))
+                                           .orTimeout(5, TimeUnit.SECONDS)
+                                           .join();
+            assertThat(claimed).isEmpty();
+        }
+
+        private List<LogEvent> warningsWhile(Runnable action) {
+            var logger = (Logger) LogManager.getLogger(WorkflowEngineIndexSupport.class);
+            var appender = new ListAppender("WorkflowEngineIndexSupportClaimTest");
+            appender.start();
+            logger.addAppender(appender);
+            try {
+                action.run();
+                return appender.getEvents()
+                               .stream()
+                               .filter(event -> event.getLevel().isMoreSpecificThan(Level.WARN))
+                               .toList();
+            } finally {
+                logger.removeAppender(appender);
+                appender.stop();
+            }
+        }
+    }
+
     private Optional<WorkflowEngineIndexSupport.ClaimedRows> claimWith(TrackingToken token) {
         return unitOfWorkFactory.create()
                                 .executeWithResult(context -> testSubject.claim(Segment.ROOT_SEGMENT, token, context))
@@ -199,6 +279,52 @@ class WorkflowEngineIndexSupportClaimTest {
                 return (C) eventStore;
             }
             throw new IllegalArgumentException("No component of type " + type);
+        }
+    }
+
+    /**
+     * An index whose initialization fails, as on a duplicate key. When {@code initializedElsewhere}, the delegate is
+     * initialized first, as by the claim of another node.
+     */
+    private record FailingInitialization(WorkflowIndex delegate, boolean initializedElsewhere)
+            implements WorkflowIndex {
+
+        @Override
+        public CompletableFuture<Optional<WorkflowIndexRows>> load(String module,
+                                                                   Segment segment,
+                                                                   @Nullable ProcessingContext context) {
+            return delegate.load(module, segment, context);
+        }
+
+        @Override
+        public CompletableFuture<Optional<WorkflowIndexRows>> loadWorkflows(String module,
+                                                                            Collection<String> workflowIds,
+                                                                            @Nullable ProcessingContext context) {
+            return delegate.loadWorkflows(module, workflowIds, context);
+        }
+
+        @Override
+        public CompletableFuture<Void> store(String module,
+                                             WorkflowIndexChanges changes,
+                                             @Nullable ProcessingContext context) {
+            return delegate.store(module, changes, context);
+        }
+
+        @Override
+        public CompletableFuture<Void> initialize(String module,
+                                                  Set<String> runningWorkflowIds,
+                                                  Collection<WaitAssociation> waits) {
+            var initialized = initializedElsewhere
+                    ? delegate.initialize(module, runningWorkflowIds, waits)
+                    : CompletableFuture.<Void>completedFuture(null);
+            return initialized.thenCompose(ignored -> CompletableFuture.failedFuture(
+                    new IllegalStateException("Duplicate key for module " + module)
+            ));
+        }
+
+        @Override
+        public boolean storesWithToken() {
+            return delegate.storesWithToken();
         }
     }
 }

@@ -33,7 +33,6 @@ public class WorkflowSnapshotConfiguration {
     private boolean enabled = false;
     private SnapshotPolicy runningWorkflows = SnapshotPolicy.afterEvents(50);
     private SnapshotPolicy workflowState = SnapshotPolicy.afterEvents(50);
-    private SnapshotPolicy waitAssociations = SnapshotPolicy.afterEvents(50);
 
     /**
      * Enables or disables snapshots. Defaults to {@code false}.
@@ -51,7 +50,9 @@ public class WorkflowSnapshotConfiguration {
      *
      * @param runningWorkflows the {@link SnapshotPolicy} of the running-workflow list
      * @return this configuration, for a fluent API
-     * @deprecated the running-workflow list is no longer snapshotted; the workflow index replaces it
+     * @deprecated the running-workflow list is not snapshotted. Without a workflow index, a segment claim reads the
+     * whole running-workflow list from the event store; register one through
+     * {@link WorkflowConfigurer#registerWorkflowIndex} to avoid that
      */
     @Deprecated(forRemoval = true, since = "5.5.0")
     public WorkflowSnapshotConfiguration runningWorkflows(SnapshotPolicy runningWorkflows) {
@@ -72,20 +73,6 @@ public class WorkflowSnapshotConfiguration {
     }
 
     /**
-     * Sets the {@link SnapshotPolicy} of the open-wait list, which has no effect.
-     *
-     * @param waitAssociations the {@link SnapshotPolicy} of the open-wait list
-     * @return this configuration, for a fluent API
-     * @since 5.5.0
-     * @deprecated the open-wait list is no longer snapshotted; the workflow index replaces it
-     */
-    @Deprecated(forRemoval = true, since = "5.5.0")
-    public WorkflowSnapshotConfiguration waitAssociations(SnapshotPolicy waitAssociations) {
-        this.waitAssociations = requireNonNull(waitAssociations, "The SnapshotPolicy must not be null.");
-        return this;
-    }
-
-    /**
      * Returns whether snapshots are taken.
      *
      * @return {@code true} if snapshots are taken, {@code false} otherwise
@@ -98,7 +85,9 @@ public class WorkflowSnapshotConfiguration {
      * Returns the {@link SnapshotPolicy} of the running-workflow list, which the engine does not use.
      *
      * @return the {@link SnapshotPolicy} of the running-workflow list
-     * @deprecated the running-workflow list is no longer snapshotted; the workflow index replaces it
+     * @deprecated the running-workflow list is not snapshotted. Without a workflow index, a segment claim reads the
+     * whole running-workflow list from the event store; register one through
+     * {@link WorkflowConfigurer#registerWorkflowIndex} to avoid that
      */
     @Deprecated(forRemoval = true, since = "5.5.0")
     public SnapshotPolicy runningWorkflows() {
@@ -112,17 +101,5 @@ public class WorkflowSnapshotConfiguration {
      */
     public SnapshotPolicy workflowState() {
         return workflowState;
-    }
-
-    /**
-     * Returns the {@link SnapshotPolicy} of the open-wait list, which the engine does not use.
-     *
-     * @return the {@link SnapshotPolicy} of the open-wait list
-     * @since 5.5.0
-     * @deprecated the open-wait list is no longer snapshotted; the workflow index replaces it
-     */
-    @Deprecated(forRemoval = true, since = "5.5.0")
-    public SnapshotPolicy waitAssociations() {
-        return waitAssociations;
     }
 }

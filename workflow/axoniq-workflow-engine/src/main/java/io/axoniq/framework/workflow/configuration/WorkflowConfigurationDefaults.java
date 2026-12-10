@@ -83,13 +83,6 @@ public class WorkflowConfigurationDefaults implements ConfigurationEnhancer {
      */
     public static final String WORKFLOW_STATE_SNAPSHOT_POLICY = "WorkflowStateSnapshotPolicy";
     /**
-     * Name of the {@link SnapshotPolicy} component of the open-wait list.
-     *
-     * @deprecated the open-wait list is no longer snapshotted, so a component under this name is ignored
-     */
-    @Deprecated(forRemoval = true, since = "5.5.0")
-    public static final String WAIT_ASSOCIATIONS_SNAPSHOT_POLICY = "WaitAssociationsSnapshotPolicy";
-    /**
      * Order for this enhancer.
      * <p>
      * Enhancer math: register the tag-resolver decorator before event sourcing creates the event store.

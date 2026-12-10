@@ -48,6 +48,7 @@ import static io.axoniq.framework.workflow.dsl.api.EventAssociationsUtils.equals
 import static io.axoniq.framework.workflow.dsl.api.EventAssociationsUtils.payloadProperty;
 import static io.axoniq.framework.workflow.runtime.association.Associations.associate;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.awaitility.Awaitility.await;
 
 /**
@@ -84,6 +85,19 @@ class JdbcWorkflowIndexAutoConfigurationIT {
     @AfterAll
     static void stopDatabase() {
         postgres.stop();
+    }
+
+    @Test
+    void createsThePostgresSchemaAgainWithoutFailing() throws SQLException {
+        // given the tables and indexes created before all tests
+        // when
+        try (var connection = connection();
+             var indexTables = PostgresWorkflowIndexTableFactory.INSTANCE.createTableStatement(
+                     connection, WorkflowIndexSchema.defaultSchema()
+             )) {
+            // then
+            assertThatCode(indexTables::executeBatch).doesNotThrowAnyException();
+        }
     }
 
     @Test

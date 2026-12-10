@@ -521,9 +521,6 @@ The history processor uses the same properties under `axon.workflow.history.*`.
 |`50`
 |Deprecated, has no effect: the list of running workflows is not snapshotted.
 
-|`wait-associations.after-events`
-|`50`
-|Deprecated, has no effect: the list of open waits is not snapshotted.
 |===
 
 The <<workflow-index,workflow index>> is configured with `axon.workflow.index.*` properties.
@@ -543,6 +540,7 @@ The <<workflow-index,workflow index>> is configured with `axon.workflow.index.*`
 
 The workflow index follows the type of the token store:
 
+. An `InMemoryTokenStore` bean gets an `InMemoryWorkflowIndex`, as its tokens start over after a restart.
 . A `JdbcTokenStore` bean gets a `JdbcWorkflowIndex` on the `DataSource` of the application.
 . Otherwise, an application with an `EntityManagerFactory` gets a `JpaWorkflowIndex`, with its four entities in the persistence unit.
 . Otherwise, an application with a `DataSource` gets a `JdbcWorkflowIndex`.

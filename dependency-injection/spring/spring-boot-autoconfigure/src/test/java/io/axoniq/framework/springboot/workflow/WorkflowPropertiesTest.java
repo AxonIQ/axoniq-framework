@@ -123,7 +123,6 @@ class WorkflowPropertiesTest {
                 assertThat(snapshots.isEnabled()).isFalse();
                 assertThat(snapshots.getRunningWorkflows().getAfterEvents()).isEqualTo(50);
                 assertThat(snapshots.getWorkflowState().getAfterEvents()).isEqualTo(50);
-                assertThat(snapshots.getWaitAssociations().getAfterEvents()).isEqualTo(50);
             });
         }
 
@@ -133,8 +132,7 @@ class WorkflowPropertiesTest {
             contextRunner.withPropertyValues(
                     "axon.workflow.snapshots.enabled=true",
                     "axon.workflow.snapshots.running-workflows.after-events=250",
-                    "axon.workflow.snapshots.workflow-state.after-events=75",
-                    "axon.workflow.snapshots.wait-associations.after-events=300"
+                    "axon.workflow.snapshots.workflow-state.after-events=75"
             ).run(context -> {
                 // when
                 var snapshots = context.getBean(WorkflowProperties.class).getSnapshots();
@@ -143,7 +141,6 @@ class WorkflowPropertiesTest {
                 assertThat(snapshots.isEnabled()).isTrue();
                 assertThat(snapshots.getRunningWorkflows().getAfterEvents()).isEqualTo(250);
                 assertThat(snapshots.getWorkflowState().getAfterEvents()).isEqualTo(75);
-                assertThat(snapshots.getWaitAssociations().getAfterEvents()).isEqualTo(300);
             });
         }
 

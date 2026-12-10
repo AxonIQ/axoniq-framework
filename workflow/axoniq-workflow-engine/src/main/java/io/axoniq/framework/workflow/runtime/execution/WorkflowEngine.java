@@ -43,7 +43,6 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static io.axoniq.framework.workflow.runtime.execution.EventSourcedWorkflowState.PAYLOAD_TYPE;
@@ -523,7 +522,7 @@ public class WorkflowEngine implements
                                                claimed.runningWorkflowIds(),
                                                sourcingContext,
                                                executionContext,
-                                               adoptsAsHibernated(segment, hibernated, claimed.waits(), claim))
+                                               adoptsAsHibernated(segment, hibernated, claim))
                         .thenApply(ignored -> new ClaimedWorkflows(claimed.runningWorkflowIds(), claimed.waits()));
             }
             return workflowStore.loadRunningWorkflows(sourcingContext).thenCompose(
@@ -593,19 +592,14 @@ public class WorkflowEngine implements
 
     /**
      * Returns whether the claim of the given segment adopts a running workflow as hibernated instead of restoring it:
-     * its row carries a wake time, and its open waits are exactly the ones it hibernated with.
+     * its row carries a wake time stored with the token, it still runs, and the tail holds no lifecycle or wait event
+     * of it after that token.
      */
-    private Predicate<String> adoptsAsHibernated(Segment segment,
-                                                 HibernatedWorkflows recorded,
-                                                 List<WaitAssociation> waits,
-                                                 SegmentClaim claim) {
+    private Predicate<String> adoptsAsHibernated(Segment segment, HibernatedWorkflows recorded, SegmentClaim claim) {
         if (recorded.workflows().isEmpty()) {
             return workflowId -> false;
         }
-        var openWaits = waits.stream().collect(Collectors.groupingBy(
-                WaitAssociation::workflowId, Collectors.mapping(WaitAssociation::stepName, Collectors.toSet())
-        ));
-        return workflowId -> recorded.hibernated(workflowId, openWaits.getOrDefault(workflowId, Set.of()))
+        return workflowId -> recorded.hibernated(workflowId)
                                      .map(workflow -> hibernationSupport.adopt(workflowId, segment, workflow, claim))
                                      .orElse(false);
     }

@@ -67,6 +67,11 @@ Only the node that owns a segment commits rows:
   makes the same check.
 - On a release, a failed store does not roll back. So the processor checks the claim before it invokes the hook.
 
+These checks hold only when the index stores with the token. An index that writes its rows in a transaction of its own,
+before the token, has no owner check: a node that lost its segment claim can still commit a row, such as the row of a
+workflow that ended on another node since. Nothing is lost: the next claim of that segment restores the workflow, finds
+it ended, and removes the row.
+
 ### Workflow manager
 
 A query of the workflow manager for live workflows, such as a cancellation, needs to know which of its candidates run.

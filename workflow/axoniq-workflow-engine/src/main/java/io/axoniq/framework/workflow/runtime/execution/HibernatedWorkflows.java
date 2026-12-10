@@ -13,13 +13,13 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 
 /**
  * The workflows of one segment that hibernated, as the rows of a {@link WorkflowIndex} hold them.
  * <p>
- * A workflow counts as hibernated only while its open waits are exactly the ones it hibernated with, so a row that is
- * outdated never hides a workflow that must run.
+ * A workflow counts as hibernated only when its row carries a wake time stored with the token, it still runs, and the
+ * tail holds no lifecycle or wait event of it after that token. So a row that is outdated never hides a workflow that
+ * must run.
  * <p>
  * Internal, because it is part of how the {@link WorkflowEngine} restores the workflows of a claimed segment.
  *
@@ -45,33 +45,28 @@ public record HibernatedWorkflows(Map<String, HibernatedWorkflow> workflows) {
     }
 
     /**
-     * Returns the given workflow when it is still hibernated: its open waits are exactly the ones it hibernated with.
+     * Returns the given workflow when it is hibernated.
      *
      * @param workflowId the identifier of the workflow
-     * @param openWaits  the step names of the workflow's open waits in the event store
-     * @return the hibernated workflow, or empty when it is not hibernated or its open waits changed since
+     * @return the hibernated workflow, or empty when it is not hibernated
      */
-    public Optional<HibernatedWorkflow> hibernated(String workflowId, Set<String> openWaits) {
-        var workflow = workflows.get(workflowId);
-        return workflow != null && workflow.openWaits().equals(openWaits) ? Optional.of(workflow) : Optional.empty();
+    public Optional<HibernatedWorkflow> hibernated(String workflowId) {
+        return Optional.ofNullable(workflows.get(workflowId));
     }
 
     /**
      * A workflow that hibernated.
      *
-     * @param openWaits the step names of the open waits it hibernated with
-     * @param wakesAt   the nearest timeout of those waits, which wakes it
+     * @param wakesAt the nearest timeout of its open waits, which wakes it
      */
-    public record HibernatedWorkflow(Set<String> openWaits, Instant wakesAt) {
+    public record HibernatedWorkflow(Instant wakesAt) {
 
         /**
-         * Creates a hibernated workflow, copying the given wait names.
+         * Creates a hibernated workflow.
          *
-         * @param openWaits the step names of the open waits it hibernated with
-         * @param wakesAt   the nearest timeout of those waits, which wakes it
+         * @param wakesAt the nearest timeout of its open waits, which wakes it
          */
         public HibernatedWorkflow {
-            openWaits = Set.copyOf(Objects.requireNonNull(openWaits, "The open waits must not be null."));
             Objects.requireNonNull(wakesAt, "The wake time must not be null.");
         }
     }
