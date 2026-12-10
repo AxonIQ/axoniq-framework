@@ -7,6 +7,7 @@
  */
 package io.axoniq.framework.springboot.autoconfig;
 
+import io.axoniq.framework.workflow.index.inmemory.InMemoryWorkflowIndex;
 import io.axoniq.framework.workflow.index.jdbc.JdbcWorkflowIndex;
 import io.axoniq.framework.workflow.index.jdbc.WorkflowIndexSchema;
 import io.axoniq.framework.workflow.index.jpa.JpaWorkflowIndex;
@@ -70,11 +71,22 @@ class JdbcWorkflowIndexAutoConfigurationTest {
 
         @Test
         void registersAJdbcIndexThatStoresOnItsOwnWithAnotherTokenStore() {
-            testContext.withBean(InMemoryTokenStore.class, InMemoryTokenStore::new)
+            testContext.withBean(JpaTokenStore.class, () -> new JpaTokenStore(
+                               new JpaTransactionalExecutorProvider(mock(EntityManagerFactory.class)),
+                               converter,
+                               JpaTokenStoreConfiguration.DEFAULT
+                       ))
                        .run(context -> {
                            assertThat(context.getBean(WorkflowIndex.class)).isInstanceOf(JdbcWorkflowIndex.class);
                            assertThat(context.getBean(WorkflowIndex.class).storesWithToken()).isFalse();
                        });
+        }
+
+        @Test
+        void registersAnInMemoryIndexWithAnInMemoryTokenStore() {
+            testContext.withBean(InMemoryTokenStore.class, InMemoryTokenStore::new)
+                       .run(context -> assertThat(context.getBean(WorkflowIndex.class))
+                               .isInstanceOf(InMemoryWorkflowIndex.class));
         }
 
         @Test
@@ -91,10 +103,10 @@ class JdbcWorkflowIndexAutoConfigurationTest {
     class WithJpa {
 
         @Test
-        void registersAJpaIndexWhenTheTokenStoreDoesNotTell() {
+        void registersAnInMemoryIndexWithAnInMemoryTokenStore() {
             withJpa().withBean(InMemoryTokenStore.class, InMemoryTokenStore::new)
                      .run(context -> assertThat(context.getBean(WorkflowIndex.class))
-                             .isInstanceOf(JpaWorkflowIndex.class));
+                             .isInstanceOf(InMemoryWorkflowIndex.class));
         }
 
         @Test
