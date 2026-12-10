@@ -30,8 +30,11 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.awaitility.Awaitility.await;
 
 /**
  * Test class validating the {@link AxonServerEventScheduler} against an in-process Axon Server stand-in that records
@@ -198,6 +201,35 @@ class AxonServerEventSchedulerTest {
             // when / then
             assertThatThrownBy(() -> testSubject.schedule(TRIGGER, new ScheduledPayload("text")))
                     .isInstanceOf(AxonException.class);
+        }
+
+        @Test
+        void stopsWaitingForAxonServerWhenInterruptedAndKeepsTheInterruptFlag() throws InterruptedException {
+            // given
+            recorder.respond.set(false);
+            testSubject = schedulerBuilder().requestTimeout(1, TimeUnit.MINUTES).build();
+            testSubject.start();
+            AtomicReference<Throwable> failure = new AtomicReference<>();
+            AtomicBoolean interruptFlag = new AtomicBoolean();
+            Thread caller = new Thread(() -> {
+                try {
+                    testSubject.schedule(TRIGGER, new ScheduledPayload("text"));
+                } catch (Throwable e) {
+                    failure.set(e);
+                }
+                interruptFlag.set(Thread.currentThread().isInterrupted());
+            });
+            caller.start();
+            await().atMost(Duration.ofSeconds(5)).until(() -> !recorder.scheduled.isEmpty());
+
+            // when
+            caller.interrupt();
+
+            // then - the caller stops waiting long before the request timeout
+            caller.join(Duration.ofSeconds(5));
+            assertThat(caller.isAlive()).isFalse();
+            assertThat(failure.get()).isInstanceOf(AxonException.class);
+            assertThat(interruptFlag).isTrue();
         }
 
         @Test

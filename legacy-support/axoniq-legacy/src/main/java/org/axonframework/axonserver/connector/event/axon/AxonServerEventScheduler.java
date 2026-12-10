@@ -37,8 +37,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.axonframework.common.BuilderUtils.*;
@@ -229,11 +230,17 @@ public class AxonServerEventScheduler implements EventScheduler {
         return simpleScheduleToken.getTokenId();
     }
 
+    // Waits interruptibly, as in Axon Framework 4: an interrupted caller stops waiting and keeps its interrupt flag
     private <R> R await(CompletableFuture<R> result) {
         try {
-            return result.orTimeout(requestTimeoutMillis, TimeUnit.MILLISECONDS).join();
-        } catch (CompletionException e) {
+            return result.get(requestTimeoutMillis, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw GrpcExceptionParser.parse(e);
+        } catch (ExecutionException e) {
             throw GrpcExceptionParser.parse(e.getCause() != null ? e.getCause() : e);
+        } catch (TimeoutException e) {
+            throw GrpcExceptionParser.parse(e);
         }
     }
 
