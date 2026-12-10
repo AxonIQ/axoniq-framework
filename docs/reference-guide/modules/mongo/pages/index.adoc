@@ -35,7 +35,7 @@ The dead-letter queue is optional.
 Applications that only need the token store do not need the `axoniq-dead-letter` module.
 Add it next to `axoniq-mongo` to use the `MongoSequencedDeadLetterQueue`.
 
-The module is verified against MongoDB 7.0, 8.0 and 9.0, using version 5.14 of the MongoDB Java driver.
+The module is tested against MongoDB 7.0, using version 5.15 of the MongoDB Java driver.
 
 == Contents
 
