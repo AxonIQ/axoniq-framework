@@ -13,6 +13,7 @@ import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.EntityNotFoundException;
 import org.axonframework.common.AxonConfigurationException;
 import org.axonframework.common.jpa.EntityManagerProvider;
+import org.axonframework.common.jpa.JpaCompatibility;
 import org.axonframework.conversion.Converter;
 import org.axonframework.modelling.saga.AssociationValue;
 import org.axonframework.modelling.saga.AssociationValues;
@@ -145,20 +146,20 @@ public class JpaSagaStore implements SagaStore<Object> {
 
     private void addNamedQueriesTo(EntityManager entityManager) {
         EntityManagerFactory entityManagerFactory = entityManager.getEntityManagerFactory();
-        entityManagerFactory.addNamedQuery(LOAD_SAGA_NAMED_QUERY, entityManager.createQuery(LOAD_SAGA_QUERY));
-        entityManagerFactory.addNamedQuery(
-                DELETE_ASSOCIATION_NAMED_QUERY, entityManager.createQuery(DELETE_ASSOCIATION_QUERY)
-        );
-        entityManagerFactory.addNamedQuery(
-                FIND_ASSOCIATION_IDS_NAMED_QUERY, entityManager.createQuery(FIND_ASSOCIATION_IDS_QUERY));
-        entityManagerFactory.addNamedQuery(
-                DELETE_ASSOCIATIONS_NAMED_QUERY, entityManager.createQuery(DELETE_ASSOCIATIONS_QUERY)
-        );
-        entityManagerFactory.addNamedQuery(
-                FIND_ASSOCIATIONS_NAMED_QUERY, entityManager.createQuery(FIND_ASSOCIATIONS_QUERY)
-        );
-        entityManagerFactory.addNamedQuery(DELETE_SAGA_NAMED_QUERY, entityManager.createQuery(DELETE_SAGA_QUERY));
-        entityManagerFactory.addNamedQuery(UPDATE_SAGA_NAMED_QUERY, entityManager.createQuery(UPDATE_SAGA_QUERY));
+        entityManagerFactory.addNamedQuery(LOAD_SAGA_NAMED_QUERY,
+                                           JpaCompatibility.createQuery(entityManager, LOAD_SAGA_QUERY));
+        entityManagerFactory.addNamedQuery(DELETE_ASSOCIATION_NAMED_QUERY,
+                                           JpaCompatibility.createQuery(entityManager, DELETE_ASSOCIATION_QUERY));
+        entityManagerFactory.addNamedQuery(FIND_ASSOCIATION_IDS_NAMED_QUERY,
+                                           JpaCompatibility.createQuery(entityManager, FIND_ASSOCIATION_IDS_QUERY));
+        entityManagerFactory.addNamedQuery(DELETE_ASSOCIATIONS_NAMED_QUERY,
+                                           JpaCompatibility.createQuery(entityManager, DELETE_ASSOCIATIONS_QUERY));
+        entityManagerFactory.addNamedQuery(FIND_ASSOCIATIONS_NAMED_QUERY,
+                                           JpaCompatibility.createQuery(entityManager, FIND_ASSOCIATIONS_QUERY));
+        entityManagerFactory.addNamedQuery(DELETE_SAGA_NAMED_QUERY,
+                                           JpaCompatibility.createQuery(entityManager, DELETE_SAGA_QUERY));
+        entityManagerFactory.addNamedQuery(UPDATE_SAGA_NAMED_QUERY,
+                                           JpaCompatibility.createQuery(entityManager, UPDATE_SAGA_QUERY));
     }
 
     @Override
@@ -212,12 +213,12 @@ public class JpaSagaStore implements SagaStore<Object> {
      */
     protected void removeAssociationValue(EntityManager entityManager, Class<?> sagaType, String sagaIdentifier,
                                           AssociationValue associationValue) {
-        int updateCount = entityManager.createNamedQuery(DELETE_ASSOCIATION_NAMED_QUERY)
-                                       .setParameter("associationKey", associationValue.getKey())
-                                       .setParameter("associationValue", associationValue.getValue())
-                                       .setParameter(SAGA_TYPE_PARAM, getSagaTypeName(sagaType))
-                                       .setParameter(SAGA_ID_PARAM, sagaIdentifier)
-                                       .executeUpdate();
+        int updateCount = JpaCompatibility.createNamedQuery(entityManager, DELETE_ASSOCIATION_NAMED_QUERY)
+                                          .setParameter("associationKey", associationValue.getKey())
+                                          .setParameter("associationValue", associationValue.getValue())
+                                          .setParameter(SAGA_TYPE_PARAM, getSagaTypeName(sagaType))
+                                          .setParameter(SAGA_ID_PARAM, sagaIdentifier)
+                                          .executeUpdate();
         if (updateCount == 0 && logger.isWarnEnabled()) {
             logger.warn("Wanted to remove association value, but it was already gone: sagaId= {}, key={}, value={}",
                         sagaIdentifier, associationValue.getKey(), associationValue.getValue());
@@ -255,12 +256,12 @@ public class JpaSagaStore implements SagaStore<Object> {
     public void deleteSaga(Class<?> sagaType, String sagaIdentifier, Set<AssociationValue> associationValues) {
         EntityManager entityManager = entityManagerProvider.getEntityManager();
         try {
-            entityManager.createNamedQuery(DELETE_ASSOCIATIONS_NAMED_QUERY)
-                         .setParameter(SAGA_ID_PARAM, sagaIdentifier)
-                         .executeUpdate();
-            entityManager.createNamedQuery(DELETE_SAGA_NAMED_QUERY)
-                         .setParameter("id", sagaIdentifier)
-                         .executeUpdate();
+            JpaCompatibility.createNamedQuery(entityManager, DELETE_ASSOCIATIONS_NAMED_QUERY)
+                            .setParameter(SAGA_ID_PARAM, sagaIdentifier)
+                            .executeUpdate();
+            JpaCompatibility.createNamedQuery(entityManager, DELETE_SAGA_NAMED_QUERY)
+                            .setParameter("id", sagaIdentifier)
+                            .executeUpdate();
         } catch (EntityNotFoundException e) {
             logger.info("Could not delete {} {}, it appears to have already been deleted.",
                         sagaEntryEntityName(),
@@ -279,10 +280,10 @@ public class JpaSagaStore implements SagaStore<Object> {
         if (logger.isDebugEnabled()) {
             logger.debug("Updating saga id {} as {}", sagaIdentifier, serializedSagaAsString(entry));
         }
-        int updateCount = entityManager.createNamedQuery(UPDATE_SAGA_NAMED_QUERY)
-                                       .setParameter("serializedSaga", entry.getSerializedSaga())
-                                       .setParameter(SAGA_ID_PARAM, entry.getSagaId())
-                                       .executeUpdate();
+        int updateCount = JpaCompatibility.createNamedQuery(entityManager, UPDATE_SAGA_NAMED_QUERY)
+                                          .setParameter("serializedSaga", entry.getSerializedSaga())
+                                          .setParameter(SAGA_ID_PARAM, entry.getSagaId())
+                                          .executeUpdate();
         for (AssociationValue associationValue : associationValues.addedAssociations()) {
             storeAssociationValue(entityManager, sagaType, sagaIdentifier, associationValue);
         }

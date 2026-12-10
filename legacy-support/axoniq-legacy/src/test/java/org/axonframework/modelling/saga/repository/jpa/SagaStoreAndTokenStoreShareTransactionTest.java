@@ -27,12 +27,10 @@ import org.axonframework.messaging.eventhandling.processing.streaming.token.stor
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.jpa.JpaTokenStoreConfiguration;
 import org.axonframework.modelling.saga.AssociationValue;
 import org.axonframework.modelling.saga.repository.StubSaga;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Nested;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.*;
 
 import java.time.Duration;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -71,7 +69,7 @@ class SagaStoreAndTokenStoreShareTransactionTest {
     @BeforeEach
     void setUp() {
         entityManagerFactory = Persistence.createEntityManagerFactory("jpaSagaStorePersistenceUnit");
-        entityManager = entityManagerFactory.createEntityManager();
+        entityManager = entityManagerFactory.createEntityManager(Map.of());
         entityManagerProvider = new SimpleEntityManagerProvider(entityManager);
 
         // Axon Framework 4 resource-access shape: holds the provider and does not resolve it from ProcessingContext.
@@ -98,7 +96,7 @@ class SagaStoreAndTokenStoreShareTransactionTest {
     }
 
     private long committedSagaCount() {
-        EntityManager reader = entityManagerFactory.createEntityManager();
+        EntityManager reader = entityManagerFactory.createEntityManager(Map.of());
         try {
             return reader.createQuery("SELECT COUNT(se) FROM SagaEntry se", Long.class).getSingleResult();
         } finally {
@@ -107,7 +105,7 @@ class SagaStoreAndTokenStoreShareTransactionTest {
     }
 
     private long committedTokenCount() {
-        EntityManager reader = entityManagerFactory.createEntityManager();
+        EntityManager reader = entityManagerFactory.createEntityManager(Map.of());
         try {
             return reader.createQuery("SELECT COUNT(te) FROM TokenEntry te", Long.class).getSingleResult();
         } finally {

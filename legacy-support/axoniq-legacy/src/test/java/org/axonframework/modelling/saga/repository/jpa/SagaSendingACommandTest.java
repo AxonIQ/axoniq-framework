@@ -43,13 +43,11 @@ import org.axonframework.modelling.saga.AssociationValue;
 import org.axonframework.modelling.saga.SagaEventHandler;
 import org.axonframework.modelling.saga.repository.AnnotatedSagaRepository;
 import org.jspecify.annotations.Nullable;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Nested;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.*;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -88,7 +86,7 @@ class SagaSendingACommandTest {
     @BeforeEach
     void setUp() {
         entityManagerFactory = Persistence.createEntityManagerFactory("jpaSagaStorePersistenceUnit");
-        entityManager = entityManagerFactory.createEntityManager();
+        entityManager = entityManagerFactory.createEntityManager(Map.of());
         EntityManagerProvider entityManagerProvider = new SimpleEntityManagerProvider(entityManager);
 
         sagaStore = JpaSagaStore.builder()
@@ -239,7 +237,7 @@ class SagaSendingACommandTest {
      * Reads through a persistence context that took no part in the unit of work, so only committed state is visible.
      */
     private List<String> committedSagaIds() {
-        EntityManager reader = entityManagerFactory.createEntityManager();
+        EntityManager reader = entityManagerFactory.createEntityManager(Map.of());
         try {
             return reader.createQuery("SELECT se.sagaId FROM SagaEntry se ORDER BY se.sagaId", String.class)
                          .getResultList();
@@ -249,7 +247,7 @@ class SagaSendingACommandTest {
     }
 
     private List<String> committedAssociationSagaIds(AssociationValue associationValue) {
-        EntityManager reader = entityManagerFactory.createEntityManager();
+        EntityManager reader = entityManagerFactory.createEntityManager(Map.of());
         try {
             return reader.createQuery("SELECT ae.sagaId FROM AssociationValueEntry ae "
                                               + "WHERE ae.associationKey = :key AND ae.associationValue = :value",

@@ -26,11 +26,10 @@ import org.axonframework.modelling.saga.repository.AnnotatedSagaRepository;
 import org.axonframework.modelling.saga.repository.SagaStore;
 import org.axonframework.modelling.saga.repository.SagaStoreTestSuite;
 import org.axonframework.modelling.saga.repository.StubSaga;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.*;
 
 import java.time.Duration;
+import java.util.Map;
 
 import static java.util.Collections.singleton;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -55,7 +54,7 @@ class JpaSagaStoreTest extends SagaStoreTestSuite {
     @BeforeEach
     void setUp() {
         entityManagerFactory = Persistence.createEntityManagerFactory("jpaSagaStorePersistenceUnit");
-        entityManager = entityManagerFactory.createEntityManager();
+        entityManager = entityManagerFactory.createEntityManager(Map.of());
         testSubject = JpaSagaStore.builder()
                                   .entityManagerProvider(new SimpleEntityManagerProvider(entityManager))
                                   .converter(new JacksonConverter())
