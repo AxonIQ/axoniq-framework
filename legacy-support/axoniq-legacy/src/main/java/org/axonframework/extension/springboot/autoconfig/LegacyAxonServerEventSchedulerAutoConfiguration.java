@@ -13,7 +13,9 @@ import org.axonframework.axonserver.connector.event.axon.AxonServerEventSchedule
 import org.axonframework.common.AxonConfigurationException;
 import org.axonframework.common.configuration.Configuration;
 import org.axonframework.eventhandling.scheduling.EventScheduler;
+import org.axonframework.eventhandling.scheduling.ScheduleToken;
 import org.axonframework.messaging.eventhandling.conversion.EventConverter;
+import org.jspecify.annotations.Nullable;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.AnyNestedCondition;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
@@ -22,6 +24,9 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingClas
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
+
+import java.time.Duration;
+import java.time.Instant;
 
 /**
  * Auto-configuration registering an {@link AxonServerEventScheduler} as the application's {@link EventScheduler}
@@ -43,8 +48,9 @@ import org.springframework.context.annotation.Conditional;
  * <p>
  * The scheduler is not tenant-aware: it schedules and cancels in one context, while multi-tenancy serves each tenant
  * from a context of its own. With multi-tenancy, that is with the {@code axoniq-multi-tenancy} module on the class path
- * and {@code axon.multitenancy.enabled} not {@code false}, the application therefore fails to start unless it defines
- * an {@code EventScheduler} bean of its own, rather than scheduling events of every tenant in the default context.
+ * and {@code axon.multitenancy.enabled} not {@code false}, an application without an {@code EventScheduler} bean of
+ * its own therefore gets an event scheduler that rejects each call, rather than one that schedules the events of every
+ * tenant in the default context. Such an application starts, and fails only once it schedules or cancels an event.
  *
  * @author Jakob Hatzl
  * @since 5.5.0
@@ -83,27 +89,22 @@ public class LegacyAxonServerEventSchedulerAutoConfiguration {
     }
 
     /**
-     * Fails the start of a multi-tenant application that defines no {@link EventScheduler} of its own, as the
-     * {@link AxonServerEventScheduler} would schedule the events of every tenant in the default context.
+     * Creates an {@link EventScheduler} for a multi-tenant application that defines none of its own. It rejects each
+     * call, as the {@link AxonServerEventScheduler} would schedule the events of every tenant in the default context.
+     * The application still starts, so one that never schedules or cancels an event is not affected.
      * <p>
      * Registered as the {@code EventScheduler} bean, it also keeps the JobRunr and db-scheduler event schedulers from
      * taking its place, as the Axon Server event scheduler does without multi-tenancy.
      *
-     * @return never, as it always throws
-     * @throws AxonConfigurationException always, naming the ways to resolve it
+     * @return an event scheduler that rejects each call with an {@link AxonConfigurationException} naming the ways to
+     * resolve it
      */
     @Bean
     @ConditionalOnMissingBean(EventScheduler.class)
     @ConditionalOnClass(name = MULTI_TENANCY_CLASS)
     @ConditionalOnProperty(name = MULTI_TENANCY_PROPERTY, matchIfMissing = true)
     public EventScheduler multiTenantEventScheduler() {
-        throw new AxonConfigurationException(
-                "The Axon Server event scheduler is not tenant-aware: it schedules and cancels events in a single "
-                        + "context, while multi-tenancy serves each tenant from a context of its own. Define an "
-                        + "EventScheduler bean, for example an AxonServerEventScheduler with the defaultContext of the "
-                        + "tenant whose events it schedules, or disable multi-tenancy with "
-                        + MULTI_TENANCY_PROPERTY + "=false."
-        );
+        return new TenantUnawareEventScheduler();
     }
 
     /**
@@ -128,6 +129,47 @@ public class LegacyAxonServerEventSchedulerAutoConfiguration {
         @ConditionalOnProperty(name = MULTI_TENANCY_PROPERTY, havingValue = "false")
         private static final class MultiTenancyDisabled {
 
+        }
+    }
+
+    /**
+     * An {@link EventScheduler} that rejects each call to schedule, reschedule or cancel an event, as the Axon Server
+     * event scheduler is not tenant-aware. Shutting it down does nothing.
+     */
+    private static final class TenantUnawareEventScheduler implements EventScheduler {
+
+        @Override
+        public ScheduleToken schedule(Instant triggerDateTime, Object event) {
+            throw notTenantAware();
+        }
+
+        @Override
+        public ScheduleToken schedule(Duration triggerDuration, Object event) {
+            throw notTenantAware();
+        }
+
+        @Override
+        public void cancelSchedule(ScheduleToken scheduleToken) {
+            throw notTenantAware();
+        }
+
+        @Override
+        public ScheduleToken reschedule(@Nullable ScheduleToken scheduleToken, Duration triggerDuration, Object event) {
+            throw notTenantAware();
+        }
+
+        @Override
+        public ScheduleToken reschedule(@Nullable ScheduleToken scheduleToken, Instant instant, Object event) {
+            throw notTenantAware();
+        }
+
+        private static AxonConfigurationException notTenantAware() {
+            return new AxonConfigurationException(
+                    "The Axon Server event scheduler is not tenant-aware: it schedules and cancels events in a single "
+                            + "context, while multi-tenancy serves each tenant from a context of its own. Define a "
+                            + "tenant-aware EventScheduler bean, or disable multi-tenancy with "
+                            + MULTI_TENANCY_PROPERTY + "=false."
+            );
         }
     }
 }

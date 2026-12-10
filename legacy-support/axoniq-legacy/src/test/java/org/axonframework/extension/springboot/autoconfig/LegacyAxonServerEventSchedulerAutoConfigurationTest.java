@@ -11,6 +11,7 @@ package org.axonframework.extension.springboot.autoconfig;
 import io.axoniq.framework.axonserver.connector.api.AxonServerConnectionManager;
 import net.bytebuddy.ByteBuddy;
 import net.bytebuddy.dynamic.loading.ClassLoadingStrategy;
+import org.assertj.core.api.ThrowableAssert;
 import org.axonframework.axonserver.connector.event.axon.AxonServerEventScheduler;
 import org.axonframework.axonserver.connector.event.axon.AxonServerStandIn;
 import org.axonframework.common.AxonConfigurationException;
@@ -30,8 +31,10 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import java.time.Duration;
+import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Test class validating the {@link LegacyAxonServerEventSchedulerAutoConfiguration}.
@@ -118,8 +121,8 @@ class LegacyAxonServerEventSchedulerAutoConfigurationTest {
     }
 
     /**
-     * The Axon Server event scheduler is not tenant-aware, so a multi-tenant application starts only with an event
-     * scheduler of its own.
+     * The Axon Server event scheduler is not tenant-aware, so a multi-tenant application without an event scheduler of
+     * its own gets one that rejects each call.
      */
     @Nested
     class WithMultiTenancy {
@@ -130,25 +133,33 @@ class LegacyAxonServerEventSchedulerAutoConfigurationTest {
                 testContext.withClassLoader(classLoaderWithMultiTenancy());
 
         @Test
-        void failsToStartWithoutAnEventSchedulerOfTheApplication() {
-            multiTenantContext.run(context -> assertThat(context)
-                    .getFailure()
-                    .rootCause()
-                    .isInstanceOf(AxonConfigurationException.class)
-                    .hasMessageContaining("not tenant-aware"));
+        void startsWithAnEventSchedulerThatRejectsEachCall() {
+            multiTenantContext.run(context -> {
+                assertThat(context).hasNotFailed()
+                                   .hasSingleBean(EventScheduler.class)
+                                   .doesNotHaveBean(AxonServerEventScheduler.class);
+                EventScheduler eventScheduler = context.getBean(EventScheduler.class);
+                ScheduleToken token = new SimpleScheduleToken("token");
+
+                assertNotTenantAware(() -> eventScheduler.schedule(Duration.ofMinutes(5), "payload"));
+                assertNotTenantAware(() -> eventScheduler.schedule(Instant.now(), "payload"));
+                assertNotTenantAware(() -> eventScheduler.reschedule(token, Duration.ofMinutes(5), "payload"));
+                assertNotTenantAware(() -> eventScheduler.reschedule(token, Instant.now(), "payload"));
+                assertNotTenantAware(() -> eventScheduler.cancelSchedule(token));
+            });
         }
 
         @Test
-        void failsToStartRatherThanFallingBackToASchedulingLibrary() {
+        void rejectsEachCallRatherThanFallingBackToASchedulingLibrary() {
             new ApplicationContextRunner()
                     .withUserConfiguration(LegacyEventSchedulerAutoConfigurationTest.BaseContext.class,
                                            LegacyEventSchedulerAutoConfigurationTest.DbSchedulerContext.class)
                     .withClassLoader(classLoaderWithMultiTenancy())
-                    .run(context -> assertThat(context)
-                            .getFailure()
-                            .rootCause()
-                            .isInstanceOf(AxonConfigurationException.class)
-                            .hasMessageContaining("not tenant-aware"));
+                    .run(context -> {
+                        assertThat(context).hasNotFailed().hasSingleBean(EventScheduler.class);
+                        assertNotTenantAware(() -> context.getBean(EventScheduler.class)
+                                                          .schedule(Duration.ofMinutes(5), "payload"));
+                    });
         }
 
         @Test
@@ -163,6 +174,11 @@ class LegacyAxonServerEventSchedulerAutoConfigurationTest {
         void configuresTheAxonServerEventSchedulerWhenMultiTenancyIsDisabled() {
             multiTenantContext.withPropertyValues("axon.multitenancy.enabled=false")
                               .run(context -> assertThat(context).hasSingleBean(AxonServerEventScheduler.class));
+        }
+
+        private static void assertNotTenantAware(ThrowableAssert.ThrowingCallable call) {
+            assertThatThrownBy(call).isInstanceOf(AxonConfigurationException.class)
+                                    .hasMessageContaining("not tenant-aware");
         }
 
         private static ClassLoader classLoaderWithMultiTenancy() {
