@@ -31,6 +31,7 @@ import io.axoniq.framework.workflow.runtime.execution.PayloadPropertyWorkflowIdP
 import io.axoniq.framework.workflow.runtime.execution.WorkflowCancellationService;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowEngine;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowEngineHibernationAccess;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowEventTags;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowScheduler;
 import io.axoniq.framework.workflow.runtime.execution.payload.GlobalOnlyPayloadReducer;
 import io.axoniq.framework.workflow.runtime.execution.payload.LocalOnlyPayloadReducer;
@@ -448,6 +449,25 @@ class WorkflowConfigurerHibernationTest {
         }
 
         @Test
+        void staysInMemoryAndIsWokenByTheAwaitedEventAfterAClaimWhoseOpenWaitsFailedToLoad() {
+            // given: a hibernated workflow, and an event store that cannot read the open waits
+            var configuration = start(true);
+            var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
+            awaitHibernated(configuration, workflowId);
+            storageEngine.failSourcingOfOpenWaits(true);
+
+            // when: the claim restores it without the open waits of its segment
+            releaseAllSegments(configuration);
+            await().atMost(5, TimeUnit.SECONDS)
+                   .until(() -> storageEngine.failedOpenWaitLoads() > 0 && inMemory(configuration, workflowId));
+
+            // then: a segment without its open waits hands each event only to the workflows in memory
+            awaitStaysInMemory(configuration, workflowId);
+            publish(configuration, "paid", "order-1", "");
+            awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED);
+        }
+
+        @Test
         void timesOutAtItsDeadlineAfterTheClaim() {
             // given: a sleep of 2 seconds
             var configuration = start(true);
@@ -838,7 +858,8 @@ class WorkflowConfigurerHibernationTest {
             // left out otherwise, so the disabled case runs on the default
             var settings = WorkflowHibernationConfiguration.defaults();
             module.withHibernation(hibernationInterval > 0
-                                           ? settings.withInterval(Duration.ofMillis(hibernationInterval))
+                                           ? settings.withIdleScanInterval(Duration.ofMillis(hibernationInterval))
+                                                     .withAwakenRetryInterval(Duration.ofMillis(hibernationInterval))
                                            : settings);
         }
         if (!history) {
@@ -1023,7 +1044,8 @@ class WorkflowConfigurerHibernationTest {
 
     /**
      * Delegates to an in-memory storage engine. It fails every sourcing while told to, the way an unreachable event
-     * store would, while streaming keeps working, so the processor keeps handling events. It also holds the first
+     * store would, while streaming keeps working, so the processor keeps handling events. It can also fail only the
+     * sourcing of the open waits, which a segment claim loads. It also holds the first
      * append of a given step's events until released, so the workflow waits for that step's STARTED event, and the
      * first sourcing of a given workflow until released, so its wake keeps loading.
      */
@@ -1031,11 +1053,13 @@ class WorkflowConfigurerHibernationTest {
 
         private final EventStorageEngine delegate;
         private final AtomicInteger failedSourcings = new AtomicInteger();
+        private final AtomicInteger failedOpenWaitLoads = new AtomicInteger();
         private final CountDownLatch startHeld = new CountDownLatch(1);
         private final CompletableFuture<Void> heldStartReleased = new CompletableFuture<>();
         private final CountDownLatch sourcingHeld = new CountDownLatch(1);
         private final CompletableFuture<Void> heldSourcingReleased = new CompletableFuture<>();
         private volatile boolean failSourcing;
+        private volatile boolean failSourcingOfOpenWaits;
         private volatile @Nullable String holdStartOf;
         private volatile @Nullable String holdSourcingOf;
 
@@ -1049,6 +1073,14 @@ class WorkflowConfigurerHibernationTest {
 
         private int failedSourcings() {
             return failedSourcings.get();
+        }
+
+        private void failSourcingOfOpenWaits(boolean fail) {
+            this.failSourcingOfOpenWaits = fail;
+        }
+
+        private int failedOpenWaitLoads() {
+            return failedOpenWaitLoads.get();
         }
 
         private void holdStartOf(String stepName) {
@@ -1093,6 +1125,10 @@ class WorkflowConfigurerHibernationTest {
 
         @Override
         public MessageStream<EventMessage> source(SourcingCondition condition, ProcessingContext processingContext) {
+            if (failSourcingOfOpenWaits && sources(condition, WorkflowEventTags.TAG_VALUE_EVENT_TYPE_WAIT_STEP)) {
+                failedOpenWaitLoads.incrementAndGet();
+                return MessageStream.failed(new IllegalStateException("The open waits cannot be read."));
+            }
             if (failSourcing) {
                 failedSourcings.incrementAndGet();
                 return MessageStream.failed(new IllegalStateException("The event store is unreachable."));
@@ -1107,12 +1143,12 @@ class WorkflowConfigurerHibernationTest {
             return delegate.source(condition, processingContext);
         }
 
-        private static boolean sources(SourcingCondition condition, String workflowId) {
+        private static boolean sources(SourcingCondition condition, String tagValue) {
             return condition.criteria()
                             .flatten()
                             .stream()
                             .flatMap(criterion -> criterion.tags().stream())
-                            .anyMatch(tag -> workflowId.equals(tag.value()));
+                            .anyMatch(tag -> tagValue.equals(tag.value()));
         }
 
         @Override

@@ -326,7 +326,8 @@ class SimpleWorkflowModule<C extends WorkflowContext>
                                           engine.enableHibernation(
                                                   c.getComponent(WorkflowScheduler.class),
                                                   c.getComponent(Clock.class),
-                                                  hibernationConfiguration.interval(),
+                                                  hibernationConfiguration.idleScanInterval(),
+                                                  hibernationConfiguration.awakenRetryInterval(),
                                                   c.getComponent(ExecutorService.class,
                                                                  WorkflowConfigurationDefaults.WORKFLOW_ENGINE_EXECUTOR)
                                           );

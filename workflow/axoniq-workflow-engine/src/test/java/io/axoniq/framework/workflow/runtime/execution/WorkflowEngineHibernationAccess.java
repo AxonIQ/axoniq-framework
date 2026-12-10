@@ -11,7 +11,7 @@ import org.axonframework.messaging.eventhandling.processing.streaming.segmenting
 
 /**
  * Lets a test outside this package run an idle scan of a {@link WorkflowEngine} now, instead of waiting for the
- * hibernation interval.
+ * idle scan interval.
  *
  * @author Stefan Dragisic
  */

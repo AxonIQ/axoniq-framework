@@ -86,7 +86,8 @@ final class DefaultWorkflowCancellation implements WorkflowCancellation.Request 
     public CompletableFuture<Integer> requestCancellationOfAllSteps(@Nullable Throwable cause) {
         var stepNames = runningSteps.stepNames();
         if (stepNames.isEmpty()) {
-            return CompletableFuture.completedFuture(0);
+            var reason = closedReason;
+            return reason != null ? CompletableFuture.failedFuture(reason) : CompletableFuture.completedFuture(0);
         }
         var done = trackStepRequest(new CompletableFuture<Integer>());
         if (done.isDone()) {

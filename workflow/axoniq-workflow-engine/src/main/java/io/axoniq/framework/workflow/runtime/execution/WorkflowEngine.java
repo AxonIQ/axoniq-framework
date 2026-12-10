@@ -179,19 +179,22 @@ public class WorkflowEngine implements
      * cancellation service. The support owns the bookkeeping; this engine only hands it events, cancellations and
      * executions at a few hooks.
      *
-     * @param scheduler    schedules the idle scans and the deadlines of hibernated workflows
-     * @param clock        the clock the scheduler measures deadlines with
-     * @param interval     the time between 2 idle scans, and the longest wait before a failed wake is tried again
-     * @param wakeExecutor runs the wakes of hibernated workflows, like the workflows of this engine
+     * @param scheduler           schedules the idle scans and the deadlines of hibernated workflows
+     * @param clock               the clock the scheduler measures deadlines with
+     * @param idleScanInterval    the time between 2 idle scans
+     * @param awakenRetryInterval the longest wait before a failed wake is tried again
+     * @param wakeExecutor        runs the wakes of hibernated workflows, like the workflows of this engine
      */
     @Internal
     public void enableHibernation(WorkflowScheduler scheduler,
                                   Clock clock,
-                                  Duration interval,
+                                  Duration idleScanInterval,
+                                  Duration awakenRetryInterval,
                                   Executor wakeExecutor) {
         this.hibernationSupport = new WorkflowEngineHibernationSupport(
                 scheduler, clock, workflowExecutionRepository, workflowCancellationService, checkpointWorkIndex,
-                unitOfWorkFactory, () -> restoreTimeout, this::loadWorkflow, interval, wakeExecutor, () -> index
+                unitOfWorkFactory, () -> restoreTimeout, this::loadWorkflow, idleScanInterval, awakenRetryInterval,
+                wakeExecutor, () -> index
         );
     }
 
@@ -492,8 +495,8 @@ public class WorkflowEngine implements
                     return CompletableFuture.<Void>completedFuture(null);
                 })
                 .thenRun(() -> {
-                    // A segment without its waits hands each event only to the workflows in memory, so none of its
-                    // workflows may hibernate.
+                    // Until the wait index of this segment is loaded, events reach only the workflows in memory, so
+                    // none of them may hibernate.
                     if (waitIndex.isLoaded(segment)) {
                         hibernationSupport.claimed(claim);
                     }

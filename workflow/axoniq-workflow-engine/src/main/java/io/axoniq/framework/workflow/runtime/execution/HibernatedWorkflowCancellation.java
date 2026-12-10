@@ -16,8 +16,8 @@ import java.util.concurrent.CompletableFuture;
  * Stands in for the cancellation of a hibernated workflow. It wakes the workflow and queues the request as a task of
  * the restored execution before its body starts, the way an event that wakes a workflow is queued.
  * <p>
- * A restored body takes no task before it waits again where it hibernated, because every earlier wait is answered from
- * its recorded state. So the request runs once the body replayed its steps and they are registered again.
+ * A restored body will not run any tasks before it hits the point where it hibernated, because every earlier wait is
+ * answered from its recorded state. So the request runs once the body replayed its steps and they are registered again.
  * <p>
  * The {@link WorkflowEngineHibernationSupport} registers one for a workflow when the workflow hibernates.
  *
