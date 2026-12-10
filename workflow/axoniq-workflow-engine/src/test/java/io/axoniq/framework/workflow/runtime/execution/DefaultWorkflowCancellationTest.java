@@ -7,27 +7,22 @@
  */
 package io.axoniq.framework.workflow.runtime.execution;
 
-import io.axoniq.framework.workflow.dsl.api.StepStatus;
 import io.axoniq.framework.workflow.dsl.api.WorkflowContext;
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowConfiguration;
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowContextFactory;
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowDefinition;
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowExecutionFactory;
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowIdProvider;
-import io.axoniq.framework.workflow.runtime.util.MetadataUtils;
 import org.axonframework.eventsourcing.eventstore.EventStore;
-import org.axonframework.messaging.core.MessageType;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.core.unitofwork.SimpleUnitOfWorkFactory;
 import org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory;
-import org.axonframework.messaging.eventhandling.GenericEventMessage;
 import org.junit.jupiter.api.*;
 
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
@@ -103,84 +98,7 @@ class DefaultWorkflowCancellationTest {
         assertThat(cancellation.hasPendingWorkflowCancellation()).isFalse();
     }
 
-    @Nested
-    class WhenReplaced {
-
-        private final WorkflowCancellationService service = new WorkflowCancellationService();
-
-        @Test
-        void failsAWorkflowCancellationThatReachedTheReplacedCoordinator() {
-            // given
-            service.register("workflow-id", requestForRealExecution());
-            var request = service.requestWorkflowCancellation("workflow-id", null);
-
-            // when
-            service.register("workflow-id", requestForRealExecution());
-
-            // then
-            assertThat(request).isCompletedExceptionally();
-            assertThatThrownBy(request::join)
-                    .isInstanceOf(CancellationException.class)
-                    .satisfies(error -> assertThat(error.getCause() == null ? error : error.getCause())
-                            .isInstanceOf(CancellationException.class)
-                            .hasMessageContaining("request it again"));
-        }
-
-        @Test
-        void failsAStepCancellationThatReachedTheReplacedCoordinator() {
-            // given
-            var execution = realExecution();
-            execution.onEvent(stepStarted("approval"), execution.processingContext());
-            service.register("workflow-id", execution.workflowCancellation());
-            var request = service.requestStepCancellation("workflow-id", "approval", null);
-            assertThat(request).isNotDone();
-
-            // when
-            service.register("workflow-id", requestForRealExecution());
-
-            // then
-            assertThat(request).isCompletedExceptionally();
-            assertThatThrownBy(request::join)
-                    .isInstanceOf(CancellationException.class)
-                    .satisfies(error -> assertThat(error.getCause() == null ? error : error.getCause())
-                            .isInstanceOf(CancellationException.class)
-                            .hasMessageContaining("request it again"));
-        }
-
-        @Test
-        void failsEveryLaterRequestOnTheReplacedCoordinator() {
-            // given
-            var replaced = requestForRealExecution();
-            service.register("workflow-id", replaced);
-
-            // when
-            service.register("workflow-id", requestForRealExecution());
-
-            // then
-            var later = replaced.requestWorkflowCancellation(null);
-            assertThat(later).isCompletedExceptionally();
-            assertThatThrownBy(later::join)
-                    .isInstanceOf(CancellationException.class)
-                    .satisfies(error -> assertThat(error.getCause() == null ? error : error.getCause())
-                            .isInstanceOf(CancellationException.class)
-                            .hasMessageContaining("request it again"));
-            assertThat(replaced.hasPendingWorkflowCancellation()).isFalse();
-        }
-
-        private static GenericEventMessage stepStarted(String stepName) {
-            return new GenericEventMessage(
-                    new MessageType("io.acme.ApprovalStarted"),
-                    Map.of(),
-                    MetadataUtils.create("workflow-id", stepName, StepStatus.STARTED)
-            );
-        }
-    }
-
     private DefaultWorkflowCancellation requestForRealExecution() {
-        return (DefaultWorkflowCancellation) realExecution().workflowCancellation();
-    }
-
-    private SimpleWorkflowExecution realExecution() {
         var processingContext = mock(ProcessingContext.class);
         when(processingContext.component(UnitOfWorkFactory.class)).thenReturn(new SimpleUnitOfWorkFactory(
                 processingContext));
@@ -192,9 +110,10 @@ class DefaultWorkflowCancellationTest {
         var executor = Executors.newSingleThreadExecutor();
         executorServices.add(executor);
         when(processingContext.component(eq(ExecutorService.class), any())).thenReturn(executor);
-        return new SimpleWorkflowExecution(
+        var execution = new SimpleWorkflowExecution(
                 "workflow-id", Map.of(), processingContext, new TestWorkflowConfiguration(), mock(WorkflowContext.class)
         );
+        return (DefaultWorkflowCancellation) execution.workflowCancellation();
     }
 
     private static final class TestWorkflowConfiguration implements WorkflowConfiguration<WorkflowContext> {

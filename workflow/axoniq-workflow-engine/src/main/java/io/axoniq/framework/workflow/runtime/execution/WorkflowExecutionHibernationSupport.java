@@ -24,7 +24,7 @@ import java.util.function.Supplier;
  * and leaving memory once the engine recorded it as hibernated.
  * <p>
  * A workflow is at a safe point when only the outside world can move it on: no step is in progress, meaning no
- * primitive call like {@code waitForEvent} is still running, no task is queued, no workflow cancellation is pending,
+ * primitive call like {@code execute} is still running, no task is queued, no workflow cancellation is pending,
  * and every active step is a running, open wait for an event or a deadline. The check runs as a task, so at that
  * moment the body waits on a step result or a combinator.
  * <p>

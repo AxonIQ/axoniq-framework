@@ -157,8 +157,8 @@ public class SimpleWorkflowManager implements WorkflowManager {
 
     /**
      * Resolves the live workflows matching a query: the executions in memory, plus the workflows registered for
-     * cancellation that are not in memory, sourced from the {@link WorkflowStore}. A workflow that runs on another node
-     * is not registered here, so it never matches.
+     * cancellation that are not in memory, sourced from the {@link WorkflowStore}. A workflow that runs on another
+     * segment is not registered here, so it never matches.
      */
     private CompletableFuture<List<WorkflowState>> matchingLive(WorkflowStateQuery query) {
         return executionRepository.findAll(query).thenCompose(executions -> {

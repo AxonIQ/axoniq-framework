@@ -220,7 +220,8 @@ public class ConfigurationExamples {
         WorkflowModule.configure("order-workflows", SimpleWorkflowContext.class)
                       .definition(d -> d.autodetected(c -> new OrderFulfillmentWorkflow()))
                       .withHibernation(WorkflowHibernationConfiguration.defaults()
-                                                                       .withInterval(Duration.ofSeconds(10)));
+                                                                       .withIdleScanInterval(Duration.ofSeconds(10))
+                                                                       .withAwakenRetryInterval(Duration.ofSeconds(5)));
         // end::hibernation-interval[]
     }
 

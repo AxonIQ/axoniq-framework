@@ -53,20 +53,21 @@ import java.util.function.Supplier;
  * execution's, which closes the execution's: a request that still reaches it fails, and a repeated request reaches the
  * stand-in.
  * <p>
- * Every hibernation interval, an idle scan asks the running executions in memory to hibernate. A hibernated workflow keeps a
- * timer for its nearest deadline and a stand-in {@link WorkflowCancellation}, and its wait association rows stay in the
- * index.
+ * Every idle scan interval, an idle scan asks the running executions in memory to hibernate. A hibernated workflow
+ * keeps a timer for its nearest deadline and a stand-in {@link WorkflowCancellation}, and its wait association rows
+ * stay in the index.
  * <p>
  * An event for a hibernated workflow never waits for the event store. It is queued for the workflow, and a wake on a
  * wake thread restores the workflow and hands it the queued events in order. Until then the segment holds its
  * checkpoint, so a crash or a release replays the queued events instead of skipping them.
  * <p>
- * The release of a segment, also when the application stops, forgets its hibernated workflows. The next claim of the
+ * When a segment is released or when the application stops, hibernated workflows are forgotten. The next claim of the
  * segment, on any node, restores every running workflow of the segment, and the next idle scan sends the idle ones out of
  * memory again.
  * <p>
- * The {@link WorkflowEngine} creates it when the hibernation setting of the workflow module is enabled, starts it with
- * the engine and stops it on shutdown.
+ * The {@link WorkflowEngine} creates a {@code WorkflowEngineHibernationSupport} when the hibernation setting of the
+ * workflow module is enabled. The {@code WorkflowEngineHibernationSupport} is started and shutdown by the
+ * {@code WorkflowEngine} that owns it.
  *
  * @author Stefan Dragisic
  * @since 5.5.0
@@ -76,9 +77,13 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
     private static final Logger logger = LoggerFactory.getLogger(WorkflowEngineHibernationSupport.class);
     // The lock that keeps a hibernation and the completion of a claim apart from a release of the same segment. Taken
     // after the lock of a workflow, never before it.
-    private static final String SEGMENT_LOCK = "segment-lock";
-    // The wait before the first retry of a failed wake. Each next retry waits twice as long, up to the interval.
+    private static final String SEGMENT_LOCK = "__segment-lock";
+    // The wait before the first retry of a failed wake. Each next retry waits twice as long, up to the awaken retry
+    // interval.
     private static final Duration FIRST_RETRY_DELAY = Duration.ofSeconds(1);
+    // For a wake that needs nothing done to the restored execution before its body starts.
+    private static final Consumer<WorkflowExecution> NO_OP = restored -> {
+    };
 
     private final WorkflowScheduler scheduler;
     private final Clock clock;
@@ -88,7 +93,8 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
     private final UnitOfWorkFactory unitOfWorkFactory;
     private final Supplier<Duration> restoreTimeout;
     private final WorkflowLoader loader;
-    private final Duration interval;
+    private final Duration idleScanInterval;
+    private final Duration awakenRetryInterval;
     private final Executor wakeExecutor;
     private final LockFactory lockFactory = PessimisticLockFactory.usingDefaults();
     private final Map<String, Hibernation> hibernations = new ConcurrentHashMap<>();
@@ -115,7 +121,8 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
      * @param unitOfWorkFactory   creates the unit of work of a wake outside event handling
      * @param restoreTimeout      the time a wake may take to load a workflow
      * @param loader              reads a hibernated workflow back from the event store
-     * @param interval            the time between 2 idle scans, and the longest wait before a failed wake is tried again
+     * @param idleScanInterval    the time between 2 idle scans
+     * @param awakenRetryInterval the longest wait before a failed wake is tried again
      * @param wakeExecutor        runs the wakes, which load from the store, so they never run on the timer thread or
      *                            the event processor thread
      */
@@ -127,7 +134,8 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
                                      UnitOfWorkFactory unitOfWorkFactory,
                                      Supplier<Duration> restoreTimeout,
                                      WorkflowLoader loader,
-                                     Duration interval,
+                                     Duration idleScanInterval,
+                                     Duration awakenRetryInterval,
                                      Executor wakeExecutor) {
         this.scheduler = Objects.requireNonNull(scheduler, "The WorkflowScheduler must not be null.");
         this.clock = Objects.requireNonNull(clock, "The Clock must not be null.");
@@ -139,7 +147,9 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
         this.unitOfWorkFactory = Objects.requireNonNull(unitOfWorkFactory, "The UnitOfWorkFactory must not be null.");
         this.restoreTimeout = Objects.requireNonNull(restoreTimeout, "The restore timeout must not be null.");
         this.loader = Objects.requireNonNull(loader, "The WorkflowLoader must not be null.");
-        this.interval = Objects.requireNonNull(interval, "The interval must not be null.");
+        this.idleScanInterval = Objects.requireNonNull(idleScanInterval, "The idle scan interval must not be null.");
+        this.awakenRetryInterval = Objects.requireNonNull(awakenRetryInterval,
+                                                          "The awaken retry interval must not be null.");
         this.wakeExecutor = Objects.requireNonNull(wakeExecutor, "The wake Executor must not be null.");
     }
 
@@ -223,8 +233,7 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
             firstQueued = queued.size() == 1;
         }
         if (firstQueued) {
-            wakeAsync(workflowId, restored -> {
-            });
+            wakeAsync(workflowId, NO_OP);
         }
         return true;
     }
@@ -359,12 +368,17 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
         }
         WorkflowScheduler.ScheduledTask scan;
         try {
-            scan = scheduler.schedule(clock.instant().plus(interval));
+            scan = scheduler.schedule(clock.instant().plus(idleScanInterval));
         } catch (RuntimeException e) {
             logger.error("Idle scans stopped: the next idle scan could not be scheduled.", e);
             return;
         }
         nextIdleScan = scan;
+        if (!running) {
+            // stop() ran after the check above, so it cancelled the timer before this one.
+            scan.cancel();
+            return;
+        }
         scan.completion().whenComplete((ignored, cancelled) -> {
             // Only stop() cancels the timer of an idle scan, so a cancelled one runs no scan and schedules no next one.
             if (cancelled != null) {
@@ -458,8 +472,7 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
         addHibernation(workflowId, new Hibernation(segment, timer));
         cancellationService.register(workflowId,
                                      new HibernatedWorkflowCancellation(workflowId, this, cancellationService));
-        timer.completion().thenCompose(ignored -> wakeAsync(workflowId, restored -> {
-        }));
+        timer.completion().thenRun(() -> wakeAsync(workflowId, NO_OP));
     }
 
     /**
@@ -599,9 +612,9 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
     /**
      * Replaces the timer of the given hibernation, whose wake failed, with one that wakes the workflow again. Does
      * nothing when that hibernation ended meanwhile: the workflow woke, was dropped, or hibernated again with a timer
-     * of its own. The first retry comes after 1 second, and each next one after twice the wait before it, up to one
-     * hibernation interval. A short outage of the event store then delays the workflow by seconds, while a long one
-     * costs at most 1 load per interval.
+     * of its own. The first retry comes after 1 second, and each next one after twice the wait before it, up to the
+     * awaken retry interval. A short outage of the event store then delays the workflow by seconds, while a long one
+     * costs at most 1 load per awaken retry interval.
      */
     private void retryWake(String workflowId, Hibernation failed, Throwable failure) {
         if (!running) {
@@ -612,13 +625,12 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
                 return;
             }
             var delay = failed.retryDelay() == null ? FIRST_RETRY_DELAY : failed.retryDelay().multipliedBy(2);
-            if (delay.compareTo(interval) > 0) {
-                delay = interval;
+            if (delay.compareTo(awakenRetryInterval) > 0) {
+                delay = awakenRetryInterval;
             }
             logger.warn("Could not wake hibernated workflow [{}]. Trying again in {}.", workflowId, delay, failure);
             failed.retryAfter(delay, scheduler.schedule(clock.instant().plus(delay)));
-            failed.wakeTimer().completion().thenCompose(retried -> wakeAsync(workflowId, restored -> {
-            }));
+            failed.wakeTimer().completion().thenRun(() -> wakeAsync(workflowId, NO_OP));
         }
     }
 
