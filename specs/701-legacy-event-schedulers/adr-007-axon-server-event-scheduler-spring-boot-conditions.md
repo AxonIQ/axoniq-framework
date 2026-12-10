@@ -29,6 +29,9 @@ for the kind of context would have to look into the Axon configuration. An appli
 another way would then lose its scheduler without notice. On an older Axon Server, a failing call is better than a
 missing scheduler, because Axon Server's error names the cause.
 
+Under multi-tenancy, the application fails to start unless it defines its own event scheduler. The scheduler uses one
+context, so it would schedule the events of every tenant in the default context.
+
 ## Approach
 
 The auto-configuration backs off when the application defines its own event scheduler, or switches Axon Server or
@@ -40,6 +43,7 @@ Axon Framework 4.
 | Option | Why not |
 |---|---|
 | **Axon Framework 4 conditions** | Selected. |
+| Register the scheduler under multi-tenancy too | The events of every tenant would fire in the default context, without an error. |
 | Also require the aggregate-based event store | The condition must look into the Axon configuration, and an application configured in another way loses its scheduler without notice. |
 
 ## Consequences
@@ -47,5 +51,6 @@ Axon Framework 4.
 - A migrated application keeps its event scheduler with no configuration.
 - An application on a DCB context gets a working event scheduler on Axon Server 2026.1.3 and later. On an older Axon
   Server, its calls fail with Axon Server's error. To use another scheduler, the application defines its own.
+- A multi-tenant application defines its own event scheduler, or disables multi-tenancy.
 - As in Axon Framework 4, an application on Axon Server that wants JobRunr or db-scheduler defines that scheduler
   itself.

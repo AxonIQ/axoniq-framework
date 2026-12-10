@@ -9,8 +9,11 @@
 package org.axonframework.extension.springboot.autoconfig;
 
 import io.axoniq.framework.axonserver.connector.api.AxonServerConnectionManager;
+import net.bytebuddy.ByteBuddy;
+import net.bytebuddy.dynamic.loading.ClassLoadingStrategy;
 import org.axonframework.axonserver.connector.event.axon.AxonServerEventScheduler;
 import org.axonframework.axonserver.connector.event.axon.AxonServerStandIn;
+import org.axonframework.common.AxonConfigurationException;
 import org.axonframework.eventhandling.scheduling.EventScheduler;
 import org.axonframework.eventhandling.scheduling.ScheduleToken;
 import org.axonframework.eventhandling.scheduling.java.SimpleEventScheduler;
@@ -111,6 +114,65 @@ class LegacyAxonServerEventSchedulerAutoConfigurationTest {
             libraryContext.withUserConfiguration(LegacyEventSchedulerAutoConfigurationTest.JobSchedulerContext.class)
                           .run(context -> assertThat(context).hasSingleBean(EventScheduler.class)
                                                              .hasSingleBean(AxonServerEventScheduler.class));
+        }
+    }
+
+    /**
+     * The Axon Server event scheduler is not tenant-aware, so a multi-tenant application starts only with an event
+     * scheduler of its own.
+     */
+    @Nested
+    class WithMultiTenancy {
+
+        // The multi-tenancy module on the class path of the test would make every test configuration multi-tenant, so
+        // only this context gets the class the auto-configuration detects multi-tenancy by.
+        private final ApplicationContextRunner multiTenantContext =
+                testContext.withClassLoader(classLoaderWithMultiTenancy());
+
+        @Test
+        void failsToStartWithoutAnEventSchedulerOfTheApplication() {
+            multiTenantContext.run(context -> assertThat(context)
+                    .getFailure()
+                    .rootCause()
+                    .isInstanceOf(AxonConfigurationException.class)
+                    .hasMessageContaining("not tenant-aware"));
+        }
+
+        @Test
+        void failsToStartRatherThanFallingBackToASchedulingLibrary() {
+            new ApplicationContextRunner()
+                    .withUserConfiguration(LegacyEventSchedulerAutoConfigurationTest.BaseContext.class,
+                                           LegacyEventSchedulerAutoConfigurationTest.DbSchedulerContext.class)
+                    .withClassLoader(classLoaderWithMultiTenancy())
+                    .run(context -> assertThat(context)
+                            .getFailure()
+                            .rootCause()
+                            .isInstanceOf(AxonConfigurationException.class)
+                            .hasMessageContaining("not tenant-aware"));
+        }
+
+        @Test
+        void startsWithAnEventSchedulerOfTheApplication() {
+            multiTenantContext.withUserConfiguration(CustomEventSchedulerContext.class)
+                              .run(context -> assertThat(context).hasNotFailed()
+                                                                 .hasSingleBean(EventScheduler.class)
+                                                                 .doesNotHaveBean(AxonServerEventScheduler.class));
+        }
+
+        @Test
+        void configuresTheAxonServerEventSchedulerWhenMultiTenancyIsDisabled() {
+            multiTenantContext.withPropertyValues("axon.multitenancy.enabled=false")
+                              .run(context -> assertThat(context).hasSingleBean(AxonServerEventScheduler.class));
+        }
+
+        private static ClassLoader classLoaderWithMultiTenancy() {
+            return new ByteBuddy().subclass(Object.class)
+                                  .name("io.axoniq.framework.messaging.multitenancy.configuration."
+                                                + "MultiTenancyConfigurationDefaults")
+                                  .make()
+                                  .load(WithMultiTenancy.class.getClassLoader(), ClassLoadingStrategy.Default.WRAPPER)
+                                  .getLoaded()
+                                  .getClassLoader();
         }
     }
 

@@ -240,6 +240,13 @@
             <version>${testcontainers.version}</version>
             <scope>test</scope>
         </dependency>
+        <!-- Puts a multi-tenancy marker class on the class path of a single Spring test context. The multi-tenancy
+             module itself would make every test configuration multi-tenant. -->
+        <dependency>
+            <groupId>net.bytebuddy</groupId>
+            <artifactId>byte-buddy</artifactId>
+            <scope>test</scope>
+        </dependency>
         <!-- Spring (Boot) testing -->
         <dependency>
             <groupId>org.springframework</groupId>
