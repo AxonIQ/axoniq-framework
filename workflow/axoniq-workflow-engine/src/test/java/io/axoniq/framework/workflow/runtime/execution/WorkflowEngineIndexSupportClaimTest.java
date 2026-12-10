@@ -9,7 +9,6 @@ package io.axoniq.framework.workflow.runtime.execution;
 
 import io.axoniq.framework.messaging.eventstreaming.MultiSourceTrackingToken;
 import io.axoniq.framework.workflow.dsl.api.WorkflowStatus;
-import io.axoniq.framework.workflow.index.inmemory.InMemoryWorkflowIndex;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowStarted;
 import io.axoniq.framework.workflow.runtime.util.MetadataUtils;
 import org.apache.logging.log4j.Level;
@@ -65,7 +64,7 @@ class WorkflowEngineIndexSupportClaimTest {
                                                                             new WorkflowEventTagResolver());
     private final UnitOfWorkFactory unitOfWorkFactory =
             new SimpleUnitOfWorkFactory(new EventStoreApplicationContext(eventStore));
-    private final InMemoryWorkflowIndex index = new InMemoryWorkflowIndex();
+    private final WorkflowIndex index = inMemoryIndex();
     private final WorkflowEngineIndexSupport testSubject =
             new WorkflowEngineIndexSupport(index, MODULE, unitOfWorkFactory, workflowId -> true);
 
@@ -255,6 +254,20 @@ class WorkflowEngineIndexSupportClaimTest {
                                 .executeWithResult(context -> testSubject.claim(Segment.ROOT_SEGMENT, token, context))
                                 .orTimeout(5, TimeUnit.SECONDS)
                                 .join();
+    }
+
+    /**
+     * Creates an {@code InMemoryWorkflowIndex} by name. The in-memory index depends on this package, so a reference to
+     * its type here would make a package cycle.
+     */
+    private static WorkflowIndex inMemoryIndex() {
+        try {
+            return (WorkflowIndex) Class.forName("io.axoniq.framework.workflow.index.inmemory.InMemoryWorkflowIndex")
+                                        .getDeclaredConstructor()
+                                        .newInstance();
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Could not create the in-memory workflow index", e);
+        }
     }
 
     private void publish(EventMessage... events) {
