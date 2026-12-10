@@ -231,7 +231,7 @@ How Axon Framework 4 wrote them depends on the serializer of your application.
 
 === Jackson (JSON)
 
-No action is required.
+No action is required, unless a processor was replaying when Axon Framework 4 stopped: see xref:migration:paths/token-store.adoc#replay-tokens[Replay tokens].
 Axon Framework 5 reads the tokens with its Jackson-based converter, and maps the class names of Axon Framework 4 to the new classes: `org.axonframework.eventhandling.GlobalSequenceTrackingToken` and its siblings.
 Once a processor updates a token, it stores it under the new class name, so the collection migrates itself while the processors run.
 
