@@ -77,6 +77,9 @@ include::example$workflows/errorhandling/ErrorHandlingExamples.java[tag=catch-st
 <.> Decide the outcome yourself.
 Without `fail`, the workflow continues to the next step.
 
+NOTE: `StepInterruptedException` extends `StepFailedException`, so this catch block also runs when the engine stops the body, for example when its segment is released or the workflow hibernates.
+Rethrow the `StepInterruptedException` in that case, see xref:configuration.adoc#hibernation[Hibernation].
+
 With a non-blocking step, check the result:
 
 [source,java]

@@ -242,6 +242,49 @@ An application that enables snapshots without a `SnapshotStore` fails to start.
 A snapshot is taken while an entity is sourced, so the first restore after enabling snapshots still replays the full history.
 See xref:snapshotting:index.adoc[Snapshotting] for snapshot policies and snapshot stores.
 
+[[hibernation]]
+== Hibernation
+
+A workflow that waits for days or months holds memory the whole time it waits.
+With hibernation enabled, the engine removes such a workflow from memory while it waits, and restores it from the event store when it is needed again.
+
+[source,java]
+----
+include::example$workflows/configuration/ConfigurationExamples.java[tag=hibernation,indent=0]
+----
+
+Hibernation is a setting of the workflow module, and it's disabled by default.
+It applies to every workflow of the module.
+Workflows that need different settings go into separate workflow modules.
+
+A workflow hibernates only while it waits for events or deadlines, never while an `execute` step runs.
+It wakes up when an event it waits for arrives, when the nearest timeout of its waits expires, or when a cancellation is requested for it.
+A cancellation that reaches a workflow at the moment it hibernates fails with a `CancellationException`.
+Retrying the failed cancellation request wakes the workflow and cancels it.
+Hibernating writes no events.
+
+To avoid unnecessary wake-ups and event store loads, give the waits of hibernating workflows associations (see xref:waiting-for-events.adoc#_association_dsl[Association DSL]).
+Associations let the engine match an incoming event to the exact workflow instance via the wait index, so only that workflow is loaded from the event store.
+Without associations (for example, a wait with only a custom predicate), the engine has to wake and replay every hibernated workflow waiting on the same event name just to evaluate the predicate.
+
+Every 30 seconds, the engine asks the workflows in memory to hibernate.
+To change that, pass a `WorkflowHibernationConfiguration` with another idle scan interval:
+
+[source,java]
+----
+include::example$workflows/configuration/ConfigurationExamples.java[tag=hibernation-interval,indent=0]
+----
+
+A wake that failed, for example because the event store was unreachable, is tried again after 1 second, and then after twice as long each time, up to the awaken retry interval, 30 seconds by default.
+While a wake fails, the segment of the workflow keeps its stored token, so its events are processed again after a restart.
+
+Hibernation trades memory for load time, because every wake replays the history of the workflow.
+It is thus recommended to only enable hibernation for workflows that may wait for days, weeks, or months.
+Keep it disabled for many short-lived workflows, or for workflows with short timeouts, because they would load again and again otherwise.
+After a restart, or when a node claims a segment, the engine replays every unfinished workflow of that segment, which then hibernates again at the same wait.
+
+Hibernation relies on the workflow body being deterministic, like every replay does.
+
 [[spring-boot]]
 == Spring Boot
 

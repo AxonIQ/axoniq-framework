@@ -12,7 +12,6 @@ import io.axoniq.framework.workflow.history.api.WorkflowHistory;
 import io.axoniq.framework.workflow.history.api.WorkflowHistoryRepository;
 import io.axoniq.framework.workflow.query.api.WorkflowStateQuery;
 import io.axoniq.framework.workflow.query.utils.WorkflowStateQueryMatcher;
-import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowExecution;
 import io.axoniq.framework.workflow.runtime.api.manager.NonUniqueWorkflowInstanceMatchException;
 import io.axoniq.framework.workflow.runtime.api.manager.WorkflowInstance;
 import io.axoniq.framework.workflow.runtime.api.manager.WorkflowInstances;
@@ -87,14 +86,6 @@ public class SimpleWorkflowManager implements WorkflowManager {
                     .map(WorkflowStateQuery.WorkflowIdCriterion::workflowId);
     }
 
-    private static <T> CompletableFuture<T> cancellation(CancellationOperation<T> operation) {
-        try {
-            return operation.request();
-        } catch (RuntimeException e) {
-            return CompletableFuture.failedFuture(e);
-        }
-    }
-
     private static <T> CompletableFuture<T> cancellation(CancellationOperation<T> operation,
                                                          @Nullable T unavailableResult) {
         try {
@@ -164,11 +155,27 @@ public class SimpleWorkflowManager implements WorkflowManager {
                                 .executeWithResult(context -> workflowStore.findWorkflow(workflowId, context));
     }
 
+    /**
+     * Resolves the live workflows matching a query: the executions in memory, plus the workflows registered for
+     * cancellation that are not in memory, sourced from the {@link WorkflowStore}. A workflow that runs on another
+     * segment is not registered here, so it never matches.
+     */
     private CompletableFuture<List<WorkflowState>> matchingLive(WorkflowStateQuery query) {
-        return executionRepository.findAll(query)
-                                  .thenApply(executions -> executions.stream()
-                                                                     .map(WorkflowExecution::state)
-                                                                     .toList());
+        return executionRepository.findAll(query).thenCompose(executions -> {
+            var byId = new LinkedHashMap<String, WorkflowState>();
+            executions.forEach(execution -> byId.putIfAbsent(execution.state().workflowId(), execution.state()));
+            var notInMemory = cancellationService.registeredWorkflowIds()
+                                                 .stream()
+                                                 .filter(workflowId -> executionRepository.findById(workflowId)
+                                                                                          .isEmpty())
+                                                 .toList();
+            return sourceAll(notInMemory).thenApply(sourced -> {
+                sourced.stream()
+                       .filter(state -> WorkflowStateQueryMatcher.matches(query, state))
+                       .forEach(state -> byId.putIfAbsent(state.workflowId(), state));
+                return List.copyOf(byId.values());
+            });
+        });
     }
 
     private CompletableFuture<Optional<WorkflowState>> singleMatch(WorkflowStateQuery query) {
@@ -321,9 +328,10 @@ public class SimpleWorkflowManager implements WorkflowManager {
             return matchingLive(query).thenCompose(states -> {
                 var operations = new ArrayList<CompletableFuture<Boolean>>();
                 for (WorkflowState state : states) {
-                    operations.add(cancellation(() -> cancellationService.requestStepCancellation(
-                            state.workflowId(), stepName, cause
-                    )));
+                    operations.add(cancellation(
+                            () -> cancellationService.requestStepCancellation(state.workflowId(), stepName, cause),
+                            false
+                    ));
                 }
                 return CompletableFuture.allOf(operations.toArray(CompletableFuture[]::new))
                                         .thenApply(ignored -> !operations.isEmpty());
@@ -335,9 +343,10 @@ public class SimpleWorkflowManager implements WorkflowManager {
             return matchingLive(query).thenCompose(states -> {
                 var operations = new ArrayList<CompletableFuture<Integer>>();
                 for (WorkflowState state : states) {
-                    operations.add(cancellation(() -> cancellationService.requestCancellationOfAllSteps(
-                            state.workflowId(), cause
-                    )));
+                    operations.add(cancellation(
+                            () -> cancellationService.requestCancellationOfAllSteps(state.workflowId(), cause),
+                            0
+                    ));
                 }
                 return CompletableFuture.allOf(operations.toArray(CompletableFuture[]::new))
                                         .thenApply(ignored -> operations.stream()
@@ -351,9 +360,10 @@ public class SimpleWorkflowManager implements WorkflowManager {
             return matchingLive(query).thenCompose(states -> {
                 var operations = new ArrayList<CompletableFuture<Void>>();
                 for (WorkflowState state : states) {
-                    operations.add(cancellation(() -> cancellationService.requestWorkflowCancellation(
-                            state.workflowId(), cause
-                    )));
+                    operations.add(cancellation(
+                            () -> cancellationService.requestWorkflowCancellation(state.workflowId(), cause),
+                            null
+                    ));
                 }
                 return CompletableFuture.allOf(operations.toArray(CompletableFuture[]::new));
             });
