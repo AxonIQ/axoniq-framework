@@ -613,7 +613,14 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
                 delay = awakenRetryInterval;
             }
             logger.warn("Could not wake hibernated workflow [{}]. Trying again in {}.", workflowId, delay, failure);
-            failed.retryAfter(delay, scheduler.schedule(clock.instant().plus(delay)));
+            WorkflowScheduler.ScheduledTask retryTimer;
+            try {
+                retryTimer = scheduler.schedule(clock.instant().plus(delay));
+            } catch (RuntimeException e) {
+                logger.error("Could not schedule retry wake for hibernated workflow [{}].", workflowId, e);
+                return;
+            }
+            failed.retryAfter(delay, retryTimer);
             failed.wakeTimer().completion().thenRun(() -> wakeAsync(workflowId, NO_OP));
         }
     }
