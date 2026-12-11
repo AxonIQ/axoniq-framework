@@ -98,7 +98,7 @@ class BusinessEventBroadcastRoutingTest {
 
     private static String idOnAnotherSegmentThan(String workflowId) {
         return IntStream.rangeClosed(1, 1_000)
-                        .mapToObj(index -> "publisher-" + index)
+                        .mapToObj(index -> "instance-" + index)
                         .filter(id -> owningSegment(id).getSegmentId() != owningSegment(workflowId).getSegmentId())
                         .findFirst()
                         .orElseThrow(() -> new AssertionError("No id landed on another segment"));
@@ -207,15 +207,19 @@ class BusinessEventBroadcastRoutingTest {
 
     @Test
     void anEventThatStartsOneWorkflowStillWakesAWaitingInstanceOnAnotherSegment() {
+        // given
         register("Alpha", "1.0.0", always(), event -> "alpha-1");
         var waitingId = idOnAnotherSegmentThan("alpha-1");
         var waiting = execution(waitingId);
         repository.save(waitingId, () -> waiting);
+        var event = startEvent();
 
-        deliver(startEvent());
+        // when
+        deliver(event);
 
+        // then
         assertThat(started).as("the event starts its one candidate exactly once").containsExactly("alpha-1");
-        verify(waiting, times(1)).onEvent(any(), any());
+        verify(waiting, times(1)).onEvent(eq(event), any());
     }
 
     @Test
