@@ -247,11 +247,16 @@ class WorkflowConfigurerHibernationTest {
             assertThat(scheduler.awaitHeldRetryWake()).isTrue();
 
             // when: a release of the segments waits for the workflow while its retry is scheduled
-            var release = Thread.ofPlatform().start(() -> IntStream.range(0, SEGMENT_COUNT).forEach(
-                    segmentId -> WorkflowEngineHibernationAccess.startReleaseOf(
-                            engine, new Segment(segmentId, SEGMENT_COUNT - 1)
-                    )
-            ));
+            var releaseStarted = new CountDownLatch(1);
+            var release = Thread.ofPlatform().start(() -> {
+                releaseStarted.countDown();
+                IntStream.range(0, SEGMENT_COUNT).forEach(
+                        segmentId -> WorkflowEngineHibernationAccess.startReleaseOf(
+                                engine, new Segment(segmentId, SEGMENT_COUNT - 1)
+                        )
+                );
+            });
+            assertThat(releaseStarted.await(5, TimeUnit.SECONDS)).isTrue();
             await().atMost(5, TimeUnit.SECONDS).until(() -> Set.of(Thread.State.WAITING,
                                                                   Thread.State.TIMED_WAITING,
                                                                   Thread.State.BLOCKED)
@@ -290,7 +295,7 @@ class WorkflowConfigurerHibernationTest {
                                                                       WorkflowStatus.COMPLETED));
             } finally {
                 idleScansRunning.set(false);
-                idleScans.join(Duration.ofSeconds(5));
+                assertThat(idleScans.join(Duration.ofSeconds(5))).isTrue();
             }
         }
 
