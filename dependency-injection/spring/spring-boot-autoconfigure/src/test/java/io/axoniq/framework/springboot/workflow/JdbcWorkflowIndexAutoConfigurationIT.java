@@ -163,10 +163,7 @@ class JdbcWorkflowIndexAutoConfigurationIT {
                         "axon.multitenancy.enabled", "false",
                         "spring.datasource.url", postgres.getJdbcUrl(),
                         "spring.datasource.username", postgres.getUsername(),
-                        "spring.datasource.password", postgres.getPassword(),
-                        "spring.autoconfigure.exclude",
-                        "org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration,"
-                                + "org.springframework.boot.autoconfigure.data.jpa.JpaRepositoriesAutoConfiguration"
+                        "spring.datasource.password", postgres.getPassword()
                 ))
                 .run();
         // The workflow processor starts at the head of the stream. Once its tokens are stored, that position is
@@ -235,7 +232,12 @@ class JdbcWorkflowIndexAutoConfigurationIT {
     }
 
     @Configuration
-    @EnableAutoConfiguration
+    // Excluded here, not with the spring.autoconfigure.exclude property: the build sets that property for every
+    // integration test, which would replace a value given by this test.
+    @EnableAutoConfiguration(excludeName = {
+            "org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration",
+            "org.springframework.boot.autoconfigure.data.jpa.JpaRepositoriesAutoConfiguration"
+    })
     static class WaitingWorkflowApplication {
 
         @Bean
