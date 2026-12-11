@@ -297,8 +297,9 @@ public class ExecuteDelegate extends AbstractStepExecutor implements ExecutePrim
      * @param publish  publishes this execution's start record for the attempt
      * @param expected the step status the start record evolves the step into
      * @return {@code true} when the store accepted this execution's append, so this execution owns the attempt and may
-     * run its action. {@code false} when the append was rejected, when the step reached the expected status before this
-     * execution's append ran, or when the wait was interrupted (the interrupt flag is restored)
+     * run its action. {@code false} when the append was rejected, or when the step reached the expected status before
+     * this execution's append ran
+     * @throws StepInterruptedException if the wait is interrupted, with the interrupt flag restored
      */
     private boolean tryStartStep(String stepName, Supplier<CompletableFuture<Void>> publish, StepStatus expected) {
         var ownStarted = new AtomicReference<CompletableFuture<Void>>();
@@ -307,7 +308,7 @@ public class ExecuteDelegate extends AbstractStepExecutor implements ExecutePrim
             workflowExecution.awaitStateChange(WorkflowStateUtils.stepStatus(stepName, expected));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return false;
+            throw new StepInterruptedException("Interrupted while awaiting step '" + stepName + "'", e);
         }
         var ownAppend = ownStarted.get();
         if (ownAppend == null) {
