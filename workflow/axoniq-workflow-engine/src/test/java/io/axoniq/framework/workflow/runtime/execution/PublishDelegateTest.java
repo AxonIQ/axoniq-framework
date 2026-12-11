@@ -7,6 +7,7 @@
  */
 package io.axoniq.framework.workflow.runtime.execution;
 
+import io.axoniq.framework.workflow.dsl.api.StepInterruptedException;
 import io.axoniq.framework.workflow.dsl.api.StepStatus;
 import io.axoniq.framework.workflow.dsl.api.WorkflowState;
 import io.axoniq.framework.workflow.dsl.api.WorkflowStep;
@@ -209,17 +210,16 @@ class PublishDelegateTest {
     class InterruptedAwait {
 
         @Test
-        void returnsCanceledAndKeepsTheInterruptFlag() throws InterruptedException {
+        void throwsStepInterruptedExceptionAndKeepsTheInterruptFlag() throws InterruptedException {
             // given
             when(state.containsStep(STEP_NAME)).thenReturn(false);
             doThrow(new InterruptedException()).when(workflowExecution).awaitStateChange(any());
 
-            // when
-            WorkflowStepResult result = delegate.publish(PrimitiveCommands.publish(STEP_NAME,
-                                                                                   userEvent(Metadata.emptyInstance())));
-
-            // then
-            assertThat(result.canceled()).isTrue();
+            // when / then
+            assertThatThrownBy(() -> delegate.publish(PrimitiveCommands.publish(STEP_NAME,
+                                                                                userEvent(Metadata.emptyInstance()))))
+                    .isInstanceOf(StepInterruptedException.class)
+                    .hasCauseInstanceOf(InterruptedException.class);
             assertThat(Thread.interrupted()).as("interrupt flag must be re-set for the caller").isTrue();
         }
     }

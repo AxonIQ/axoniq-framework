@@ -20,8 +20,9 @@ import org.jspecify.annotations.Nullable;
  * A stored payload whose class cannot be loaded fails the conversion with a {@link SchedulingException}, so that the
  * scheduling library retries firing the event, rather than publishing an event no handler knows.
  * <p>
- * This class is internal: it only shares the stored layout between the db-scheduler, JobRunr and Quartz event
- * schedulers, which create it from their configured {@link Converter}.
+ * This class is internal: it only shares the stored layout between the db-scheduler, JobRunr, Quartz and Axon Server
+ * event schedulers, which create it from their configured {@link Converter}. The Axon Server event scheduler only
+ * writes with it, as Axon Server fires the events itself.
  *
  * @author Jakob Hatzl
  * @since 5.5.0

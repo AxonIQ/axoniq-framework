@@ -248,6 +248,10 @@
                         <excludeArtifact>axoniq-integrationtests-multitenancy-core</excludeArtifact>
                         <excludeArtifact>axoniq-integrationtests-multitenancy-data-protection</excludeArtifact>
                         <excludeArtifact>axoniq-integrationtests-workflow</excludeArtifact>
+                        <excludeArtifact>axoniq-integrationtests-af4-snapshots</excludeArtifact>
+                        <excludeArtifact>axoniq-integrationtests-af4-snapshots-events</excludeArtifact>
+                        <excludeArtifact>axoniq-integrationtests-af4-snapshots-af4-application</excludeArtifact>
+                        <excludeArtifact>axoniq-integrationtests-af4-snapshots-tests</excludeArtifact>
                         <excludeArtifact>axoniq-docs-samples</excludeArtifact>
                     </excludeArtifacts>
                 </configuration>

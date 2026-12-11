@@ -299,9 +299,7 @@ public class WorkflowEngine implements
             registerCancellation(execution);
             checkpointWorkIndex.register(execution.workflowId(), execution::registerCheckpointWorkStateListener);
             created.add(execution.workflowId());
-            if (isSegmentCaughtUp(segment)) {
-                execute(execution, segment);
-            }
+            execute(execution, segment);
         });
         return created;
     }
@@ -417,7 +415,7 @@ public class WorkflowEngine implements
                 .orTimeout(restoreTimeout.toMillis(), TimeUnit.MILLISECONDS)
                 .whenComplete((restored, failure) -> logFailedRestore(segment, failure))
                 .thenCompose(restored -> loadWaitAssociations(segment, sourcingContext))
-                .thenRun(() -> startRestoredWorkflowsWhenCaughtUp(segment, claimedFrom));
+                .thenRun(() -> startRestoredWorkflows(segment, claimedFrom));
     }
 
     /**
@@ -469,6 +467,7 @@ public class WorkflowEngine implements
      */
     public CompletableFuture<Void> releaseWorkflowsFor(Segment segment) {
         waitIndex.segmentReleased(segment);
+        catchUpSupport.release(segment);
         var released = workflowExecutionRepository.findAll(ownedBy(segment));
         if (released.isEmpty()) {
             return CompletableFuture.completedFuture(null);
@@ -478,7 +477,6 @@ public class WorkflowEngine implements
         released.forEach(WorkflowExecution::stopForShutdown);
         // An execution stopped for recovery skips the termination handler, so the release does its cleanup.
         released.forEach(execution -> removeExecution(execution.workflowId()));
-        catchUpSupport.release(segment);
         return CompletableFuture.completedFuture(null);
     }
 
@@ -499,12 +497,8 @@ public class WorkflowEngine implements
         }
     }
 
-    private void startRestoredWorkflowsWhenCaughtUp(Segment segment, @Nullable TrackingToken claimedFrom) {
-        if (!catchUpSupport.startsAfterClaim(segment, claimedFrom)) {
-            logger.info("Segment {} is catching up; restored workflow executions start after catch-up.",
-                        segment.getSegmentId());
-            return;
-        }
+    private void startRestoredWorkflows(Segment segment, @Nullable TrackingToken claimedFrom) {
+        catchUpSupport.recordClaim(segment, claimedFrom);
         removeTerminalAndStartRestoredWorkflowExecutions(segment, "on claim of segment " + segment.getSegmentId());
     }
 
