@@ -20,20 +20,21 @@ import org.junit.jupiter.api.*;
 import java.time.Duration;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeoutException;
-import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.StreamSupport;
 
-import static org.assertj.core.api.Assertions.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class PagingJpaQueryIterableTest {
 
     // We use the jpatest which includes the simple TestJpaEntry as entity
     private final EntityManagerFactory emf = Persistence.createEntityManagerFactory("jpatest");
-    private final EntityManager entityManager = emf.createEntityManager();
+    private final EntityManager entityManager = emf.createEntityManager(Map.of());
     private final TransactionalExecutor<EntityManager> executor = new EntityManagerExecutor(() -> entityManager);
     private EntityTransaction transaction;
 

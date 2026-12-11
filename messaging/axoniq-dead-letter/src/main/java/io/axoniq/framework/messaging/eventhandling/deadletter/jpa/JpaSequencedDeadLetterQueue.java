@@ -8,19 +8,6 @@
 
 package io.axoniq.framework.messaging.eventhandling.deadletter.jpa;
 
-import org.jspecify.annotations.Nullable;
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.NoResultException;
-import org.axonframework.common.AxonConfigurationException;
-import org.axonframework.common.FutureUtils;
-import org.axonframework.common.TypeReference;
-import org.axonframework.common.tx.TransactionalExecutor;
-import org.axonframework.messaging.core.unitofwork.ProcessingContext;
-import org.axonframework.messaging.core.unitofwork.transaction.TransactionalExecutorProvider;
-import org.axonframework.messaging.eventhandling.EventMessage;
-import org.axonframework.messaging.core.Message;
-import org.axonframework.messaging.core.MessageStream;
-import org.axonframework.messaging.core.Metadata;
 import io.axoniq.framework.messaging.deadletter.Cause;
 import io.axoniq.framework.messaging.deadletter.DeadLetter;
 import io.axoniq.framework.messaging.deadletter.DeadLetterQueueOverflowException;
@@ -29,8 +16,22 @@ import io.axoniq.framework.messaging.deadletter.GenericDeadLetter;
 import io.axoniq.framework.messaging.deadletter.NoSuchDeadLetterException;
 import io.axoniq.framework.messaging.deadletter.SequencedDeadLetterQueue;
 import io.axoniq.framework.messaging.deadletter.WrongDeadLetterTypeException;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.NoResultException;
+import org.axonframework.common.AxonConfigurationException;
+import org.axonframework.common.FutureUtils;
+import org.axonframework.common.TypeReference;
+import org.axonframework.common.jpa.JpaCompatibility;
+import org.axonframework.common.tx.TransactionalExecutor;
 import org.axonframework.conversion.Converter;
+import org.axonframework.messaging.core.Message;
+import org.axonframework.messaging.core.MessageStream;
+import org.axonframework.messaging.core.Metadata;
+import org.axonframework.messaging.core.unitofwork.ProcessingContext;
+import org.axonframework.messaging.core.unitofwork.transaction.TransactionalExecutorProvider;
+import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventhandling.conversion.EventConverter;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -194,10 +195,11 @@ public class JpaSequencedDeadLetterQueue<M extends EventMessage> implements Sequ
                         jpaDeadLetter.getSequenceIdentifier());
 
             return entityManagerExecutor(context).accept(em -> {
-                int deletedRows = em.createQuery(
-                                            "delete from DeadLetterEntry dl where dl.deadLetterId=:deadLetterId")
-                                    .setParameter("deadLetterId", jpaDeadLetter.getId())
-                                    .executeUpdate();
+                int deletedRows = JpaCompatibility.executeUpdate(
+                        em,
+                        "delete from DeadLetterEntry dl where dl.deadLetterId=:deadLetterId",
+                        query -> query.setParameter("deadLetterId", jpaDeadLetter.getId())
+                );
                 if (deletedRows == 0) {
                     logger.info(
                             "JpaDeadLetter with id {} for processing group {} and sequence {} was already evicted",
@@ -534,13 +536,15 @@ public class JpaSequencedDeadLetterQueue<M extends EventMessage> implements Sequ
                                                        @Nullable ProcessingContext context) {
         Instant processingStartedLimit = getProcessingStartedLimit();
         return entityManagerExecutor(context).apply(em -> {
-            int updatedRows = em.createQuery("update DeadLetterEntry dl set dl.processingStarted=:time "
-                                                     + "where dl.deadLetterId=:deadletterId "
-                                                     + "and (dl.processingStarted is null or dl.processingStarted < :processingStartedLimit)")
-                                .setParameter("deadletterId", deadLetter.getId())
-                                .setParameter("time", GenericDeadLetter.clock.instant())
-                                .setParameter("processingStartedLimit", processingStartedLimit)
-                                .executeUpdate();
+            int updatedRows = JpaCompatibility.executeUpdate(
+                    em,
+                    "update DeadLetterEntry dl set dl.processingStarted=:time "
+                            + "where dl.deadLetterId=:deadletterId "
+                            + "and (dl.processingStarted is null or dl.processingStarted < :processingStartedLimit)",
+                    query -> query.setParameter("deadletterId", deadLetter.getId())
+                                  .setParameter("time", GenericDeadLetter.clock.instant())
+                                  .setParameter("processingStartedLimit", processingStartedLimit)
+            );
             if (updatedRows > 0) {
                 logger.info("Claimed dead letter with id [{}] to process.", deadLetter.getId());
                 return true;
@@ -560,10 +564,13 @@ public class JpaSequencedDeadLetterQueue<M extends EventMessage> implements Sequ
 
     @Override
     public CompletableFuture<Void> clear(@Nullable ProcessingContext context) {
-        return FutureUtils.runFailing(() -> entityManagerExecutor(context)
-                .accept(em -> em.createQuery("delete from DeadLetterEntry dl where dl.processingGroup=:processingGroup")
-                                .setParameter(PROCESSING_GROUP_PARAM, processingGroup)
-                                .executeUpdate()));
+        return FutureUtils.runFailing(() -> entityManagerExecutor(context).accept(
+                em -> JpaCompatibility.executeUpdate(
+                        em,
+                        "delete from DeadLetterEntry dl where dl.processingGroup=:processingGroup",
+                        query -> query.setParameter(PROCESSING_GROUP_PARAM, processingGroup)
+                )
+        ));
     }
 
     @Override
