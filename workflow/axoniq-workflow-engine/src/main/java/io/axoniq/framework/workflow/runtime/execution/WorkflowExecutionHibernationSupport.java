@@ -93,12 +93,12 @@ final class WorkflowExecutionHibernationSupport {
      * safe point, so it gets no task that only wakes its thread to say no.
      */
     void request() {
-        var current = handler;
-        if (current == null || !execution.isRunning() || !idle.getAsBoolean()
+        var activeHandler = handler;
+        if (activeHandler == null || !execution.isRunning() || !idle.getAsBoolean()
                 || !requested.compareAndSet(false, true)) {
             return;
         }
-        execution.appendTask(ignored -> hibernateIfSafe(current));
+        execution.appendTask(ignored -> hibernateIfSafe(activeHandler));
     }
 
     /**
@@ -106,10 +106,10 @@ final class WorkflowExecutionHibernationSupport {
      * as a task. Only a hibernation the handler recorded stops the execution: when it is not safe, or the handler
      * fails, the execution stays in memory and keeps running.
      */
-    private void hibernateIfSafe(HibernationHandler current) {
+    private void hibernateIfSafe(HibernationHandler activeHandler) {
         requested.set(false);
         try {
-            current.hibernate(execution, this::openWaitsAtSafePoint);
+            activeHandler.hibernate(execution, this::openWaitsAtSafePoint);
         } catch (RuntimeException e) {
             // When in doubt, a workflow is not safe to hibernate.
             logger.warn("Workflow {} stays in memory: hibernating it failed.", execution.workflowId(), e);
