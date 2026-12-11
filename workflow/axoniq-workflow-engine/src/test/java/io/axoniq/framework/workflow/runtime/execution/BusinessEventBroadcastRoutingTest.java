@@ -64,7 +64,7 @@ import static org.mockito.Mockito.*;
  * The registry is the real {@link SimpleWorkflowConfigurationRegistry} throughout, so the version filtering under test
  * is the one the engine runs rather than a stub of it.
  */
-class NewInstanceCandidateRoutingTest {
+class BusinessEventBroadcastRoutingTest {
 
     private static final int SEGMENT_COUNT = 8;
     private static final List<Segment> SEGMENTS = IntStream.range(0, SEGMENT_COUNT)
