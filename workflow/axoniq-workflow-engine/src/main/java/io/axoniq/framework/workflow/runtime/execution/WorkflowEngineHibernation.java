@@ -68,12 +68,12 @@ sealed interface WorkflowEngineHibernation
     boolean deliver(String workflowId, EventMessage event, ProcessingContext context);
 
     /**
-     * Whether a start for the given workflow id is a duplicate of a hibernated workflow.
+     * Whether the given workflow is hibernated by this engine.
      *
-     * @param workflowId the identifier of the workflow to start
-     * @return {@code true} when the start is a duplicate
+     * @param workflowId the identifier of the workflow
+     * @return {@code true} when the workflow is hibernated
      */
-    boolean isDuplicateOfHibernated(String workflowId);
+    boolean isHibernated(String workflowId);
 
     /**
      * Whether the given segment must keep its stored token where it is, because of events a hibernated workflow did
@@ -143,7 +143,7 @@ sealed interface WorkflowEngineHibernation
         }
 
         @Override
-        public boolean isDuplicateOfHibernated(String workflowId) {
+        public boolean isHibernated(String workflowId) {
             return false;
         }
 

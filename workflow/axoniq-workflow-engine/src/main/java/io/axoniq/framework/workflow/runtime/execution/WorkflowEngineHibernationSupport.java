@@ -239,27 +239,14 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
     }
 
     /**
-     * Whether the given workflow is hibernated here, so a new start with its id is a duplicate.
+     * Whether the given workflow is hibernated here.
      *
      * @param workflowId the identifier of the workflow
      * @return {@code true} when the workflow is hibernated here
      */
-    boolean isHibernated(String workflowId) {
-        return hibernations.containsKey(workflowId);
-    }
-
-    /**
-     * Whether a start for the given workflow id is a duplicate of a hibernated workflow. A duplicate of a workflow in
-     * memory is already rejected by {@link NewWorkflowInstanceRouting#resolveWorkflowIdForNewInstance}. The repository
-     * is read once more after the hibernated workflows: a wake adds the execution before it forgets the hibernated
-     * workflow, so a workflow woken meanwhile is still seen.
-     *
-     * @param workflowId the identifier of the workflow to start
-     * @return {@code true} when the workflow is hibernated here, or was woken meanwhile
-     */
     @Override
-    public boolean isDuplicateOfHibernated(String workflowId) {
-        return isHibernated(workflowId) || repository.findById(workflowId).isPresent();
+    public boolean isHibernated(String workflowId) {
+        return hibernations.containsKey(workflowId);
     }
 
     /**
