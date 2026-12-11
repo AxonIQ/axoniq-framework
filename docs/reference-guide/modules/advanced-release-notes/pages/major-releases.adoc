@@ -3,6 +3,37 @@
 
 All the enhancements and features which have been introduced to our major releases of the Axoniq Framework are noted here.
 
+[#release_5_5]
+== Release 5.5
+
+=== Features
+
+- Workflow index: an optional store of rows per segment for the workflow engine. A segment claim reads only the running workflows, the open waits and the hibernated workflows of its own segment, instead of sourcing them for all segments. A query of the workflow manager for live workflows, such as a cancellation, reads the rows of its candidates instead of sourcing every running workflow. With the workflow index in the database of the token store, a hibernated workflow stays out of memory across a segment claim, also after a crash. It comes as a JPA, a JDBC and an in-memory workflow index; the JPA and the JDBC one share their tables. In a Spring Boot application with JPA or JDBC, the workflow index is on by default. See xref:workflows:configuration.adoc#workflow-index[Workflow index].
+
+=== Upgrade notes
+
+A Spring Boot application with JPA or JDBC gets the workflow index after the upgrade, without any setting.
+With JPA, the persistence provider creates its four tables, like the token table; with JDBC, or with Flyway or Liquibase, create them yourself.
+To keep it off, set `axon.workflow.index.enabled=false`.
+
+The workflow index is built once, by the first segment claim after the upgrade, from the events.
+Every node that runs a workflow module must run with the workflow index, so a rolling upgrade from a version without it is not supported: stop every node of the old version first.
+Its four tables are `WorkflowIndexEntry`, `WorkflowIndexWaitEntry`, `WorkflowIndexInitialization` and `WorkflowIndexSegmentEntry`, or `workflow_index_entry` and so on under the naming strategy of Spring Boot.
+Turning the workflow index off and on again means emptying these tables, its initialization included.
+Otherwise every workflow started while it was off misses its awaited events and its timeout.
+The workflow processor refuses a token reset.
+To build the workflow index again, stop every node, delete the rows of the workflow module from the four tables, and start again: the first segment claim builds it from the events.
+Use the JPA or the JDBC workflow index in production: the in-memory one builds its rows again on every start.
+
+The workflow engine no longer snapshots the list of running workflows, as the workflow index replaces it.
+It neither takes nor reads such snapshots, and ignores the ones that exist.
+Without a workflow index, a segment claim reads the whole list of running workflows from the events.
+`WorkflowSnapshotConfiguration.runningWorkflows`, its policy constant in `WorkflowConfigurationDefaults` and the Spring Boot property `axon.workflow.snapshots.running-workflows.*` are deprecated and have no effect.
+The snapshot of the state of each workflow instance stays.
+
+`findMany(...).requestStepCancellation(...)` of the workflow manager answers `true` only when it recorded a step cancellation, as `findOne(...)` does.
+It answers `false` for an unknown step or a step that is cancelled already, even when a live workflow matched.
+
 [#release_5_4]
 == Release 5.4
 

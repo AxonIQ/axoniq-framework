@@ -12,6 +12,7 @@ import io.axoniq.framework.workflow.runtime.execution.WorkflowEngineHibernationS
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 
@@ -103,6 +104,29 @@ sealed interface WorkflowEngineHibernation
     void claimed(SegmentClaim claim);
 
     /**
+     * Keeps the given workflow of a claimed segment hibernated instead of restoring it. Its row in the
+     * {@link WorkflowIndex} carries a wake time stored with the token, and no event of it follows that token.
+     *
+     * @param workflowId the identifier of the workflow
+     * @param segment    the claimed segment that owns it
+     * @param workflow   the hibernated workflow, as its row recorded it
+     * @param claim      the claim {@link #claiming(Segment)} returned
+     * @return {@code false} when the claim must restore the workflow instead
+     */
+    boolean adopt(String workflowId,
+                  Segment segment,
+                  HibernatedWorkflows.HibernatedWorkflow workflow,
+                  SegmentClaim claim);
+
+    /**
+     * Lets the workflows adopted by the claim of the given segment wake, once that claim started its restored
+     * executions.
+     *
+     * @param segment the segment whose restored executions started, or {@code null} outside a segmented processor
+     */
+    void arm(@Nullable Segment segment);
+
+    /**
      * Forgets the hibernated workflows of the given released segment.
      *
      * @param segment the released segment
@@ -162,6 +186,18 @@ sealed interface WorkflowEngineHibernation
 
         @Override
         public void claimed(SegmentClaim claim) {
+        }
+
+        @Override
+        public boolean adopt(String workflowId,
+                             Segment segment,
+                             HibernatedWorkflows.HibernatedWorkflow workflow,
+                             SegmentClaim claim) {
+            return false;
+        }
+
+        @Override
+        public void arm(@Nullable Segment segment) {
         }
 
         @Override
