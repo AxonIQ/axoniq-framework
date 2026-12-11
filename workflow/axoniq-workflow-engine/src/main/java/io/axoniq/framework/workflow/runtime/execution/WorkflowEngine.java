@@ -353,7 +353,7 @@ public class WorkflowEngine implements
     @Override
     public boolean holdsCheckpoint(Segment segment) {
         return unsafeExecutionsOf(segment).anyMatch(execution -> !execution.isRunning())
-                || hibernationSupport.holdsCheckpoint(segment);
+                || hibernationSupport.hasQueuedEvents(segment);
     }
 
     /**

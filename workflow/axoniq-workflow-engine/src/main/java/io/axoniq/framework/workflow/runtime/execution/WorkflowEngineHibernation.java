@@ -76,13 +76,14 @@ sealed interface WorkflowEngineHibernation
     boolean isHibernated(String workflowId);
 
     /**
-     * Whether the given segment must keep its stored token where it is, because of events a hibernated workflow did
-     * not receive yet.
+     * Whether any hibernated workflow owned by the given segment has queued events waiting for a wake to hand them
+     * over. The engine uses this to hold the segment's checkpoint so queued events are replayed instead of skipped on
+     * a crash or release.
      *
-     * @param segment the segment whose checkpoint is asked for
-     * @return {@code true} when the segment keeps its stored token
+     * @param segment the segment to check
+     * @return {@code true} when a hibernated workflow in the segment has queued events
      */
-    boolean holdsCheckpoint(Segment segment);
+    boolean hasQueuedEvents(Segment segment);
 
     /**
      * Starts a claim of the given segment.
@@ -148,7 +149,7 @@ sealed interface WorkflowEngineHibernation
         }
 
         @Override
-        public boolean holdsCheckpoint(Segment segment) {
+        public boolean hasQueuedEvents(Segment segment) {
             return false;
         }
 

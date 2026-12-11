@@ -258,7 +258,7 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
      * @return {@code true} when a workflow the segment owns has queued events
      */
     @Override
-    public boolean holdsCheckpoint(Segment segment) {
+    public boolean hasQueuedEvents(Segment segment) {
         return queuedEvents.keySet()
                            .stream()
                            .anyMatch(workflowId -> WorkflowSegmentOwnership.ownedBy(segment, workflowId));
