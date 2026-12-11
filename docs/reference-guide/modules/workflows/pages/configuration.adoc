@@ -260,7 +260,7 @@ Workflows that need different settings go into separate workflow modules.
 A workflow hibernates only while it waits for events or deadlines, never while an `execute` step runs.
 It wakes up when an event it waits for arrives, when the nearest timeout of its waits expires, or when a cancellation is requested for it.
 A cancellation that reaches a workflow at the moment it hibernates fails with a `CancellationException`.
-Request it again, and the workflow wakes up for it.
+Retrying the failed cancellation request wakes the workflow and cancels it.
 Hibernating writes no events.
 
 Give the waits of hibernating workflows associations, see xref:waiting-for-events.adoc#_association_dsl[Association DSL].
