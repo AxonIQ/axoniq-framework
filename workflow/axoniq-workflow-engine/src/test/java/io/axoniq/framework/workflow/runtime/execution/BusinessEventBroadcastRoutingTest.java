@@ -344,7 +344,7 @@ class BusinessEventBroadcastRoutingTest {
         register("Beta", "2.0.0", always(), event -> "beta-v2");
 
         assertThat(routing.sequenceIdentifierFor(startEvent(), context(SEGMENTS.getFirst())))
-                .as("two definitions at the highest version are two candidates")
+                .as("every business event is broadcast")
                 .contains(SequencingPolicy.BROADCAST);
 
         SEGMENTS.forEach(segment -> engine.handle(startEvent(), context(segment)));
