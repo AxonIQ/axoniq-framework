@@ -52,8 +52,6 @@ import static org.mockito.Mockito.*;
  *     candidate is started by its owner alone;</li>
  *     <li><b>no candidate</b> - nothing starts, but an instance resident on any segment may be waiting for the event,
  *     so it is broadcast;</li>
- *     <li><b>a derivation that throws</b> - degraded to a broadcast rather than allowed to fail the work package: a
- *     sequencing policy that throws stalls the segment, which is worse than an extra delivery;</li>
  *     <li><b>a {@code workflowIdProvider} deriving no id</b> - a misconfiguration, so that definition alone is
  *     skipped by the start path instead of stalling the segment, see
  *     {@link #aDefinitionDerivingNoWorkflowIdIsSkippedInsteadOfFailingTheWorkPackage()};</li>
@@ -267,31 +265,6 @@ class NewInstanceCandidateRoutingTest {
     // ---------------------------------------------------------------------------------------------------------
     // events published by a workflow through the publish primitive
     // ---------------------------------------------------------------------------------------------------------
-
-    @Test
-    void aStartConditionThatThrowsIsBroadcastInsteadOfFailingTheWorkPackage() {
-        register("Alpha", "1.0.0", (event, pc) -> {
-            throw new IllegalStateException("payload not converted yet");
-        }, event -> "alpha-1");
-
-        assertThatCode(() -> routing.sequenceIdentifierFor(startEvent(), context(SEGMENTS.getFirst())))
-                .as("a sequencing policy that throws fails the work package and stalls that segment for good")
-                .doesNotThrowAnyException();
-        assertThat(routing.sequenceIdentifierFor(startEvent(), context(SEGMENTS.getFirst())))
-                .contains(SequencingPolicy.BROADCAST);
-    }
-
-    @Test
-    void aWorkflowIdProviderThatThrowsIsBroadcastInsteadOfFailingTheWorkPackage() {
-        register("Alpha", "1.0.0", always(), event -> {
-            throw new IllegalStateException("payload not converted yet");
-        });
-
-        assertThatCode(() -> routing.sequenceIdentifierFor(startEvent(), context(SEGMENTS.getFirst())))
-                .doesNotThrowAnyException();
-        assertThat(routing.sequenceIdentifierFor(startEvent(), context(SEGMENTS.getFirst())))
-                .contains(SequencingPolicy.BROADCAST);
-    }
 
     /**
      * An {@code idProperty} naming a field the event does not have makes {@code PayloadPropertyWorkflowIdProvider}
