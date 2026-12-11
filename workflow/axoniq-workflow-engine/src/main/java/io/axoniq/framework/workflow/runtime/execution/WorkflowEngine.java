@@ -338,9 +338,7 @@ public class WorkflowEngine implements
             registerCancellation(execution);
             registerCheckpointWork(execution);
             created.add(execution.workflowId());
-            if (isSegmentCaughtUp(segment)) {
-                execute(execution, segment);
-            }
+            execute(execution, segment);
         });
         return created;
     }
@@ -466,7 +464,7 @@ public class WorkflowEngine implements
                         hibernationSupport.claimed(claim);
                     }
                 })
-                .thenRun(() -> startRestoredWorkflowsWhenCaughtUp(segment, claimedFrom));
+                .thenRun(() -> startRestoredWorkflows(segment, claimedFrom));
     }
 
     /**
@@ -519,7 +517,6 @@ public class WorkflowEngine implements
     public CompletableFuture<Void> releaseWorkflowsFor(Segment segment) {
         waitIndex.segmentReleased(segment);
         hibernationSupport.release(segment);
-        // Also without executions in memory: the next claim of the segment must catch up and start its restored ones.
         catchUpSupport.release(segment);
         var released = workflowExecutionRepository.findAll(ownedBy(segment));
         if (released.isEmpty()) {
@@ -550,12 +547,8 @@ public class WorkflowEngine implements
         }
     }
 
-    private void startRestoredWorkflowsWhenCaughtUp(Segment segment, @Nullable TrackingToken claimedFrom) {
-        if (!catchUpSupport.startsAfterClaim(segment, claimedFrom)) {
-            logger.info("Segment {} is catching up; restored workflow executions start after catch-up.",
-                        segment.getSegmentId());
-            return;
-        }
+    private void startRestoredWorkflows(Segment segment, @Nullable TrackingToken claimedFrom) {
+        catchUpSupport.recordClaim(segment, claimedFrom);
         removeTerminalAndStartRestoredWorkflowExecutions(segment, "on claim of segment " + segment.getSegmentId());
     }
 

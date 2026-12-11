@@ -181,13 +181,18 @@ import static java.util.Objects.requireNonNull;
      *     <li>a {@link CheckpointLatch} has been queued but not yet consumed.</li>
      * </ul>
      * <p>
-     * When the execution is not live, the answer is always {@code false} because there is no asynchronous queue work
-     * to wait for.
+     * The answer is the state last reported to the {@link CheckpointWorkStateListener}: it turns unsafe when a task is
+     * queued and safe only after the task has run. Inspecting the queue instead would miss the moment between the
+     * workflow thread taking a task and starting it, when nothing is queued and no task is active yet.
+     * <p>
+     * The answer does not depend on whether the execution is running: a task queued before the execution has started
+     * reads as unsafe, because nothing drains it until the execution body starts. Only an execution with no queued,
+     * taken or active work, and no pending latch, reads as safe.
      *
      * @return {@code true} if checkpoint advancement must still wait, otherwise {@code false}
      */
     public boolean hasUnsafeCheckpointWork() {
-        return locked(this::unsafe);
+        return locked(() -> checkpointWorkUnsafe);
     }
 
     /**
