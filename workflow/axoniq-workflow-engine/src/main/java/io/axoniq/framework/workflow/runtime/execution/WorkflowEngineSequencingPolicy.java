@@ -36,21 +36,21 @@ import java.util.Optional;
      *   <li>Events published by a workflow through the publish primitive ({@code stepPrimitive=PUBLISH}) carry
      *   {@code workflowId} metadata, but are business events for every other instance: they may start or wake
      *   instances resident in any segment, and the publisher itself must observe them to complete its step. They are
-     *   always sequenced by {@link SequencingPolicy#BROADCAST}, decided before any other rule; candidate routing would
-     *   deliver them to one segment only and leave a publisher on another segment waiting forever.</li>
+     *   always sequenced by {@link SequencingPolicy#BROADCAST}, decided before any other rule so every segment
+     *   receives them and the publisher observes its own event.</li>
      *   <li>Every other engine-emitted event (carrying {@code workflowId} metadata) is sequenced by that id, the key
      *   {@link WorkflowSegmentOwnership} decides ownership on.</li>
-     *   <li>All other events may need to wake waiting instances resident in any
-     *   segment. A segment learns of a wait only when it handles the event that opens it, which can be after this
-     *   event is sequenced, so the only correct routing is delivery to all segments: they are sequenced by
-     *   {@link SequencingPolicy#BROADCAST}. Each segment then evaluates the wait conditions of the instances it
-     *   owns.</li>
+     *   <li>All other events may start new instances or wake waiting instances resident in any segment. A segment
+     *   learns of a wait only when it handles the event that opens it, which can be after this event is sequenced, so
+     *   the only correct routing is delivery to all segments: they are sequenced by {@link SequencingPolicy#BROADCAST}.
+     *   Each segment then starts only the new instances it owns (through the ownership guard) and evaluates the wait
+     *   conditions of the instances it owns.</li>
      * </ul>
      *
      * @param eventMessage      the event to sequence
      * @param processingContext the processing context of the event
      * @return the workflow-aware sequence identifier, or {@link SequencingPolicy#BROADCAST} when the event does not map
-     * map to a single workflow instance
+     * to a single workflow instance
      */
     @Override
     public Optional<Object> sequenceIdentifierFor(EventMessage eventMessage,
