@@ -102,7 +102,7 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
     private final Map<Integer, Set<String>> hibernatedBySegment = new ConcurrentHashMap<>();
     // The events that arrived for a hibernated workflow before a wake handed them over. Changed under the lock of the
     // workflow; the keys alone are read without it, to tell whether a segment holds its checkpoint.
-    private final Map<String, List<QueuedEvent>> queuedEvents = new ConcurrentHashMap<>();
+    private final Map<String, List<EventMessage>> queuedEvents = new ConcurrentHashMap<>();
     // The claims of segments on this node, by segment id.
     private final Map<Integer, SegmentClaim> claims = new ConcurrentHashMap<>();
     // Cleared on stop, so no workflow hibernates after the hibernated ones are dropped.
@@ -229,7 +229,7 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
                 return false;
             }
             var queued = queuedEvents.computeIfAbsent(workflowId, id -> new ArrayList<>());
-            queued.add(new QueuedEvent(event, context));
+            queued.add(event);
             firstQueued = queued.size() == 1;
         }
         if (firstQueued) {
@@ -577,7 +577,7 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
                       Consumer<WorkflowExecution> beforeStart) {
         var queued = queuedEvents.getOrDefault(workflowId, List.of());
         Consumer<WorkflowExecution> handOver = restored -> {
-            queued.forEach(event -> restored.onEvent(event.message(), event.context()));
+            queued.forEach(event -> restored.onEvent(event, restored.processingContext()));
             beforeStart.accept(restored);
         };
         var resident = repository.findById(workflowId);
@@ -720,15 +720,6 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
             wakeTimer = retryTimer;
             retryDelay = delay;
         }
-    }
-
-    /**
-     * An event that arrived for a hibernated workflow, waiting for a wake to hand it over.
-     *
-     * @param message the event
-     * @param context the context the event was handled in
-     */
-    private record QueuedEvent(EventMessage message, ProcessingContext context) {
     }
 
     /**
