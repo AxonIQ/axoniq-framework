@@ -544,9 +544,11 @@ public class EventSourcedWorkflowState implements WorkflowState {
             boolean notifyStatusListeners,
             ProcessingContext processingContext
     ) {
+        var previousStatus = this.status;
         this.status = workflowStatus;
         this.terminationCause = terminationCause;
-        if (notifyStatusListeners) {
+        // An older event repeating the current status is no transition, so the listeners heard it already.
+        if (notifyStatusListeners && previousStatus != workflowStatus) {
             this.listenerSupport.notify(workflowStatus, processingContext);
         }
     }
