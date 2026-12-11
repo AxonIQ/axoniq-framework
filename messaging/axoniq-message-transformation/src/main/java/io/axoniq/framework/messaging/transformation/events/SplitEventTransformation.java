@@ -88,8 +88,7 @@ final class SplitEventTransformation<T> implements EventTransformation {
      * @param context the per-message {@link TransformationContext}
      * @return a stream of the produced events
      */
-    @Override
-    public MessageStream<EventMessage> transform(EventMessage message, TransformationContext context) {
+    MessageStream<EventMessage> transform(EventMessage message, TransformationContext context) {
         requireNonNull(context, "context may not be null");
         T typedPayload = EventTransformationUtils.resolvePayload(inputType, message, context);
         List<EventMessage> produced = new ArrayList<>(outputs.size());
@@ -107,8 +106,7 @@ final class SplitEventTransformation<T> implements EventTransformation {
         return MessageStream.fromIterable(produced);
     }
 
-    @Override
-    public FromMatcher matcher() {
+    FromMatcher matcher() {
         return matcher;
     }
 
