@@ -32,8 +32,10 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.EnableMBeanExport;
+import org.springframework.context.annotation.Import;
 import org.springframework.jmx.support.RegistrationPolicy;
 import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.context.TestPropertySource;
 
 import java.time.Duration;
 import java.util.List;
@@ -62,6 +64,7 @@ import static org.awaitility.Awaitility.await;
         webEnvironment = SpringBootTest.WebEnvironment.NONE,
         properties = "axon.deadline.scope-aware-provider-readiness-timeout=2m"
 )
+@TestPropertySource(properties = "axon.axonserver.enabled=false")
 class SagaDeadlineAutoConfigurationIT {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
@@ -116,6 +119,7 @@ class SagaDeadlineAutoConfigurationIT {
 
     @ContextConfiguration
     @EnableAutoConfiguration(exclude = {HibernateJpaAutoConfiguration.class, DataSourceAutoConfiguration.class})
+    @Import(WithoutAxonServer.class)
     @EnableMBeanExport(registration = RegistrationPolicy.IGNORE_EXISTING)
     static class TestContext {
 

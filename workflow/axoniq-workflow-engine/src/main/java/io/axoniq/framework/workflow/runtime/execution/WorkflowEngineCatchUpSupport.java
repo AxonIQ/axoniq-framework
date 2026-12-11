@@ -35,13 +35,11 @@ import java.util.concurrent.ConcurrentHashMap;
         return startupHead == null || segment == null || caughtUpSegments.contains(segment.getSegmentId());
     }
 
-    boolean startsAfterClaim(Segment segment, @Nullable TrackingToken claimedFrom) {
+    void recordClaim(Segment segment, @Nullable TrackingToken claimedFrom) {
         var head = startupHead;
-        if (head != null && claimedFrom != null && !claimedFrom.covers(head)
-                && !caughtUpSegments.contains(segment.getSegmentId())) {
-            return false;
+        if (head == null || claimedFrom == null || claimedFrom.covers(head)) {
+            caughtUpSegments.add(segment.getSegmentId());
         }
-        return caughtUpSegments.add(segment.getSegmentId());
     }
 
     boolean recordDelivery(@Nullable Segment segment, @Nullable TrackingToken deliveredToken) {
