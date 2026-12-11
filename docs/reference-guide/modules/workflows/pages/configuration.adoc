@@ -263,8 +263,9 @@ A cancellation that reaches a workflow at the moment it hibernates fails with a 
 Retrying the failed cancellation request wakes the workflow and cancels it.
 Hibernating writes no events.
 
-Give the waits of hibernating workflows associations, see xref:waiting-for-events.adoc#_association_dsl[Association DSL].
-A wait with a custom predicate and no associations wakes every hibernated workflow that waits for the same event name, because each one is loaded to check the predicate.
+To avoid unnecessary wake-ups and event store loads, give the waits of hibernating workflows associations (see xref:waiting-for-events.adoc#_association_dsl[Association DSL]).
+Associations let the engine match an incoming event to the exact workflow instance via the wait index, so only that workflow is loaded from the event store.
+Without associations (for example, a wait with only a custom predicate), the engine has to wake and replay every hibernated workflow waiting on the same event name just to evaluate the predicate.
 
 Every 30 seconds, the engine asks the workflows in memory to hibernate.
 To change that, pass a `WorkflowHibernationConfiguration` with another idle scan interval:
