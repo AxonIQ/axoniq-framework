@@ -383,40 +383,37 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
      * Records the given execution as hibernated and removes it from memory, when it is at a safe point. Runs on the
      * workflow thread, under the lock of the workflow, so no event can reach the execution between the safe point
      * check and its removal.
-     *
-     * @return {@code false}, keeping the workflow in memory, when it is not at a safe point, or when one of its waits
-     * has no readable timeout, because nothing could wake that wait again
      */
-    private boolean hibernate(WorkflowExecution execution, Supplier<Set<String>> openWaitsAtSafePoint) {
+    private void hibernate(WorkflowExecution execution, Supplier<Set<String>> openWaitsAtSafePoint) {
         var workflowId = execution.workflowId();
         try (var ignored = lockFactory.obtainLock(workflowId)) {
             if (!running || !isInMemory(execution)) {
-                return false;
+                return;
             }
             var openWaits = openWaitsAtSafePoint.get();
             if (openWaits.isEmpty()) {
-                return false;
+                return;
             }
             var deadline = nearestDeadline(execution, openWaits);
             if (deadline.isEmpty()) {
                 logger.debug("Not hibernating workflow [{}]: not each of its waits {} has a readable timeout.",
                              workflowId, openWaits);
-                return false;
+                return;
             }
             var segment = Segment.fromContext(execution.processingContext()).orElse(null);
             try (var ignoredSegment = lockFactory.obtainLock(SEGMENT_LOCK)) {
                 if (segment != null && !isClaimed(segment)) {
                     // Its segment is being released, and the release stops the execution instead, or it is still
                     // being claimed, and a later idle scan hibernates it.
-                    return false;
+                    return;
                 }
                 recordHibernation(workflowId, segment, deadline.get());
             }
             repository.remove(workflowId);
             checkpointWorkIndex.unregister(workflowId);
+            execution.stopForShutdown();
             logger.debug("Workflow [{}] hibernated until an awaited event or its deadline at {}.",
                          workflowId, deadline.get());
-            return true;
         }
     }
 

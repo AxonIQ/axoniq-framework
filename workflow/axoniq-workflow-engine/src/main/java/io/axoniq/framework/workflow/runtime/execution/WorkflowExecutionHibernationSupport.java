@@ -109,9 +109,7 @@ final class WorkflowExecutionHibernationSupport {
     private void hibernateIfSafe(HibernationHandler current) {
         requested.set(false);
         try {
-            if (current.hibernate(execution, this::openWaitsAtSafePoint)) {
-                execution.stopForShutdown();
-            }
+            current.hibernate(execution, this::openWaitsAtSafePoint);
         } catch (RuntimeException e) {
             // When in doubt, a workflow is not safe to hibernate.
             logger.warn("Workflow {} stays in memory: hibernating it failed.", execution.workflowId(), e);
@@ -151,8 +149,7 @@ final class WorkflowExecutionHibernationSupport {
          * @param execution            the execution asking to hibernate
          * @param openWaitsAtSafePoint the step names of the open waits when the execution is at a safe point, empty
          *                             otherwise
-         * @return {@code true} when the workflow is recorded as hibernated, {@code false} to keep it in memory
          */
-        boolean hibernate(WorkflowExecution execution, Supplier<Set<String>> openWaitsAtSafePoint);
+        void hibernate(WorkflowExecution execution, Supplier<Set<String>> openWaitsAtSafePoint);
     }
 }
