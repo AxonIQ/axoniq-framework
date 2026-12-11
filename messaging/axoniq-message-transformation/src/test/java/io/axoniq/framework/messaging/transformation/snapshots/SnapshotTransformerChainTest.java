@@ -10,6 +10,7 @@ package io.axoniq.framework.messaging.transformation.snapshots;
 
 import io.axoniq.framework.messaging.transformation.ChainConfigurationException;
 import org.axonframework.common.infra.ComponentDescriptor;
+import org.axonframework.common.TypeReference;
 import org.axonframework.conversion.Converter;
 import org.axonframework.conversion.DelegatingGeneralConverter;
 import org.axonframework.conversion.GeneralConverter;
@@ -22,10 +23,14 @@ import org.axonframework.messaging.core.unitofwork.StubProcessingContext;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.*;
 
+import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -285,6 +290,222 @@ class SnapshotTransformerChainTest {
         }
     }
 
+    /**
+     * Both {@code transform(...)} overloads: {@code transform(Class<T>, ...)} for non-generic input types and
+     * {@code transform(TypeReference<T>, ...)} for generic input types such as {@code Map<String, Integer>}.
+     */
+    @Nested
+    class InputTypes {
+
+        private final TypeReference<Map<String, Integer>> mapType = new TypeReference<>() {
+        };
+
+        private SnapshotTransformerChain chainOf(SnapshotTransformation transformation) {
+            return SnapshotTransformerChain.builder().register(transformation).build();
+        }
+
+        @Nested
+        class ClassOverload {
+
+            @Test
+            void shouldSkipTheConverterWhenTheStateIsAlreadyOfTheDeclaredInputClass() {
+                // given
+                RecordingConverter converter = new RecordingConverter();
+                SnapshotTransformerChain chain = chainOf(accountV1ToV2());
+
+                // when
+                Object transformed = chain.transform(ACCOUNT_V1, false, new AccountV1("a", 1250), ACCOUNT_V2,
+                                                     new DelegatingGeneralConverter(converter), null);
+
+                // then
+                assertThat(transformed).isEqualTo(new AccountV2("a", 12));
+                assertThat(converter.conversions).isZero();
+            }
+
+            @Test
+            void shouldConvertTheStateToTheDeclaredInputClassWhenItIsOfADifferentType() {
+                // given
+                RecordingConverter converter = new RecordingConverter();
+                SnapshotTransformerChain chain = chainOf(accountV1ToV2());
+
+                // when
+                Object transformed = chain.transform(ACCOUNT_V1, false, json("{\"id\":\"a\",\"cents\":1250}"),
+                                                     ACCOUNT_V2, new DelegatingGeneralConverter(converter), null);
+
+                // then
+                assertThat(transformed).isEqualTo(new AccountV2("a", 12));
+                assertThat(converter.conversions).isEqualTo(1);
+                assertThat(converter.lastTargetType).isEqualTo(AccountV1.class);
+            }
+        }
+
+        @Nested
+        class TypeReferenceOverload {
+
+            @Test
+            void shouldSkipTheConverterWhenTheStateIsAlreadyAMap() {
+                // given
+                RecordingConverter converter = new RecordingConverter();
+                SnapshotTransformerChain chain = chainOf(
+                        SnapshotTransformation.from(ACCOUNT_V1)
+                                              .to("2.0.0")
+                                              .transform(mapType, (Map<String, Integer> map, @Nullable ProcessingContext ctx) ->
+                                                      new AccountV2("a", map.get("cents") / 100))
+                );
+
+                // when
+                Object transformed = chain.transform(ACCOUNT_V1, false, Map.of("cents", 1250), ACCOUNT_V2,
+                                                     new DelegatingGeneralConverter(converter), null);
+
+                // then
+                assertThat(transformed).isEqualTo(new AccountV2("a", 12));
+                assertThat(converter.conversions).isZero();
+            }
+
+            @Test
+            void shouldConvertTheStateWithTheParameterizedTypeWhenItIsOfADifferentType() {
+                // given
+                RecordingConverter converter = new RecordingConverter();
+                SnapshotTransformerChain chain = chainOf(
+                        SnapshotTransformation.from(ACCOUNT_V1)
+                                              .to("2.0.0")
+                                              .transform(mapType, (Map<String, Integer> map, @Nullable ProcessingContext ctx) ->
+                                                      new AccountV2("a", map.get("cents") / 100))
+                );
+
+                // when
+                Object transformed = chain.transform(ACCOUNT_V1, false, json("{\"cents\":1250}"), ACCOUNT_V2,
+                                                     new DelegatingGeneralConverter(converter), null);
+
+                // then
+                assertThat(transformed).isEqualTo(new AccountV2("a", 12));
+                assertThat(converter.conversions).isEqualTo(1);
+                assertThat(converter.lastTargetType)
+                        .as("the parameterized Map<String, Integer> type must reach the converter, not the raw class")
+                        .isInstanceOf(ParameterizedType.class)
+                        .isEqualTo(mapType.getType());
+            }
+
+            @Test
+            void shouldProvideTheProcessingContextToTheMapper() {
+                // given
+                AtomicReference<@Nullable ProcessingContext> seenContext = new AtomicReference<>();
+                ProcessingContext context = new StubProcessingContext();
+                SnapshotTransformerChain chain = chainOf(
+                        SnapshotTransformation.from(ACCOUNT_V1)
+                                              .to("2.0.0")
+                                              .transform(new TypeReference<List<Integer>>() {
+                                              }, (List<Integer> list, @Nullable ProcessingContext ctx) -> {
+                                                  seenContext.set(ctx);
+                                                  return list.getFirst();
+                                              })
+                );
+
+                // when
+                Object transformed = chain.transform(ACCOUNT_V1, false, json("[7,8]"), ACCOUNT_V2,
+                                                     GENERAL_CONVERTER, context);
+
+                // then
+                assertThat(transformed).isEqualTo(7);
+                assertThat(seenContext.get()).isSameAs(context);
+            }
+        }
+
+        @Nested
+        class ContextFreeOverload {
+
+            @Test
+            void shouldMapWithAClassInputTypeAndStillInvokeTheConverter() {
+                // given
+                RecordingConverter converter = new RecordingConverter();
+                SnapshotTransformerChain chain = chainOf(accountV1ToV2());
+
+                // when
+                Object transformed = chain.transform(ACCOUNT_V1, false, json("{\"id\":\"a\",\"cents\":1250}"),
+                                                     ACCOUNT_V2, new DelegatingGeneralConverter(converter), null);
+
+                // then
+                assertThat(transformed).isEqualTo(new AccountV2("a", 12));
+                assertThat(converter.lastTargetType).isEqualTo(AccountV1.class);
+            }
+
+            @Test
+            void shouldPreserveTheParameterizedTypeWithATypeReferenceInputType() {
+                // given
+                RecordingConverter converter = new RecordingConverter();
+                SnapshotTransformerChain chain = chainOf(
+                        SnapshotTransformation.from(ACCOUNT_V1)
+                                              .to("2.0.0")
+                                              .transform(mapType, map -> new AccountV2("a", map.get("cents") / 100))
+                );
+
+                // when
+                Object transformed = chain.transform(ACCOUNT_V1, false, json("{\"cents\":1250}"), ACCOUNT_V2,
+                                                     new DelegatingGeneralConverter(converter), null);
+
+                // then
+                assertThat(transformed).isEqualTo(new AccountV2("a", 12));
+                assertThat(converter.lastTargetType).isInstanceOf(ParameterizedType.class)
+                                                    .isEqualTo(mapType.getType());
+            }
+        }
+
+        @Nested
+        class NullArguments {
+
+            private final SnapshotTransformation.MapStep step = SnapshotTransformation.from(ACCOUNT_V1).to("2.0.0");
+
+            @Test
+            void shouldRejectANullClassInputType() {
+                assertThatThrownBy(() -> step.transform((Class<AccountV1>) null, v1 -> v1))
+                        .isInstanceOf(NullPointerException.class)
+                        .hasMessageContaining("inputType");
+            }
+
+            @Test
+            void shouldRejectANullTypeReferenceInputType() {
+                assertThatThrownBy(() -> step.transform((TypeReference<AccountV1>) null, v1 -> v1))
+                        .isInstanceOf(NullPointerException.class)
+                        .hasMessageContaining("inputType");
+            }
+
+            @Test
+            void shouldRejectANullTypeReferenceMapper() {
+                assertThatThrownBy(() -> step.transform(mapType, (Function<Map<String, Integer>, Object>) null))
+                        .isInstanceOf(NullPointerException.class)
+                        .hasMessageContaining("mapper");
+            }
+        }
+
+        @Nested
+        class MalformedState {
+
+            @Test
+            void shouldRaiseAnIllegalStateExceptionWhenTheConverterResolvesTheStateToNull() {
+                // given
+                Converter nullReturning = new Converter() {
+                    @Override
+                    public <T> @Nullable T convert(@Nullable Object input, Type targetType) {
+                        return null;
+                    }
+
+                    @Override
+                    public void describeTo(ComponentDescriptor descriptor) {
+                    }
+                };
+                SnapshotTransformerChain chain = chainOf(accountV1ToV2());
+
+                // when / then
+                assertThatThrownBy(() -> chain.transform(ACCOUNT_V1, false, json("{}"), ACCOUNT_V2,
+                                                         new DelegatingGeneralConverter(nullReturning), null))
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining("resolved the stored state to null")
+                        .hasMessageContaining(AccountV1.class.getTypeName())
+                        .hasMessageContaining(ACCOUNT_V1.toString());
+            }
+        }
+    }
+
     @Nested
     class Splitting {
 
@@ -453,10 +674,12 @@ class SnapshotTransformerChainTest {
 
         private final Converter delegate = new JacksonConverter();
         private int conversions;
+        private @Nullable Type lastTargetType;
 
         @Override
         public <T> @Nullable T convert(@Nullable Object input, Type targetType) {
             conversions++;
+            lastTargetType = targetType;
             return delegate.convert(input, targetType);
         }
 

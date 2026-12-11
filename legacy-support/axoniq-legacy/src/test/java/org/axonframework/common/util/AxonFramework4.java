@@ -73,7 +73,22 @@ public final class AxonFramework4 implements AutoCloseable {
      * @throws IOException if the jars cannot be found
      */
     public AxonFramework4() throws IOException {
-        this.classLoader = Af4ClassLoaderSupport.newAf4ClassLoader();
+        this(Af4ClassLoaderSupport.newAf4ClassLoader());
+    }
+
+    private AxonFramework4(URLClassLoader classLoader) {
+        this.classLoader = classLoader;
+    }
+
+    /**
+     * Opens the class loader over the Axon Framework 4 jars including its Axon Server connector, for tests that run
+     * Axon Framework 4's Axon Server clients.
+     *
+     * @return access to Axon Framework 4 with its Axon Server connector
+     * @throws IOException if the jars cannot be found
+     */
+    public static AxonFramework4 withAxonServerConnector() throws IOException {
+        return new AxonFramework4(Af4ClassLoaderSupport.newAf4AxonServerClassLoader());
     }
 
     /**

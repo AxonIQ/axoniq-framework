@@ -36,9 +36,11 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.EnableMBeanExport;
+import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jmx.support.RegistrationPolicy;
 import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.context.TestPropertySource;
 
 import java.time.Duration;
 import java.util.List;
@@ -64,6 +66,7 @@ import static org.awaitility.Awaitility.await;
  *
  * @author Mateusz Nowak
  */
+@TestPropertySource(properties = "axon.axonserver.enabled=false")
 class SagaAutoConfigurationIT {
 
     private static final String SIMPLE_SAGA_PROCESSOR_NAME = "SimpleSagaProcessor";
@@ -331,6 +334,7 @@ class SagaAutoConfigurationIT {
 
     @ContextConfiguration
     @EnableAutoConfiguration(exclude = {HibernateJpaAutoConfiguration.class, DataSourceAutoConfiguration.class})
+    @Import(WithoutAxonServer.class)
     @EnableMBeanExport(registration = RegistrationPolicy.IGNORE_EXISTING)
     static class TestContext {
 
