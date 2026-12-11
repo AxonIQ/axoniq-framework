@@ -86,17 +86,19 @@ sealed interface WorkflowEngineHibernation
     boolean hasQueuedEvents(Segment segment);
 
     /**
-     * Starts a claim of the given segment.
+     * Marks the start of a segment claim, blocking hibernation for its workflows while the engine asynchronously
+     * restores executions and loads the wait index.
      *
      * @param segment the segment being claimed
-     * @return the claim, which the engine hands to {@link #claimed(SegmentClaim)} once the segment is restored
+     * @return a claim handle passed to {@link #claimed(SegmentClaim)} once restore completes
      */
     SegmentClaim claiming(Segment segment);
 
     /**
-     * Completes the given claim, once the engine restored its segment.
+     * Marks the given claim as completed so the segment's workflows may hibernate. Compared by identity so an older
+     * restore cannot complete a newer claim after a release.
      *
-     * @param claim the claim {@link #claiming(Segment)} returned
+     * @param claim the claim handle returned by {@link #claiming(Segment)}
      */
     void claimed(SegmentClaim claim);
 
