@@ -40,6 +40,7 @@ import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventhandling.EventSink;
 import org.axonframework.messaging.eventhandling.GenericEventMessage;
 import org.axonframework.messaging.eventhandling.conversion.EventConverter;
+import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.TrackingToken;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.TokenStore;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.inmemory.InMemoryTokenStore;
@@ -185,6 +186,51 @@ class WorkflowReplayPreparedStateTest {
     }
 
     @Test
+    void restoredWorkflowStartsWhenOnlyOtherSegmentsReceiveEventsAfterTheStoredToken() {
+        // given: "quiet" waits in segment 0, and every event after the stored token belongs to segment 1
+        assertThat(new Segment(0, 1).matches("quiet")).isTrue();
+        assertThat(new Segment(1, 1).matches("busy")).isTrue();
+        var prepared = new PreparedState();
+        prepared.appendWarmupEvents();
+        prepared.appendStartReplayWorkflowEvent("quiet", "wait");
+        prepared.appendWorkflowStarted("quiet", payload("quiet", "wait"));
+        prepared.appendStepStarted("quiet", "waitForResume");
+        prepared.appendWorkflowStarted("busy", payload("busy", "complete"));
+        prepared.appendWorkflowCompleted("busy");
+        prepared.seedProcessorToken(prepared.tokenAt(4), 2);
+
+        var executedWorkflowIds = new CopyOnWriteArrayList<String>();
+        try (var app = prepared.startApp(executedWorkflowIds)) {
+            // when / then: segment 0 handles no event after the stored token, and still starts "quiet"
+            await().atMost(Duration.ofSeconds(20)).untilAsserted(
+                    () -> assertThat(executedWorkflowIds).containsExactly("quiet")
+            );
+        }
+    }
+
+    @Test
+    void newWorkflowStartsWhenOnlyOtherSegmentsReceiveEventsAfterItsStartEvent() {
+        // given: the start event of "quiet" lies in the backlog of segment 0, and every later event belongs to
+        // segment 1
+        assertThat(new Segment(0, 1).matches("quiet")).isTrue();
+        assertThat(new Segment(1, 1).matches("busy")).isTrue();
+        var prepared = new PreparedState();
+        prepared.appendWarmupEvents();
+        prepared.appendStartReplayWorkflowEvent("quiet", "complete");
+        prepared.appendWorkflowStarted("busy", payload("busy", "complete"));
+        prepared.appendWorkflowCompleted("busy");
+        prepared.seedProcessorToken(prepared.tokenAt(1), 2);
+
+        var executedWorkflowIds = new CopyOnWriteArrayList<String>();
+        try (var app = prepared.startApp(executedWorkflowIds)) {
+            // when / then: segment 0 creates "quiet" from its backlog and runs it without a later event
+            await().atMost(Duration.ofSeconds(20)).untilAsserted(
+                    () -> assertThat(executedWorkflowIds).containsExactly("quiet")
+            );
+        }
+    }
+
+    @Test
     void doesNotRestoreAnyWorkflowWhenProcessorTokenIsLatestTrackingToken() {
         var prepared = new PreparedState();
         prepared.appendWarmupEvents();
@@ -325,6 +371,10 @@ class WorkflowReplayPreparedStateTest {
         }
 
         private void seedProcessorToken(TrackingToken token) {
+            seedProcessorToken(token, 1);
+        }
+
+        private void seedProcessorToken(TrackingToken token, int segmentCount) {
             var unitOfWorkFactory = new SimpleUnitOfWorkFactory(EmptyApplicationContext.INSTANCE);
             var segments = unitOfWorkFactory.create()
                                             .executeWithResult(ctx -> processingTokenStore.fetchSegments(MODULE_NAME,
@@ -333,7 +383,10 @@ class WorkflowReplayPreparedStateTest {
                                             .join();
             unitOfWorkFactory.create()
                              .executeWithResult(ctx -> segments.isEmpty()
-                                     ? processingTokenStore.initializeTokenSegments(MODULE_NAME, 1, token, ctx)
+                                     ? processingTokenStore.initializeTokenSegments(MODULE_NAME,
+                                                                                    segmentCount,
+                                                                                    token,
+                                                                                    ctx)
                                                            .thenApply(initialized -> (Object) initialized)
                                      : processingTokenStore.storeToken(token, MODULE_NAME, 0, ctx)
                                                            .thenApply(stored -> (Object) stored))

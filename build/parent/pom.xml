@@ -48,6 +48,7 @@
         <hikari.version>7.1.0</hikari.version>
         <hsqldb.version>2.7.4</hsqldb.version>
         <hibernate-core.version>7.4.17.Final</hibernate-core.version>
+        <mongo.driver.version>5.16.0</mongo.driver.version>
         <mysql-connector-java.version>26.10.0</mysql-connector-java.version>
         <postgresql.version>42.7.15</postgresql.version>
         <ojdbc.version>23.26.3.0.0</ojdbc.version>
@@ -93,18 +94,18 @@
         <!-- Testing -->
         <assertj.version>3.27.7</assertj.version>
         <archunit.version>1.5.1</archunit.version>
-        <awaitility.version>4.3.0</awaitility.version>
+        <awaitility.version>4.4.0</awaitility.version>
         <equalsverifier.version>4.5.2</equalsverifier.version>
         <hamcrest.version>3.0</hamcrest.version>
         <junit.jupiter.version>6.1.3</junit.jupiter.version>
-        <mockito.version>5.24.0</mockito.version>
+        <mockito.version>5.25.0</mockito.version>
         <testcontainers.version>2.0.5</testcontainers.version>
         <!-- Validation -->
         <hibernate-validator.version>9.2.0.Final</hibernate-validator.version>
 
         <!-- Maven plugins -->
         <checkstyle-maven-plugin.version>3.6.0</checkstyle-maven-plugin.version>
-        <checkstyle.version>14.4.0</checkstyle.version>
+        <checkstyle.version>14.5.0</checkstyle.version>
     </properties>
 
     <dependencyManagement>
@@ -326,6 +327,15 @@
                 <groupId>org.postgresql</groupId>
                 <artifactId>postgresql</artifactId>
                 <version>${postgresql.version}</version>
+            </dependency>
+
+            <!-- Declared before the Spring Boot BOM, which would otherwise manage an older MongoDB driver. -->
+            <dependency>
+                <groupId>org.mongodb</groupId>
+                <artifactId>mongodb-driver-bom</artifactId>
+                <version>${mongo.driver.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
             </dependency>
 
             <!-- gRPC -->

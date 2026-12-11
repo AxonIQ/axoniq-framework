@@ -335,7 +335,10 @@ public class WorkflowEngine implements
             if (workflowId == null) {
                 return;
             }
-            if (hibernationSupport.isDuplicateOfHibernated(workflowId)) {
+            // A hibernated workflow is not in memory, so the check above does not see it. The repository is read once
+            // more after the hibernated workflows, because a wake adds the execution before it forgets the hibernation.
+            if (hibernationSupport.isHibernated(workflowId)
+                    || workflowExecutionRepository.findById(workflowId).isPresent()) {
                 logger.warn("A workflow with id '{}' is already running; ignoring the new start request. Workflow ids "
                                     + "MUST be unique, so the start is treated as a duplicate.", workflowId);
                 return;
@@ -354,9 +357,7 @@ public class WorkflowEngine implements
             registerCancellation(execution);
             registerCheckpointWork(execution);
             created.add(execution.workflowId());
-            if (isSegmentCaughtUp(segment)) {
-                execute(execution, segment);
-            }
+            execute(execution, segment);
         });
         return created;
     }
@@ -369,7 +370,7 @@ public class WorkflowEngine implements
     @Override
     public boolean holdsCheckpoint(Segment segment) {
         return unsafeExecutionsOf(segment).anyMatch(execution -> !execution.isRunning())
-                || hibernationSupport.holdsCheckpoint(segment);
+                || hibernationSupport.hasQueuedEvents(segment);
     }
 
     @Override
@@ -501,7 +502,7 @@ public class WorkflowEngine implements
                         hibernationSupport.claimed(claim);
                     }
                 })
-                .thenRun(() -> startRestoredWorkflowsWhenCaughtUp(segment, claimedFrom));
+                .thenRun(() -> startRestoredWorkflows(segment, claimedFrom));
     }
 
     /**
@@ -630,7 +631,6 @@ public class WorkflowEngine implements
     public CompletableFuture<Void> releaseWorkflowsFor(Segment segment) {
         waitIndex.segmentReleased(segment);
         hibernationSupport.release(segment);
-        // Also without executions in memory: the next claim of the segment must catch up and start its restored ones.
         catchUpSupport.release(segment);
         var released = workflowExecutionRepository.findAll(ownedBy(segment));
         if (released.isEmpty()) {
@@ -661,12 +661,8 @@ public class WorkflowEngine implements
         }
     }
 
-    private void startRestoredWorkflowsWhenCaughtUp(Segment segment, @Nullable TrackingToken claimedFrom) {
-        if (!catchUpSupport.startsAfterClaim(segment, claimedFrom)) {
-            logger.info("Segment {} is catching up; restored workflow executions start after catch-up.",
-                        segment.getSegmentId());
-            return;
-        }
+    private void startRestoredWorkflows(Segment segment, @Nullable TrackingToken claimedFrom) {
+        catchUpSupport.recordClaim(segment, claimedFrom);
         removeTerminalAndStartRestoredWorkflowExecutions(segment, "on claim of segment " + segment.getSegmentId());
     }
 

@@ -22,6 +22,7 @@ updates:
     directory: "/"
     exclude-paths:
       - "legacy-support/axoniq-legacy/**"
+      - "integrationtests/af4-snapshots/af4-application/**"
     schedule:
       interval: weekly
       day: "sunday"
@@ -81,6 +82,29 @@ updates:
         versions: [ "[3.0.0,)" ]
       - dependency-name: "com.github.kagkarlsson:db-scheduler"
         versions: [ "[17.0.0,)" ]
+
+  - package-ecosystem: maven
+    directory: "/integrationtests/af4-snapshots/af4-application"
+    schedule:
+      interval: weekly
+      day: "sunday"
+    open-pull-requests-limit: 5
+    labels:
+      - "Type: Dependency Upgrade"
+      - "Priority 1: Must"
+    milestone: 6
+    groups:
+      maven-dependencies:
+        update-types:
+          - "patch"
+          - "minor"
+          - "major"
+    ignore:
+      # This application must stay on Axon Framework 4, to take the snapshots the integration test starts from.
+      - dependency-name: "org.axonframework:*"
+        versions: [ "[5.0.0,)" ]
+      # Pinned to the version Axon Framework 4 itself uses; move it together with the Axon Framework 4 version.
+      - dependency-name: "io.axoniq:axonserver-connector-java"
 
   - package-ecosystem: npm
     directory: "/docs/_playbook"

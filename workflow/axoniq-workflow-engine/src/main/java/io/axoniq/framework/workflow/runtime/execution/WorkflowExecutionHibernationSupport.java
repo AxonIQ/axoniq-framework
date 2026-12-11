@@ -93,12 +93,12 @@ final class WorkflowExecutionHibernationSupport {
      * safe point, so it gets no task that only wakes its thread to say no.
      */
     void request() {
-        var current = handler;
-        if (current == null || !execution.isRunning() || !idle.getAsBoolean()
+        var activeHandler = handler;
+        if (activeHandler == null || !execution.isRunning() || !idle.getAsBoolean()
                 || !requested.compareAndSet(false, true)) {
             return;
         }
-        execution.appendTask(ignored -> hibernateIfSafe(current));
+        execution.appendTask(ignored -> hibernateIfSafe(activeHandler));
     }
 
     /**
@@ -106,12 +106,10 @@ final class WorkflowExecutionHibernationSupport {
      * as a task. Only a hibernation the handler recorded stops the execution: when it is not safe, or the handler
      * fails, the execution stays in memory and keeps running.
      */
-    private void hibernateIfSafe(HibernationHandler current) {
+    private void hibernateIfSafe(HibernationHandler activeHandler) {
         requested.set(false);
         try {
-            if (current.hibernate(execution, this::openWaitsAtSafePoint)) {
-                execution.stopForShutdown();
-            }
+            activeHandler.hibernate(execution, this::openWaitsAtSafePoint);
         } catch (RuntimeException e) {
             // When in doubt, a workflow is not safe to hibernate.
             logger.warn("Workflow {} stays in memory: hibernating it failed.", execution.workflowId(), e);
@@ -151,8 +149,7 @@ final class WorkflowExecutionHibernationSupport {
          * @param execution            the execution asking to hibernate
          * @param openWaitsAtSafePoint the step names of the open waits when the execution is at a safe point, empty
          *                             otherwise
-         * @return {@code true} when the workflow is recorded as hibernated, {@code false} to keep it in memory
          */
-        boolean hibernate(WorkflowExecution execution, Supplier<Set<String>> openWaitsAtSafePoint);
+        void hibernate(WorkflowExecution execution, Supplier<Set<String>> openWaitsAtSafePoint);
     }
 }

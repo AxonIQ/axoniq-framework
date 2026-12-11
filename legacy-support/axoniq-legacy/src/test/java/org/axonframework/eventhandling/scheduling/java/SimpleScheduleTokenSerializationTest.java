@@ -8,9 +8,9 @@
 
 package org.axonframework.eventhandling.scheduling.java;
 
+import org.axonframework.common.util.AxonFramework4;
+import org.axonframework.common.util.AxonFramework4.Flavor;
 import org.axonframework.conversion.Converter;
-import org.axonframework.deadline.AxonFramework4;
-import org.axonframework.deadline.AxonFramework4.Flavor;
 import org.axonframework.eventhandling.scheduling.ScheduleToken;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;

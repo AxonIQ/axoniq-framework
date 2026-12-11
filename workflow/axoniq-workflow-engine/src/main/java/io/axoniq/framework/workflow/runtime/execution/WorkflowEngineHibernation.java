@@ -69,34 +69,37 @@ sealed interface WorkflowEngineHibernation
     boolean deliver(String workflowId, EventMessage event, ProcessingContext context);
 
     /**
-     * Whether a start for the given workflow id is a duplicate of a hibernated workflow.
+     * Whether the given workflow is hibernated by this engine.
      *
-     * @param workflowId the identifier of the workflow to start
-     * @return {@code true} when the start is a duplicate
+     * @param workflowId the identifier of the workflow
+     * @return {@code true} when the workflow is hibernated
      */
-    boolean isDuplicateOfHibernated(String workflowId);
+    boolean isHibernated(String workflowId);
 
     /**
-     * Whether the given segment must keep its stored token where it is, because of events a hibernated workflow did
-     * not receive yet.
+     * Whether any hibernated workflow owned by the given segment has queued events waiting for a wake to hand them
+     * over. The engine uses this to hold the segment's checkpoint so queued events are replayed instead of skipped on
+     * a crash or release.
      *
-     * @param segment the segment whose checkpoint is asked for
-     * @return {@code true} when the segment keeps its stored token
+     * @param segment the segment to check
+     * @return {@code true} when a hibernated workflow in the segment has queued events
      */
-    boolean holdsCheckpoint(Segment segment);
+    boolean hasQueuedEvents(Segment segment);
 
     /**
-     * Starts a claim of the given segment.
+     * Marks the start of a segment claim, blocking hibernation for its workflows while the engine asynchronously
+     * restores executions and loads the wait index.
      *
      * @param segment the segment being claimed
-     * @return the claim, which the engine hands to {@link #claimed(SegmentClaim)} once the segment is restored
+     * @return a claim handle passed to {@link #claimed(SegmentClaim)} once restore completes
      */
     SegmentClaim claiming(Segment segment);
 
     /**
-     * Completes the given claim, once the engine restored its segment.
+     * Marks the given claim as completed so the segment's workflows may hibernate. Compared by identity so an older
+     * restore cannot complete a newer claim after a release.
      *
-     * @param claim the claim {@link #claiming(Segment)} returned
+     * @param claim the claim handle returned by {@link #claiming(Segment)}
      */
     void claimed(SegmentClaim claim);
 
@@ -167,12 +170,12 @@ sealed interface WorkflowEngineHibernation
         }
 
         @Override
-        public boolean isDuplicateOfHibernated(String workflowId) {
+        public boolean isHibernated(String workflowId) {
             return false;
         }
 
         @Override
-        public boolean holdsCheckpoint(Segment segment) {
+        public boolean hasQueuedEvents(Segment segment) {
             return false;
         }
 

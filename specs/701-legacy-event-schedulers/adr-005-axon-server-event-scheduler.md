@@ -1,5 +1,7 @@
 # ADR 005: The Axon Server event scheduler is ported, to cancel and reschedule Axon Framework 4 schedules (issue [#701](https://github.com/AxonIQ/axoniq-framework/issues/701))
 
+Superseded in part by [ADR 012](adr-012-axon-server-event-scheduler-on-dcb-contexts.md): DCB contexts are served on Axon Server 2026.1.3 and later.
+
 Date: 2026-10-23
 Status: accepted
 Related: [ADR 001](adr-001-event-scheduler-packages-and-stored-format.md) (stored format), [ADR 002](adr-002-event-scheduler-builders-on-af5.md) (builders)

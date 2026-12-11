@@ -6,6 +6,33 @@ Any patch release made for an Axon project is tailored towards resolving bugs. T
 [#release_5_4]
 == Release 5.4
 
+=== Release 5.4.3
+
+==== Enhancements
+
+- [Backport axoniq-5.4.x] Allow splitting one snapshot identity into several link:https://github.com/AxonIQ/axoniq-framework/pull/849[#849]
+- [Backport axoniq-5.4.x] Add GitHub Actions workflow to release Axoniq Framework link:https://github.com/AxonIQ/axoniq-framework/pull/807[#807]
+- [Backport axoniq-5.4.x] Read response streams on a thread of their own, not in their callback link:https://github.com/AxonIQ/axoniq-framework/pull/797[#797]
+
+==== Bug fixes
+
+- [Backport axoniq-5.4.x] Keep the workflow checkpoint unsafe between taking a task and running it link:https://github.com/AxonIQ/axoniq-framework/pull/858[#858]
+- [Backport axoniq-5.4.x] [#100] Make AxonServerEventStorageEngine capability-aware link:https://github.com/AxonIQ/axoniq-framework/pull/857[#857]
+- [Backport axoniq-5.4.x] Fix metadata sequencing policy name for persistent streams link:https://github.com/AxonIQ/axoniq-framework/pull/850[#850]
+- [Backport axoniq-5.4.x] Deprecate the single-name snapshot loads since 5.4.3 link:https://github.com/AxonIQ/axoniq-framework/pull/845[#845]
+- [Backport axoniq-5.4.x] [#244] Add snapshot transformation link:https://github.com/AxonIQ/axoniq-framework/pull/839[#839]
+- [Backport axoniq-5.4.x] Align snapshot stores and engines with renewed loading API link:https://github.com/AxonIQ/axoniq-framework/pull/831[#831]
+- [Backport axoniq-5.4.x] [#802] Do not hold the worker while self-checkpointing components agree link:https://github.com/AxonIQ/axoniq-framework/pull/829[#829]
+- [Backport axoniq-5.4.x] [#801] Time an execute attempt from when its action runs link:https://github.com/AxonIQ/axoniq-framework/pull/813[#813]
+- [Port][#792] Ensure query response conversion failures are concretely documented link:https://github.com/AxonIQ/axoniq-framework/pull/800[#800]
+- [#792] Ensure query response conversion failures are concretely documented link:https://github.com/AxonIQ/axoniq-framework/pull/798[#798]
+
+==== Contributors
+
+Thank you to all the contributors who worked on this release:
+
+link:https://github.com/schananas[@schananas], https://github.com/MateuszNaKodach[@MateuszNaKodach], https://github.com/hjohn[@hjohn], https://github.com/corradom[@corradom], https://github.com/hatzlj[@hatzlj], and link:https://github.com/smcvb[@smcvb]
+
 === Release 5.4.2
 
 ==== Enhancements

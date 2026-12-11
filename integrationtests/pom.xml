@@ -38,4 +38,14 @@
         <module>multitenancy</module>
         <module>workflow</module>
     </modules>
+
+    <profiles>
+        <profile>
+            <id>integration-test</id>
+            <!-- Builds against Axon Framework 4, which builds such as the aggregated API docs cannot include -->
+            <modules>
+                <module>af4-snapshots</module>
+            </modules>
+        </profile>
+    </profiles>
 </project>

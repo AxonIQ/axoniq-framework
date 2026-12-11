@@ -187,9 +187,8 @@ class WorkflowEngineClaimGapWakeTest {
     }
 
     @Test
-    void theEventEndingCatchUpRequestsACheckpointOnceTheRestoredInstanceRuns() {
-        // given: the segment is claimed behind the startup head, so its restored instance waits for catch-up, and a
-        // backlog event queues work on that waiting instance
+    void aRestoredInstanceRunsFromTheClaimSoTheFirstBacklogEventRequestsACheckpoint() {
+        // given: the segment is claimed behind the startup head, so it still has a backlog to work through
         var owner = owningSegment(RESIDENT_ID);
         List<TrackingToken> requested = new CopyOnWriteArrayList<>();
         workflowEngine.start(new GlobalSequenceTrackingToken(2));
@@ -200,15 +199,63 @@ class WorkflowEngineClaimGapWakeTest {
                                            new StubProcessingContext())
                       .orTimeout(5, TimeUnit.SECONDS)
                       .join();
+
+        // when
         workflowEngine.handle(resumeEvent(), deliveryContext(owner, new GlobalSequenceTrackingToken(1)));
-        assertThat(restored.isRunning()).as("the instance waits for catch-up").isFalse();
 
-        // when: the event at the startup head ends catch-up
-        workflowEngine.handle(resumeEvent(), deliveryContext(owner, new GlobalSequenceTrackingToken(2)));
-
-        // then: the instance runs, so the checkpoint request at that event is no longer held back by it
+        // then
         assertThat(restored.isRunning()).isTrue();
-        assertThat(requested).containsExactly(new GlobalSequenceTrackingToken(2));
+        assertThat(requested).containsExactly(new GlobalSequenceTrackingToken(1));
+    }
+
+    @Nested
+    class AfterTheSegmentWasReleasedWhileItHeldNoInstance {
+
+        private final Segment owner = owningSegment(RESIDENT_ID);
+
+        @BeforeEach
+        void claimAndReleaseTheSegmentWhileItHoldsNoInstance() {
+            // the first claim finds no instance, the second finds the one another node started meanwhile
+            when(workflowStore.loadRunningWorkflows(any())).thenReturn(
+                    CompletableFuture.completedFuture(new EventSourcedRunningWorkflows()),
+                    CompletableFuture.completedFuture(runningResident())
+            );
+            workflowEngine.start(new GlobalSequenceTrackingToken(2));
+            claimFrom(new GlobalSequenceTrackingToken(2));
+            workflowEngine.releaseWorkflowsFor(owner).orTimeout(5, TimeUnit.SECONDS).join();
+            assertThat(restored).as("the first claim restores no instance").isNull();
+        }
+
+        @Test
+        void aClaimAtTheStartupHeadStartsTheRestoredInstance() {
+            // when
+            claimFrom(new GlobalSequenceTrackingToken(2));
+
+            // then
+            assertThat(restored.isRunning()).isTrue();
+        }
+
+        @Test
+        void aClaimBehindTheStartupHeadHandsBacklogEventsToEveryInstanceItOwns() {
+            // given: the open waits loaded on this claim miss the wait of the restored instance
+            when(workflowStore.loadWaitAssociations(any()))
+                    .thenReturn(CompletableFuture.completedFuture(() -> List.of()));
+            claimFrom(new GlobalSequenceTrackingToken(0));
+            var waitStep = registerWaitFor(WAIT_STEP);
+
+            // when: an event from the backlog arrives
+            workflowEngine.handle(resumeEvent(), deliveryContext(owner, new GlobalSequenceTrackingToken(1)));
+
+            // then: the segment still works through its backlog, so the event reaches the instance anyway
+            drainOneTask();
+            assertThat(waitStep.isCancelled()).isTrue();
+        }
+
+        private void claimFrom(TrackingToken claimedFrom) {
+            workflowEngine.restoreWorkflowsFor(owner, claimedFrom, sourcingContext(), new StubProcessingContext())
+                          .orTimeout(5, TimeUnit.SECONDS)
+                          .join();
+        }
     }
 
     /**
@@ -240,9 +287,8 @@ class WorkflowEngineClaimGapWakeTest {
      */
     @SuppressWarnings("unchecked")
     private void registerRestorableWorkflow() {
-        var running = new EventSourcedRunningWorkflows();
-        running.evolve(MetadataUtils.create(RESIDENT_ID, WorkflowStatus.STARTED));
-        when(workflowStore.loadRunningWorkflows(any())).thenReturn(CompletableFuture.completedFuture(running));
+        when(workflowStore.loadRunningWorkflows(any()))
+                .thenReturn(CompletableFuture.completedFuture(runningResident()));
         when(workflowStore.loadWaitAssociations(any())).thenReturn(CompletableFuture.completedFuture(
                 () -> List.of(new WaitAssociation(RESIDENT_ID, WAIT_STEP, RESUME_EVENT, Set.of()))
         ));
@@ -275,6 +321,12 @@ class WorkflowEngineClaimGapWakeTest {
             return restored;
         });
         when(configurationRegistry.getWorkflowConfiguration(DEFINITION_ID)).thenReturn(Optional.of(configuration));
+    }
+
+    private static EventSourcedRunningWorkflows runningResident() {
+        var running = new EventSourcedRunningWorkflows();
+        running.evolve(MetadataUtils.create(RESIDENT_ID, WorkflowStatus.STARTED));
+        return running;
     }
 
     /**

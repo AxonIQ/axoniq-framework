@@ -14,6 +14,8 @@ io.axoniq.framework.springboot.autoconfig.JpaDeadLetterQueueAutoConfiguration
 io.axoniq.framework.springboot.autoconfig.JpaWorkflowIndexAutoConfiguration
 io.axoniq.framework.springboot.autoconfig.JdbcWorkflowIndexAutoConfiguration
 io.axoniq.framework.springboot.autoconfig.MicrometerTracingAutoConfiguration
+io.axoniq.framework.springboot.autoconfig.MongoAutoConfiguration
+io.axoniq.framework.springboot.autoconfig.MongoDeadLetterQueueAutoConfiguration
 io.axoniq.framework.springboot.autoconfig.MultiTenancyAutoConfiguration
 io.axoniq.framework.springboot.autoconfig.MultiTenancyPersistentStreamAutoConfiguration
 io.axoniq.framework.springboot.autoconfig.PostgresqlAutoConfiguration

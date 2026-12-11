@@ -106,7 +106,7 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
     private final Map<Integer, Set<String>> hibernatedBySegment = new ConcurrentHashMap<>();
     // The events that arrived for a hibernated workflow before a wake handed them over. Changed under the lock of the
     // workflow; the keys alone are read without it, to tell whether a segment holds its checkpoint.
-    private final Map<String, List<QueuedEvent>> queuedEvents = new ConcurrentHashMap<>();
+    private final Map<String, List<EventMessage>> queuedEvents = new ConcurrentHashMap<>();
     // The claims of segments on this node, by segment id.
     private final Map<Integer, SegmentClaim> claims = new ConcurrentHashMap<>();
     // Cleared on stop, so no workflow hibernates after the hibernated ones are dropped.
@@ -237,7 +237,7 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
                 return false;
             }
             var queued = queuedEvents.computeIfAbsent(workflowId, id -> new ArrayList<>());
-            queued.add(new QueuedEvent(event, context));
+            queued.add(event);
             firstQueued = queued.size() == 1;
         }
         if (firstQueued) {
@@ -247,27 +247,14 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
     }
 
     /**
-     * Whether the given workflow is hibernated here, so a new start with its id is a duplicate.
+     * Whether the given workflow is hibernated here.
      *
      * @param workflowId the identifier of the workflow
      * @return {@code true} when the workflow is hibernated here
      */
-    boolean isHibernated(String workflowId) {
-        return hibernations.containsKey(workflowId);
-    }
-
-    /**
-     * Whether a start for the given workflow id is a duplicate of a hibernated workflow. A duplicate of a workflow in
-     * memory is already rejected by {@link NewWorkflowInstanceRouting#resolveWorkflowIdForNewInstance}. The repository
-     * is read once more after the hibernated workflows: a wake adds the execution before it forgets the hibernated
-     * workflow, so a workflow woken meanwhile is still seen.
-     *
-     * @param workflowId the identifier of the workflow to start
-     * @return {@code true} when the workflow is hibernated here, or was woken meanwhile
-     */
     @Override
-    public boolean isDuplicateOfHibernated(String workflowId) {
-        return isHibernated(workflowId) || repository.findById(workflowId).isPresent();
+    public boolean isHibernated(String workflowId) {
+        return hibernations.containsKey(workflowId);
     }
 
     /**
@@ -279,7 +266,7 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
      * @return {@code true} when a workflow the segment owns has queued events
      */
     @Override
-    public boolean holdsCheckpoint(Segment segment) {
+    public boolean hasQueuedEvents(Segment segment) {
         return queuedEvents.keySet()
                            .stream()
                            .anyMatch(workflowId -> WorkflowSegmentOwnership.ownedBy(segment, workflowId));
@@ -447,32 +434,29 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
      * Records the given execution as hibernated and removes it from memory, when it is at a safe point. Runs on the
      * workflow thread, under the lock of the workflow, so no event can reach the execution between the safe point
      * check and its removal.
-     *
-     * @return {@code false}, keeping the workflow in memory, when it is not at a safe point, or when one of its waits
-     * has no readable timeout, because nothing could wake that wait again
      */
-    private boolean hibernate(WorkflowExecution execution, Supplier<Set<String>> openWaitsAtSafePoint) {
+    private void hibernate(WorkflowExecution execution, Supplier<Set<String>> openWaitsAtSafePoint) {
         var workflowId = execution.workflowId();
         try (var ignored = lockFactory.obtainLock(workflowId)) {
             if (!running || !isInMemory(execution)) {
-                return false;
+                return;
             }
             var openWaits = openWaitsAtSafePoint.get();
             if (openWaits.isEmpty()) {
-                return false;
+                return;
             }
             var deadline = nearestDeadline(execution, openWaits);
             if (deadline.isEmpty()) {
                 logger.debug("Not hibernating workflow [{}]: not each of its waits {} has a readable timeout.",
                              workflowId, openWaits);
-                return false;
+                return;
             }
             var segment = Segment.fromContext(execution.processingContext()).orElse(null);
             try (var ignoredSegment = lockFactory.obtainLock(SEGMENT_LOCK)) {
                 if (segment != null && !isClaimed(segment)) {
                     // Its segment is being released, and the release stops the execution instead, or it is still
                     // being claimed, and a later idle scan hibernates it.
-                    return false;
+                    return;
                 }
                 recordHibernation(workflowId, segment, deadline.get(), CompletableFuture.completedFuture(null));
                 var index = indexSupport.get();
@@ -482,9 +466,9 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
             }
             repository.remove(workflowId);
             checkpointWorkIndex.unregister(workflowId);
+            execution.stopForShutdown();
             logger.debug("Workflow [{}] hibernated until an awaited event or its deadline at {}.",
                          workflowId, deadline.get());
-            return true;
         }
     }
 
@@ -657,7 +641,7 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
                       Consumer<WorkflowExecution> beforeStart) {
         var queued = queuedEvents.getOrDefault(workflowId, List.of());
         Consumer<WorkflowExecution> handOver = restored -> {
-            queued.forEach(event -> restored.onEvent(event.message(), event.context()));
+            queued.forEach(event -> restored.onEvent(event, restored.processingContext()));
             beforeStart.accept(restored);
         };
         var resident = repository.findById(workflowId);
@@ -699,7 +683,14 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
                 delay = awakenRetryInterval;
             }
             logger.warn("Could not wake hibernated workflow [{}]. Trying again in {}.", workflowId, delay, failure);
-            failed.retryAfter(delay, scheduler.schedule(clock.instant().plus(delay)));
+            WorkflowScheduler.ScheduledTask retryTimer;
+            try {
+                retryTimer = scheduler.schedule(clock.instant().plus(delay));
+            } catch (RuntimeException e) {
+                logger.error("Could not schedule retry wake for hibernated workflow [{}].", workflowId, e);
+                return;
+            }
+            failed.retryAfter(delay, retryTimer);
             failed.wakeTimer().completion().thenRun(() -> wakeAsync(workflowId, NO_OP));
         }
     }
@@ -817,15 +808,6 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
             wakeTimer = retryTimer;
             retryDelay = delay;
         }
-    }
-
-    /**
-     * An event that arrived for a hibernated workflow, waiting for a wake to hand it over.
-     *
-     * @param message the event
-     * @param context the context the event was handled in
-     */
-    private record QueuedEvent(EventMessage message, ProcessingContext context) {
     }
 
     /**
