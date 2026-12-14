@@ -545,11 +545,10 @@ The workflow index follows the type of the token store:
 . Otherwise, an application with an `EntityManagerFactory` gets a `JpaWorkflowIndex`, with its four entities in the persistence unit.
 . Otherwise, an application with a `DataSource` gets a `JdbcWorkflowIndex`.
 
-Declare a `JdbcTokenStore` bean with its own type, not as a `TokenStore`, so the first rule finds it.
+Declare a `JdbcTokenStore` bean with its own type, not as a `TokenStore`, so the second rule finds it.
 Spring Boot does not create the tables of a `JdbcWorkflowIndex`, see <<workflow-index-tables,Tables>>.
 A `WorkflowIndexSchema` bean of the application renames its tables and columns.
 An application that defines its own `WorkflowIndex` bean replaces the default.
-The `InMemoryWorkflowIndex` is never registered by default.
 Turning the <<workflow-index,workflow index>> on through these properties follows the rules of <<workflow-index-upgrades,Upgrades and token resets>>.
 
 See <<running-on-several-nodes,Running on several nodes>> for the token store, failover and snapshots, and <<performance-tuning,Performance tuning>> for choosing the processor values.

@@ -269,18 +269,18 @@ public class WorkflowProperties {
         private @Nullable Boolean storesWithToken;
 
         /**
-         * Returns whether a JPA workflow index is registered.
+         * Returns whether a workflow index is registered.
          *
-         * @return whether a JPA workflow index is registered
+         * @return whether a workflow index is registered
          */
         public boolean isEnabled() {
             return enabled;
         }
 
         /**
-         * Sets whether a JPA workflow index is registered.
+         * Sets whether a workflow index is registered.
          *
-         * @param enabled whether a JPA workflow index is registered
+         * @param enabled whether a workflow index is registered
          */
         public void setEnabled(boolean enabled) {
             this.enabled = enabled;

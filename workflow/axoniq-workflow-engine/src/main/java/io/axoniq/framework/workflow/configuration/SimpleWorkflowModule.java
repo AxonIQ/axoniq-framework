@@ -62,6 +62,7 @@ import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.function.Function;
 
@@ -518,8 +519,12 @@ class SimpleWorkflowModule<C extends WorkflowContext>
                                           (c, ignored) -> {
                                               requireEventStore(moduleName, c);
                                               WorkflowEngine engine = c.getComponent(WorkflowEngine.class, engineName);
-                                              return c.getComponent(StreamableEventSource.class)
-                                                      .latestToken(null)
+                                              return c.getOptionalComponent(WorkflowIndex.class)
+                                                      .map(WorkflowIndex::checkTables)
+                                                      .orElseGet(() -> CompletableFuture.completedFuture(null))
+                                                      .thenCompose(checked -> c.getComponent(
+                                                              StreamableEventSource.class
+                                                      ).latestToken(null))
                                                       .thenCompose(engine::start);
                                           }
                                   );

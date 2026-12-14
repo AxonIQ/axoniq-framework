@@ -36,6 +36,8 @@ import org.junit.jupiter.api.*;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
@@ -120,6 +122,28 @@ class SimpleWorkflowModuleWorkflowIndexStartTest {
                 .satisfies(failure -> assertThat(rootCauseOf(failure))
                         .isInstanceOf(AxonConfigurationException.class)
                         .hasMessageContaining("decide when to store its tokens"));
+    }
+
+    @Test
+    void refusesToStartWhenTheTablesOfTheIndexDoNotExist() {
+        // given: an index on a database where its tables were never created, and a durable token store
+        try (var withoutTables = Persistence.createEntityManagerFactory("workflow-index", Map.of(
+                "jakarta.persistence.jdbc.url", "jdbc:hsqldb:mem:no-workflow-index-" + UUID.randomUUID(),
+                "jakarta.persistence.schema-generation.database.action", "none"
+        ))) {
+            var index = new JpaWorkflowIndex(new JpaTransactionalExecutorProvider(withoutTables),
+                                             new JacksonConverter(),
+                                             JpaWorkflowIndexConfiguration.DEFAULT);
+            Supplier<TokenStore> durableTokenStore = () -> new JpaTokenStore(
+                    new JpaTransactionalExecutorProvider(entityManagerFactory),
+                    new JacksonConverter(),
+                    JpaTokenStoreConfiguration.DEFAULT
+            );
+
+            // when / then
+            assertThatThrownBy(() -> start(index, UnaryOperator.identity(), durableTokenStore))
+                    .hasStackTraceContaining("The workflow index cannot read its tables [WorkflowIndexEntry");
+        }
     }
 
     private void start(WorkflowIndex index, UnaryOperator<PooledStreamingEventProcessorConfiguration> processor) {

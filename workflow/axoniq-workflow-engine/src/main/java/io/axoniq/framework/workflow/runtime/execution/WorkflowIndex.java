@@ -7,15 +7,19 @@
  */
 package io.axoniq.framework.workflow.runtime.execution;
 
+import org.axonframework.common.AxonConfigurationException;
 import org.axonframework.common.annotation.Internal;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
 
 /**
  * Stores which workflow instances are running and which events they wait for, as rows a segment can select on its own.
@@ -130,4 +134,54 @@ public interface WorkflowIndex {
      * @return {@code true} when rows and token are committed in one transaction
      */
     boolean storesWithToken();
+
+    /**
+     * Reads every table of this index once. A workflow module calls it on start, so tables that were never created fail
+     * the start, instead of every later segment claim and token write.
+     *
+     * @return a future completing once every table was read, or failing with an {@link AxonConfigurationException}
+     * that names the tables that cannot be read
+     */
+    default CompletableFuture<Void> checkTables() {
+        return CompletableFuture.completedFuture(null);
+    }
+
+    /**
+     * Reads each given table on its own, and fails naming every table that cannot be read. For implementations of
+     * {@link #checkTables()}.
+     *
+     * @param tables the names of the tables of the index
+     * @param read   reads the table of the given name, in a transaction of its own
+     * @return a future completing once every table was read, or failing with an {@link AxonConfigurationException}
+     * that names the tables that cannot be read, with the first failure as its cause
+     */
+    static CompletableFuture<Void> checkTables(List<String> tables,
+                                               Function<String, CompletableFuture<Void>> read) {
+        var reads = tables.stream()
+                          .map(table -> CompletableFuture.completedFuture(table)
+                                                         .thenCompose(read)
+                                                         .handle((ignored, failure) -> failure))
+                          .toList();
+        return CompletableFuture.allOf(reads.toArray(CompletableFuture[]::new)).thenRun(() -> {
+            var unreadable = new ArrayList<String>();
+            var failures = new ArrayList<Throwable>();
+            for (int i = 0; i < tables.size(); i++) {
+                var failure = reads.get(i).getNow(null);
+                if (failure != null) {
+                    unreadable.add(tables.get(i));
+                    failures.add(failure);
+                }
+            }
+            if (!failures.isEmpty()) {
+                var exception = new AxonConfigurationException(
+                        "The workflow index cannot read its tables " + unreadable + ". Create them before the "
+                                + "application starts, or turn the workflow index off, in Spring Boot with "
+                                + "axon.workflow.index.enabled=false.",
+                        failures.getFirst()
+                );
+                failures.stream().skip(1).forEach(exception::addSuppressed);
+                throw exception;
+            }
+        });
+    }
 }

@@ -262,6 +262,19 @@ public class JpaWorkflowIndex implements WorkflowIndex {
     }
 
     @Override
+    public CompletableFuture<Void> checkTables() {
+        return WorkflowIndex.checkTables(
+                List.of("WorkflowIndexEntry", "WorkflowIndexWaitEntry", "WorkflowIndexInitialization",
+                        "WorkflowIndexSegmentEntry"),
+                entity -> executor(null).accept(
+                        entityManager -> entityManager.createQuery("select e from " + entity + " e")
+                                                      .setMaxResults(1)
+                                                      .getResultList()
+                )
+        );
+    }
+
+    @Override
     public boolean storesWithToken() {
         return storesWithToken;
     }

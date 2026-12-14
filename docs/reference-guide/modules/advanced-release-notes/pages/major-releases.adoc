@@ -14,6 +14,7 @@ All the enhancements and features which have been introduced to our major releas
 
 A Spring Boot application with JPA or JDBC gets the workflow index after the upgrade, without any setting.
 With JPA, the persistence provider creates its four tables, like the token table; with JDBC, or with Flyway or Liquibase, create them yourself.
+A workflow module refuses to start while one of these tables is missing, and names the missing tables.
 To keep it off, set `axon.workflow.index.enabled=false`.
 
 The workflow index is built once, by the first segment claim after the upgrade, from the events.

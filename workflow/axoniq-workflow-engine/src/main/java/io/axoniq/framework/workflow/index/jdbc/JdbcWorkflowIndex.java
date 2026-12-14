@@ -308,6 +308,22 @@ public class JdbcWorkflowIndex implements WorkflowIndex {
     }
 
     @Override
+    public CompletableFuture<Void> checkTables() {
+        return WorkflowIndex.checkTables(
+                List.of(schema.workflowTable(), schema.waitTable(), schema.initializationTable(),
+                        schema.positionTable()),
+                table -> executor(null).accept(connection -> {
+                    try (var statement = connection.prepareStatement("SELECT 1 FROM " + table + " WHERE 1 = 0");
+                         var ignored = statement.executeQuery()) {
+                        // Reading no row is enough: the statement fails when the table does not exist.
+                    } catch (SQLException e) {
+                        throw new JdbcException("Failed to read table " + table + " of the workflow index", e);
+                    }
+                })
+        );
+    }
+
+    @Override
     public boolean storesWithToken() {
         return storesWithToken;
     }

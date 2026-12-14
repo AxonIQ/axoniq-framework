@@ -18,6 +18,7 @@ import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.Workfl
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChanges;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexRows;
 import jakarta.persistence.Persistence;
+import org.axonframework.common.AxonConfigurationException;
 import org.axonframework.conversion.jackson.JacksonConverter;
 import org.axonframework.messaging.core.QualifiedName;
 import org.axonframework.messaging.core.unitofwork.transaction.jdbc.JdbcTransactionalExecutorProvider;
@@ -110,6 +111,28 @@ class JdbcWorkflowIndexTest extends WorkflowIndexTestSuite {
 
         private static WorkflowIndexRows load(WorkflowIndex index) {
             return index.load("orders", Segment.ROOT_SEGMENT, null).orTimeout(5, TimeUnit.SECONDS).join().orElseThrow();
+        }
+    }
+
+    @Nested
+    class TableCheckWithoutTables {
+
+        @Test
+        void failsNamingEveryTableThatDoesNotExist() throws SQLException {
+            // given: the tables of the waits and the positions are dropped
+            try (var connection = dataSource.getConnection(); var statement = connection.createStatement()) {
+                statement.execute("DROP TABLE WorkflowIndexWaitEntry");
+                statement.execute("DROP TABLE WorkflowIndexSegmentEntry");
+            }
+
+            // when / then
+            assertThat(jdbcIndex().checkTables())
+                    .failsWithin(5, TimeUnit.SECONDS)
+                    .withThrowableThat()
+                    .havingCause()
+                    .isInstanceOf(AxonConfigurationException.class)
+                    .withMessageContaining("[WorkflowIndexWaitEntry, WorkflowIndexSegmentEntry]")
+                    .withMessageContaining("axon.workflow.index.enabled=false");
         }
     }
 
