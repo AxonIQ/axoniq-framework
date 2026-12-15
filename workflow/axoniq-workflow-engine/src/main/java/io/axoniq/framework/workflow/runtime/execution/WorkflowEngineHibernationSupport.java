@@ -337,8 +337,8 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
         var result = ready.thenCompose(ignored -> request.get());
         var queued = new AtomicBoolean();
         wakeAsync(workflowId, restored -> {
-            queued.set(true);
             restored.appendTask(ignored -> ready.complete(null));
+            queued.set(true);
         }).whenComplete((ignored, failure) -> {
             if (queued.get()) {
                 return;

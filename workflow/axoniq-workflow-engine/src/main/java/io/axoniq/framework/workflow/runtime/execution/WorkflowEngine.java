@@ -729,7 +729,13 @@ public class WorkflowEngine implements
             logger.debug("Workflow [{}] ended elsewhere while it hibernated here.", workflowId);
             return;
         }
-        beforeStart.accept(execution);
+        try {
+            beforeStart.accept(execution);
+        } catch (Throwable e) {
+            // The wake is tried again and loads the workflow anew, so this execution must not stay behind unstarted.
+            removeExecution(workflowId);
+            throw e;
+        }
         // A wake can race a claim of its segment that is still catching up. The workflow then starts with the restored
         // executions once the segment caught up, like them.
         if (isSegmentCaughtUp(segment)) {

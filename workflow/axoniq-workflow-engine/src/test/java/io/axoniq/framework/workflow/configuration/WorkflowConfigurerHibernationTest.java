@@ -253,6 +253,35 @@ class WorkflowConfigurerHibernationTest {
         }
 
         @Test
+        void getsItsQueuedEventsAfterAWakeFailedToHandThemOver() throws InterruptedException {
+            // given: a hibernated workflow that waits for its order to be paid, with as many payments queued as its
+            // queue holds, and the load of the wake of the first payment held
+            var configuration = start(true);
+            var engine = engine(configuration);
+            var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
+            awaitHibernated(configuration, workflowId);
+            storageEngine.holdSourcingOf(workflowId);
+            IntStream.range(0, WorkflowEngineHibernationAccess.maxQueuedEvents())
+                     .forEach(i -> WorkflowEngineHibernationAccess.deliver(
+                             engine,
+                             workflowId,
+                             new GenericEventMessage(new MessageType("paid"), Map.of("orderId", "order-1"))
+                     ));
+            assertThat(storageEngine.awaitHeldSourcing()).isTrue();
+
+            // when: a cancellation wakes the workflow, and its request finds no room behind the queued payments
+            var cancellation = cancellationService(configuration).requestWorkflowCancellation(workflowId, null)
+                                                                 .orTimeout(10, TimeUnit.SECONDS);
+
+            // then: the cancellation fails, and the next wake starts the workflow, which gets its payment
+            assertThatThrownBy(cancellation::join)
+                    .hasMessageContaining("could not be woken from hibernation")
+                    .hasRootCauseMessage("Too many tasks to perform workflow instance");
+            storageEngine.releaseHeldSourcing();
+            awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED);
+        }
+
+        @Test
         void isForgottenByASegmentReleaseWhileItsFailedWakeIsRetried() throws InterruptedException {
             // given: a sleep of 2 seconds, and an event store that cannot be read when the deadline expires, so the
             // wake fails and schedules its retry, which the scheduler holds
