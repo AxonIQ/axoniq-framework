@@ -86,6 +86,14 @@ public class SimpleWorkflowManager implements WorkflowManager {
                     .map(WorkflowStateQuery.WorkflowIdCriterion::workflowId);
     }
 
+    private static <T> CompletableFuture<T> cancellation(CancellationOperation<T> operation) {
+        try {
+            return operation.request();
+        } catch (RuntimeException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+    }
+
     private static <T> CompletableFuture<T> cancellation(CancellationOperation<T> operation,
                                                          @Nullable T unavailableResult) {
         try {
@@ -329,10 +337,9 @@ public class SimpleWorkflowManager implements WorkflowManager {
             return matchingLive(query).thenCompose(states -> {
                 var operations = new ArrayList<CompletableFuture<Boolean>>();
                 for (WorkflowState state : states) {
-                    operations.add(cancellation(
-                            () -> cancellationService.requestStepCancellation(state.workflowId(), stepName, cause),
-                            false
-                    ));
+                    operations.add(cancellation(() -> cancellationService.requestStepCancellation(
+                            state.workflowId(), stepName, cause
+                    )));
                 }
                 return CompletableFuture.allOf(operations.toArray(CompletableFuture[]::new))
                                         .thenApply(ignored -> !operations.isEmpty());
@@ -344,10 +351,9 @@ public class SimpleWorkflowManager implements WorkflowManager {
             return matchingLive(query).thenCompose(states -> {
                 var operations = new ArrayList<CompletableFuture<Integer>>();
                 for (WorkflowState state : states) {
-                    operations.add(cancellation(
-                            () -> cancellationService.requestCancellationOfAllSteps(state.workflowId(), cause),
-                            0
-                    ));
+                    operations.add(cancellation(() -> cancellationService.requestCancellationOfAllSteps(
+                            state.workflowId(), cause
+                    )));
                 }
                 return CompletableFuture.allOf(operations.toArray(CompletableFuture[]::new))
                                         .thenApply(ignored -> operations.stream()
@@ -361,10 +367,9 @@ public class SimpleWorkflowManager implements WorkflowManager {
             return matchingLive(query).thenCompose(states -> {
                 var operations = new ArrayList<CompletableFuture<Void>>();
                 for (WorkflowState state : states) {
-                    operations.add(cancellation(
-                            () -> cancellationService.requestWorkflowCancellation(state.workflowId(), cause),
-                            null
-                    ));
+                    operations.add(cancellation(() -> cancellationService.requestWorkflowCancellation(
+                            state.workflowId(), cause
+                    )));
                 }
                 return CompletableFuture.allOf(operations.toArray(CompletableFuture[]::new));
             });
