@@ -81,7 +81,6 @@ public class WorkflowExecutionOperationsDelegation implements WorkflowExecutionO
     // Waits while a step is in progress, like a step waiting for its own STARTED event, are waits of the engine.
     private final AtomicInteger activeStepsCounter = new AtomicInteger();
 
-
     /**
      * Creates the context delegation.
      *

@@ -75,7 +75,7 @@ import static org.awaitility.Awaitility.await;
  * The history is read in the separate unit of work of the restore, and every event is appended by a step's own unit of
  * work.
  *
- * @author Mateusz Nowak
+ * @author Stefan Dragisic
  */
 class WorkflowHibernationWakeUnitOfWorkTest {
 

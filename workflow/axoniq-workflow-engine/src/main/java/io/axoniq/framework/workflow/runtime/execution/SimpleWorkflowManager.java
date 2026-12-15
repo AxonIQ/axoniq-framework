@@ -193,6 +193,7 @@ public class SimpleWorkflowManager implements WorkflowManager {
      * candidates. Every one that is not in memory is sourced from the {@link WorkflowStore}.
      */
     private CompletableFuture<List<WorkflowState>> matchingLive(WorkflowStateQuery query) {
+        // TODO #872 - Source only the workflows the query can match, instead of every workflow that is not in memory.
         var registered = cancellationService.registeredWorkflowIds();
         return matching(query, registered, candidates -> running(candidates, registered));
     }
