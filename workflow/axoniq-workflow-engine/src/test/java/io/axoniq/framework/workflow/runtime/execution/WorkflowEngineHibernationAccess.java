@@ -43,6 +43,15 @@ public final class WorkflowEngineHibernationAccess {
     }
 
     /**
+     * Returns the most events an engine queues for 1 hibernated workflow.
+     *
+     * @return the most events queued for 1 hibernated workflow
+     */
+    public static int maxQueuedEvents() {
+        return WorkflowEngineHibernationSupport.MAX_QUEUED_EVENTS;
+    }
+
+    /**
      * Runs the hibernation part of a segment release, which comes before the engine stops the segment's executions in
      * memory.
      *

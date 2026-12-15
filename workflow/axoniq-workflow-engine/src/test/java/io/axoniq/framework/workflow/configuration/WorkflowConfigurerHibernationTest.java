@@ -702,6 +702,28 @@ class WorkflowConfigurerHibernationTest {
         }
 
         @Test
+        void isReadAgainWhenTheQueueOfTheWorkflowIsFull() {
+            // given: a hibernated workflow that waits for its order to be paid, and an event store that cannot be read,
+            // so no wake hands the queued events over
+            var configuration = start(true);
+            var engine = engine(configuration);
+            var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
+            awaitHibernated(configuration, workflowId);
+            storageEngine.failSourcing(true);
+
+            // when: 1 more payment arrives than the queue of the workflow holds
+            IntStream.rangeClosed(0, WorkflowEngineHibernationAccess.maxQueuedEvents())
+                     .forEach(i -> publish(configuration, "paid", "order-1", ""));
+
+            // then: the processor releases the segment, which forgets the workflow, and the workflow gets the payment
+            // once the event store recovers and the segment is claimed again
+            await().atMost(10, TimeUnit.SECONDS)
+                   .until(() -> !WorkflowEngineHibernationAccess.isHibernated(engine, workflowId));
+            storageEngine.failSourcing(false);
+            awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED);
+        }
+
+        @Test
         void isCancelledByACancellationThatArrivesWhileItsWakeLoads() throws InterruptedException {
             // given: a hibernated workflow that waits for its order to be paid and shipped, woken by its payment, with
             // the load of that wake held

@@ -79,6 +79,9 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
     // The wait before the first retry of a failed wake. Each next retry waits twice as long, up to the awaken retry
     // interval.
     private static final Duration FIRST_RETRY_DELAY = Duration.ofSeconds(1);
+    // The most events queued for 1 hibernated workflow. An event that finds the queue full fails, so the processor
+    // releases the segment and reads the queued events again once the workflows of the segment are back in memory.
+    static final int MAX_QUEUED_EVENTS = 1000;
     // For a wake that needs nothing done to the restored execution before its body starts.
     private static final Consumer<WorkflowExecution> NO_OP = restored -> {
     };
@@ -207,12 +210,17 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
      * <p>
      * Never waits for the event store, so the event handler neither blocks nor fails on a wake. The first queued event
      * starts a wake, and the segment holds its checkpoint until that wake hands the queued events over.
+     * <p>
+     * At most {@value #MAX_QUEUED_EVENTS} events are queued for a workflow. An event that finds the queue full fails,
+     * so the event processor releases the segment. The next claim of the segment restores the workflow and reads the
+     * queued events again.
      *
      * @param workflowId the identifier of the workflow the event is for
      * @param event      the event to deliver
      * @param context    the context of the event, handed to the workflow with the event
      * @return {@code false} when the workflow is neither in memory nor hibernated here, so it belongs to another
      * engine, which is expected in multi-module setups
+     * @throws IllegalStateException when the queue of the hibernated workflow is full
      */
     @Override
     public boolean deliver(String workflowId, EventMessage event, ProcessingContext context) {
@@ -227,6 +235,12 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
                 return false;
             }
             var queued = queuedEvents.computeIfAbsent(workflowId, id -> new ArrayList<>());
+            if (queued.size() >= MAX_QUEUED_EVENTS) {
+                throw new IllegalStateException(
+                        "Workflow '" + workflowId + "' is hibernated with " + MAX_QUEUED_EVENTS
+                                + " queued events that no wake handed over yet"
+                );
+            }
             queued.add(event);
             firstQueued = queued.size() == 1;
         }
