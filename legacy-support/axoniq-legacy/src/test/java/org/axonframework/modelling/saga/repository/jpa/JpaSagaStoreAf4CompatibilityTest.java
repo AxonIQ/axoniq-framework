@@ -22,8 +22,7 @@ import org.junit.jupiter.api.*;
 import java.nio.charset.StandardCharsets;
 import java.sql.Blob;
 import java.sql.SQLException;
-
-import static org.assertj.core.api.Assertions.assertThat;
+import java.util.Map;
 
 /**
  * Verifies that {@link JpaSagaStore} satisfies {@link Af4CompatibilityTestSuite} against an HSQLDB table in the Axon
@@ -43,7 +42,7 @@ class JpaSagaStoreAf4CompatibilityTest extends Af4CompatibilityTestSuite {
     @BeforeEach
     void setUp() {
         entityManagerFactory = Persistence.createEntityManagerFactory("jpaSagaStorePersistenceUnit");
-        entityManager = entityManagerFactory.createEntityManager();
+        entityManager = entityManagerFactory.createEntityManager(Map.of());
         testSubject = JpaSagaStore.builder()
                                   .entityManagerProvider(new SimpleEntityManagerProvider(entityManager))
                                   .converter(new JacksonConverter())

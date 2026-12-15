@@ -25,13 +25,11 @@ import org.axonframework.modelling.saga.AssociationValue;
 import org.axonframework.modelling.saga.AssociationValuesImpl;
 import org.axonframework.modelling.saga.repository.SagaStore;
 import org.axonframework.modelling.saga.repository.StubSaga;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Nested;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.*;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 import static java.util.Collections.singleton;
@@ -67,7 +65,7 @@ class JpaSagaStoreTransactionalUnitOfWorkTest {
     @BeforeEach
     void setUp() {
         entityManagerFactory = Persistence.createEntityManagerFactory("jpaSagaStorePersistenceUnit");
-        entityManager = entityManagerFactory.createEntityManager();
+        entityManager = entityManagerFactory.createEntityManager(Map.of());
         EntityManagerProvider entityManagerProvider = new SimpleEntityManagerProvider(entityManager);
 
         testSubject = JpaSagaStore.builder()
@@ -93,7 +91,7 @@ class JpaSagaStoreTransactionalUnitOfWorkTest {
      * Reads through a persistence context that took no part in the unit of work, so only committed state is visible.
      */
     private List<String> committedSagaIds() {
-        EntityManager reader = entityManagerFactory.createEntityManager();
+        EntityManager reader = entityManagerFactory.createEntityManager(Map.of());
         try {
             return reader.createQuery("SELECT se.sagaId FROM SagaEntry se ORDER BY se.sagaId", String.class)
                          .getResultList();
@@ -103,7 +101,7 @@ class JpaSagaStoreTransactionalUnitOfWorkTest {
     }
 
     private List<String> committedAssociationSagaIds(AssociationValue associationValue) {
-        EntityManager reader = entityManagerFactory.createEntityManager();
+        EntityManager reader = entityManagerFactory.createEntityManager(Map.of());
         try {
             return reader.createQuery("SELECT ae.sagaId FROM AssociationValueEntry ae "
                                               + "WHERE ae.associationKey = :key AND ae.associationValue = :value",
@@ -181,7 +179,7 @@ class JpaSagaStoreTransactionalUnitOfWorkTest {
             FutureUtils.joinAndUnwrap(updatingUnitOfWork.execute(), TIMEOUT);
 
             // then the new state is committed
-            EntityManager reader = entityManagerFactory.createEntityManager();
+            EntityManager reader = entityManagerFactory.createEntityManager(Map.of());
             try {
                 JpaSagaStore readerStore = JpaSagaStore.builder()
                                                        .entityManagerProvider(new SimpleEntityManagerProvider(reader))
