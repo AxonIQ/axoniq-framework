@@ -29,6 +29,7 @@ import org.axonframework.common.FutureUtils;
 import org.axonframework.common.TypeReference;
 import org.axonframework.common.function.ThrowingConsumer;
 import org.axonframework.common.function.ThrowingFunction;
+import org.axonframework.common.infra.ComponentDescriptor;
 import org.axonframework.common.tx.TransactionalExecutor;
 import org.axonframework.conversion.Converter;
 import org.axonframework.messaging.core.Message;
@@ -669,5 +670,20 @@ public class MongoSequencedDeadLetterQueue<M extends EventMessage> implements Se
 
     private TransactionalExecutor<ClientSession> executorFor(@Nullable ProcessingContext context) {
         return transactionalExecutorProvider.getTransactionalExecutor(context);
+    }
+
+    @Override
+    public void describeTo(ComponentDescriptor descriptor) {
+        descriptor.describeProperty("processingGroup", processingGroup);
+        descriptor.describeProperty("transactionalExecutorProvider", transactionalExecutorProvider);
+        descriptor.describeProperty("collection", collection);
+        descriptor.describeProperty("converter", converter);
+        descriptor.describeProperty("genericConverter", genericConverter);
+        descriptor.describeProperty("eventConverter", eventConverter);
+        descriptor.describeProperty("allowDiskUse", allowDiskUse);
+        descriptor.describeProperty("maxSequences", maxSequences);
+        descriptor.describeProperty("maxSequenceSize", maxSequenceSize);
+        descriptor.describeProperty("pageSize", queryPageSize);
+        descriptor.describeProperty("claimDuration", claimDuration);
     }
 }
