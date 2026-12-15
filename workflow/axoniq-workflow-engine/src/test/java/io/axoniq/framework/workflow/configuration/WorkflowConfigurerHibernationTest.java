@@ -263,25 +263,23 @@ class WorkflowConfigurerHibernationTest {
             awaitHibernated(configuration, workflowId);
             scheduler.holdRetryWake();
             storageEngine.failSourcing(true);
-            assertThat(scheduler.awaitHeldRetryWake()).isTrue();
+            assertThat(scheduler.awaitHeldRetryWake()).as("The retry of the failed wake reached the scheduler.")
+                                                      .isTrue();
 
-            // when: a release of the segments waits for the workflow while its retry is scheduled
-            var releaseStarted = new CountDownLatch(1);
-            var release = Thread.ofPlatform().start(() -> {
-                releaseStarted.countDown();
+            // when: a release of the segments starts while the retry is scheduled
+            var released = new CountDownLatch(1);
+            Thread.ofPlatform().start(() -> {
                 IntStream.range(0, SEGMENT_COUNT).forEach(
                         segmentId -> WorkflowEngineHibernationAccess.startReleaseOf(
                                 engine, new Segment(segmentId, SEGMENT_COUNT - 1)
                         )
                 );
+                released.countDown();
             });
-            assertThat(releaseStarted.await(5, TimeUnit.SECONDS)).isTrue();
-            await().atMost(5, TimeUnit.SECONDS).until(() -> Set.of(Thread.State.WAITING,
-                                                                  Thread.State.TIMED_WAITING,
-                                                                  Thread.State.BLOCKED)
-                                                           .contains(release.getState()));
+            // The retry holds the lock of the workflow, so the release cannot finish before the retry does.
+            assertThat(released.await(500, TimeUnit.MILLISECONDS)).isFalse();
             scheduler.releaseHeldRetryWake();
-            await().atMost(5, TimeUnit.SECONDS).until(() -> !release.isAlive());
+            assertThat(released.await(5, TimeUnit.SECONDS)).isTrue();
 
             // then: a node that no longer holds its segment keeps nothing of it
             assertThat(WorkflowEngineHibernationAccess.isHibernated(engine, workflowId)).isFalse();

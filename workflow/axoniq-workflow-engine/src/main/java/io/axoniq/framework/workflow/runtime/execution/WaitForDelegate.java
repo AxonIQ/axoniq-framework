@@ -20,6 +20,7 @@ import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowExecut
 import io.axoniq.framework.workflow.runtime.util.FutureResolver;
 import io.axoniq.framework.workflow.runtime.util.WorkflowStateUtils;
 import org.axonframework.common.annotation.Internal;
+import org.axonframework.messaging.eventhandling.conversion.EventConverter;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,6 +29,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
 
@@ -111,9 +113,7 @@ public class WaitForDelegate extends AbstractStepExecutor implements WaitForPrim
 
         if (WorkflowStateUtils.isStepStatus(workflowExecution.state(), stepName, StepStatus.STARTED)) {
             var step = workflowExecution.state().getStep(stepName);
-            var timeoutDeadline = stateBased(stepName, eventNameCustomizer, workflowExecution)
-                    .resultAs(StepWaitInfo.class)
-                    .map(StepWaitInfo::timeoutTime)
+            var timeoutDeadline = recordedTimeout(workflowExecution, stepName)
                     .orElseGet(() -> step.timestamp().plus(timeout));
             var remainingTimeout = Duration.between(clock.instant(), timeoutDeadline);
 
@@ -180,6 +180,25 @@ public class WaitForDelegate extends AbstractStepExecutor implements WaitForPrim
                                                 @Nullable Throwable cause,
                                                 EventNameCustomizer eventNameCustomizer) {
         return cancelledWaitForEvent(stepName, cause, eventNameCustomizer);
+    }
+
+    /**
+     * Returns the time the given wait step times out at, read from the {@link StepWaitInfo} its STARTED event
+     * recorded. A hibernated workflow is woken at the nearest of these times, so the wait and the hibernation both read
+     * it here.
+     *
+     * @param workflowExecution the execution whose state holds the wait step
+     * @param stepName          the name of the wait step
+     * @return the recorded timeout, or empty when the step recorded none that can be read
+     */
+    static Optional<Instant> recordedTimeout(WorkflowExecution workflowExecution, String stepName) {
+        var step = workflowExecution.state().getStep(stepName);
+        var converter = workflowExecution.processingContext().component(EventConverter.class);
+        if (step == null || converter == null) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(converter.convert(step.result(), StepWaitInfo.class))
+                       .map(StepWaitInfo::timeoutTime);
     }
 
     private StepWaitInfo startedPayload(EventCondition eventCondition, Instant startedAt, Duration timeout) {

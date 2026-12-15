@@ -7,14 +7,12 @@
  */
 package io.axoniq.framework.workflow.runtime.execution;
 
-import io.axoniq.framework.workflow.dsl.api.StepWaitInfo;
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowExecution;
 import org.axonframework.common.lock.LockFactory;
 import org.axonframework.common.lock.PessimisticLockFactory;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory;
 import org.axonframework.messaging.eventhandling.EventMessage;
-import org.axonframework.messaging.eventhandling.conversion.EventConverter;
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -416,23 +414,20 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
     }
 
     /**
-     * Returns the nearest timeout of the given open waits. Each timeout is read the way {@link WaitForDelegate} reads
-     * it: the result of the wait's STARTED step, converted to the {@link StepWaitInfo} the wait published.
+     * Returns the nearest timeout of the given open waits, each read by
+     * {@link WaitForDelegate#recordedTimeout(WorkflowExecution, String)}, which the wait itself times out by.
      *
      * @return the nearest timeout, or empty when one of the waits has no readable timeout
      */
     private static Optional<Instant> nearestDeadline(WorkflowExecution execution, Set<String> openWaits) {
-        var converter = execution.processingContext().component(EventConverter.class);
-        var state = execution.state();
         Instant nearest = null;
         for (var stepName : openWaits) {
-            var step = state.getStep(stepName);
-            var info = step == null || converter == null ? null : converter.convert(step.result(), StepWaitInfo.class);
-            if (info == null || info.timeoutTime() == null) {
+            var timeout = WaitForDelegate.recordedTimeout(execution, stepName);
+            if (timeout.isEmpty()) {
                 return Optional.empty();
             }
-            if (nearest == null || info.timeoutTime().isBefore(nearest)) {
-                nearest = info.timeoutTime();
+            if (nearest == null || timeout.get().isBefore(nearest)) {
+                nearest = timeout.get();
             }
         }
         return Optional.ofNullable(nearest);
