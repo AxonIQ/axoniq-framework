@@ -1,4 +1,4 @@
-# ADR-023: Workflow Index
+# ADR-024: Workflow Index
 
 - Name: Workflow Index
 - Status: Proposed
