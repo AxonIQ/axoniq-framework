@@ -66,7 +66,7 @@ import java.util.function.Supplier;
  * memory again.
  * <p>
  * The {@link WorkflowEngine} creates a {@code WorkflowEngineHibernationSupport} when the hibernation setting of the
- * workflow module is enabled. The {@code WorkflowEngineHibernationSupport} is started and shutdown by the
+ * workflow module is enabled. The {@code WorkflowEngineHibernationSupport} is started and shut down by the
  * {@code WorkflowEngine} that owns it.
  *
  * @author Stefan Dragisic
@@ -580,10 +580,10 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
             queued.forEach(event -> restored.onEvent(event, restored.processingContext()));
             beforeStart.accept(restored);
         };
-        var resident = repository.findById(workflowId);
-        if (resident.isPresent()) {
+        var inMemory = repository.findById(workflowId);
+        if (inMemory.isPresent()) {
             // A later claim of its segment already loaded it, so the events and the request go to that execution.
-            handOver.accept(resident.get());
+            handOver.accept(inMemory.get());
         } else {
             loaded.start(handOver);
         }

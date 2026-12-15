@@ -161,6 +161,7 @@ public class SimpleWorkflowManager implements WorkflowManager {
      * segment is not registered here, so it never matches.
      */
     private CompletableFuture<List<WorkflowState>> matchingLive(WorkflowStateQuery query) {
+        // TODO #872 - Source only the workflows the query can match, instead of every workflow that is not in memory.
         return executionRepository.findAll(query).thenCompose(executions -> {
             var byId = new LinkedHashMap<String, WorkflowState>();
             executions.forEach(execution -> byId.putIfAbsent(execution.state().workflowId(), execution.state()));

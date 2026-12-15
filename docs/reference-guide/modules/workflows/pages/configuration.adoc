@@ -261,7 +261,7 @@ A workflow hibernates only while it waits for events or deadlines, never while a
 It wakes up when an event it waits for arrives, when the nearest timeout of its waits expires, or when a cancellation is requested for it.
 A cancellation that reaches a workflow at the moment it hibernates fails with a `CancellationException`.
 Retrying the failed cancellation request wakes the workflow and cancels it.
-Hibernating writes no events.
+As opposed to many other processes in a workflow, hibernating a workflow does not write any events of its own.
 
 To avoid unnecessary wake-ups and event store loads, give the waits of hibernating workflows associations (see xref:waiting-for-events.adoc#_association_dsl[Association DSL]).
 Associations let the engine match an incoming event to the exact workflow instance via the wait index, so only that workflow is loaded from the event store.
