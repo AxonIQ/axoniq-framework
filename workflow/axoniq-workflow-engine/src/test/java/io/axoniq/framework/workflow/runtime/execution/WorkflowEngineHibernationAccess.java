@@ -7,6 +7,8 @@
  */
 package io.axoniq.framework.workflow.runtime.execution;
 
+import org.axonframework.messaging.core.unitofwork.StubProcessingContext;
+import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
 
 /**
@@ -40,6 +42,26 @@ public final class WorkflowEngineHibernationAccess {
      */
     public static boolean isHibernated(WorkflowEngine engine, String workflowId) {
         return hibernationOf(engine).isHibernated(workflowId);
+    }
+
+    /**
+     * Delivers an event to the given workflow of the given engine, the way the event handler of the engine does.
+     *
+     * @param engine     the engine that holds the workflow
+     * @param workflowId the identifier of the workflow
+     * @param event      the event to deliver
+     */
+    public static void deliver(WorkflowEngine engine, String workflowId, EventMessage event) {
+        hibernationOf(engine).deliver(workflowId, event, new StubProcessingContext());
+    }
+
+    /**
+     * Returns the most events an engine queues for 1 hibernated workflow.
+     *
+     * @return the most events queued for 1 hibernated workflow
+     */
+    public static int maxQueuedEvents() {
+        return WorkflowEngineHibernationSupport.MAX_QUEUED_EVENTS;
     }
 
     /**

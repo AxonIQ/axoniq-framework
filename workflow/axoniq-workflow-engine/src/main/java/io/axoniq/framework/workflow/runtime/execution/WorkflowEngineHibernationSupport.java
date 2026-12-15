@@ -7,14 +7,12 @@
  */
 package io.axoniq.framework.workflow.runtime.execution;
 
-import io.axoniq.framework.workflow.dsl.api.StepWaitInfo;
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowExecution;
 import org.axonframework.common.lock.LockFactory;
 import org.axonframework.common.lock.PessimisticLockFactory;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory;
 import org.axonframework.messaging.eventhandling.EventMessage;
-import org.axonframework.messaging.eventhandling.conversion.EventConverter;
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -83,6 +81,9 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
     // The wait before the first retry of a failed wake. Each next retry waits twice as long, up to the awaken retry
     // interval.
     private static final Duration FIRST_RETRY_DELAY = Duration.ofSeconds(1);
+    // The most events queued for 1 hibernated workflow. An event that finds the queue full fails, so the processor
+    // releases the segment and reads the queued events again once the workflows of the segment are back in memory.
+    static final int MAX_QUEUED_EVENTS = 1000;
     // For a wake that needs nothing done to the restored execution before its body starts.
     private static final Consumer<WorkflowExecution> NO_OP = restored -> {
     };
@@ -216,12 +217,17 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
      * <p>
      * Never waits for the event store, so the event handler neither blocks nor fails on a wake. The first queued event
      * starts a wake, and the segment holds its checkpoint until that wake hands the queued events over.
+     * <p>
+     * At most {@value #MAX_QUEUED_EVENTS} events are queued for a workflow. An event that finds the queue full fails,
+     * so the event processor releases the segment. The next claim of the segment restores the workflow and reads the
+     * queued events again.
      *
      * @param workflowId the identifier of the workflow the event is for
      * @param event      the event to deliver
      * @param context    the context of the event, handed to the workflow with the event
      * @return {@code false} when the workflow is neither in memory nor hibernated here, so it belongs to another
      * engine, which is expected in multi-module setups
+     * @throws IllegalStateException when the queue of the hibernated workflow is full
      */
     @Override
     public boolean deliver(String workflowId, EventMessage event, ProcessingContext context) {
@@ -236,6 +242,12 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
                 return false;
             }
             var queued = queuedEvents.computeIfAbsent(workflowId, id -> new ArrayList<>());
+            if (queued.size() >= MAX_QUEUED_EVENTS) {
+                throw new IllegalStateException(
+                        "Workflow '" + workflowId + "' is hibernated with " + MAX_QUEUED_EVENTS
+                                + " queued events that no wake handed over yet"
+                );
+            }
             queued.add(event);
             firstQueued = queued.size() == 1;
         }
@@ -375,8 +387,8 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
         var result = ready.thenCompose(ignored -> request.get());
         var queued = new AtomicBoolean();
         wakeAsync(workflowId, restored -> {
-            queued.set(true);
             restored.appendTask(ignored -> ready.complete(null));
+            queued.set(true);
         }).whenComplete((ignored, failure) -> {
             if (queued.get()) {
                 return;
@@ -435,7 +447,7 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
     private void hibernate(WorkflowExecution execution, Supplier<Set<String>> openWaitsAtSafePoint) {
         var workflowId = execution.workflowId();
         try (var ignored = lockFactory.obtainLock(workflowId)) {
-            if (!running || !isInMemory(execution)) {
+            if (!running || repository.findById(workflowId).isEmpty()) {
                 return;
             }
             var openWaits = openWaitsAtSafePoint.get();
@@ -470,23 +482,20 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
     }
 
     /**
-     * Returns the nearest timeout of the given open waits. Each timeout is read the way {@link WaitForDelegate} reads
-     * it: the result of the wait's STARTED step, converted to the {@link StepWaitInfo} the wait published.
+     * Returns the nearest timeout of the given open waits, each read by
+     * {@link WaitForDelegate#recordedTimeout(WorkflowExecution, String)}, which the wait itself times out by.
      *
      * @return the nearest timeout, or empty when one of the waits has no readable timeout
      */
     private static Optional<Instant> nearestDeadline(WorkflowExecution execution, Set<String> openWaits) {
-        var converter = execution.processingContext().component(EventConverter.class);
-        var state = execution.state();
         Instant nearest = null;
         for (var stepName : openWaits) {
-            var step = state.getStep(stepName);
-            var info = step == null || converter == null ? null : converter.convert(step.result(), StepWaitInfo.class);
-            if (info == null || info.timeoutTime() == null) {
+            var timeout = WaitForDelegate.recordedTimeout(execution, stepName);
+            if (timeout.isEmpty()) {
                 return Optional.empty();
             }
-            if (nearest == null || info.timeoutTime().isBefore(nearest)) {
-                nearest = info.timeoutTime();
+            if (nearest == null || timeout.get().isBefore(nearest)) {
+                nearest = timeout.get();
             }
         }
         return Optional.ofNullable(nearest);
@@ -714,10 +723,6 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
             });
         }
         return true;
-    }
-
-    private boolean isInMemory(WorkflowExecution execution) {
-        return repository.findById(execution.workflowId()).orElse(null) == execution;
     }
 
     /**

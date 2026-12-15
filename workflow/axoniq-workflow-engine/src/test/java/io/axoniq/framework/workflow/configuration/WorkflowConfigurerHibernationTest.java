@@ -253,6 +253,35 @@ class WorkflowConfigurerHibernationTest {
         }
 
         @Test
+        void getsItsQueuedEventsAfterAWakeFailedToHandThemOver() throws InterruptedException {
+            // given: a hibernated workflow that waits for its order to be paid, with as many payments queued as its
+            // queue holds, and the load of the wake of the first payment held
+            var configuration = start(true);
+            var engine = engine(configuration);
+            var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
+            awaitHibernated(configuration, workflowId);
+            storageEngine.holdSourcingOf(workflowId);
+            IntStream.range(0, WorkflowEngineHibernationAccess.maxQueuedEvents())
+                     .forEach(i -> WorkflowEngineHibernationAccess.deliver(
+                             engine,
+                             workflowId,
+                             new GenericEventMessage(new MessageType("paid"), Map.of("orderId", "order-1"))
+                     ));
+            assertThat(storageEngine.awaitHeldSourcing()).isTrue();
+
+            // when: a cancellation wakes the workflow, and its request finds no room behind the queued payments
+            var cancellation = cancellationService(configuration).requestWorkflowCancellation(workflowId, null)
+                                                                 .orTimeout(10, TimeUnit.SECONDS);
+
+            // then: the cancellation fails, and the next wake starts the workflow, which gets its payment
+            assertThatThrownBy(cancellation::join)
+                    .hasMessageContaining("could not be woken from hibernation")
+                    .hasRootCauseMessage("Too many tasks to perform workflow instance");
+            storageEngine.releaseHeldSourcing();
+            awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED);
+        }
+
+        @Test
         void isForgottenByASegmentReleaseWhileItsFailedWakeIsRetried() throws InterruptedException {
             // given: a sleep of 2 seconds, and an event store that cannot be read when the deadline expires, so the
             // wake fails and schedules its retry, which the scheduler holds
@@ -263,25 +292,23 @@ class WorkflowConfigurerHibernationTest {
             awaitHibernated(configuration, workflowId);
             scheduler.holdRetryWake();
             storageEngine.failSourcing(true);
-            assertThat(scheduler.awaitHeldRetryWake()).isTrue();
+            assertThat(scheduler.awaitHeldRetryWake()).as("The retry of the failed wake reached the scheduler.")
+                                                      .isTrue();
 
-            // when: a release of the segments waits for the workflow while its retry is scheduled
-            var releaseStarted = new CountDownLatch(1);
-            var release = Thread.ofPlatform().start(() -> {
-                releaseStarted.countDown();
+            // when: a release of the segments starts while the retry is scheduled
+            var released = new CountDownLatch(1);
+            Thread.ofPlatform().start(() -> {
                 IntStream.range(0, SEGMENT_COUNT).forEach(
                         segmentId -> WorkflowEngineHibernationAccess.startReleaseOf(
                                 engine, new Segment(segmentId, SEGMENT_COUNT - 1)
                         )
                 );
+                released.countDown();
             });
-            assertThat(releaseStarted.await(5, TimeUnit.SECONDS)).isTrue();
-            await().atMost(5, TimeUnit.SECONDS).until(() -> Set.of(Thread.State.WAITING,
-                                                                  Thread.State.TIMED_WAITING,
-                                                                  Thread.State.BLOCKED)
-                                                           .contains(release.getState()));
+            // The retry holds the lock of the workflow, so the release cannot finish before the retry does.
+            assertThat(released.await(500, TimeUnit.MILLISECONDS)).isFalse();
             scheduler.releaseHeldRetryWake();
-            await().atMost(5, TimeUnit.SECONDS).until(() -> !release.isAlive());
+            assertThat(released.await(5, TimeUnit.SECONDS)).isTrue();
 
             // then: a node that no longer holds its segment keeps nothing of it
             assertThat(WorkflowEngineHibernationAccess.isHibernated(engine, workflowId)).isFalse();
@@ -701,6 +728,28 @@ class WorkflowConfigurerHibernationTest {
             await().atMost(5, TimeUnit.SECONDS)
                    .ignoreExceptions()
                    .until(() -> durableState(configuration, workflowId).workflowStatus() == WorkflowStatus.COMPLETED);
+        }
+
+        @Test
+        void isReadAgainWhenTheQueueOfTheWorkflowIsFull() {
+            // given: a hibernated workflow that waits for its order to be paid, and an event store that cannot be read,
+            // so no wake hands the queued events over
+            var configuration = start(true);
+            var engine = engine(configuration);
+            var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
+            awaitHibernated(configuration, workflowId);
+            storageEngine.failSourcing(true);
+
+            // when: 1 more payment arrives than the queue of the workflow holds
+            IntStream.rangeClosed(0, WorkflowEngineHibernationAccess.maxQueuedEvents())
+                     .forEach(i -> publish(configuration, "paid", "order-1", ""));
+
+            // then: the processor releases the segment, which forgets the workflow, and the workflow gets the payment
+            // once the event store recovers and the segment is claimed again
+            await().atMost(10, TimeUnit.SECONDS)
+                   .until(() -> !WorkflowEngineHibernationAccess.isHibernated(engine, workflowId));
+            storageEngine.failSourcing(false);
+            awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED);
         }
 
         @Test
