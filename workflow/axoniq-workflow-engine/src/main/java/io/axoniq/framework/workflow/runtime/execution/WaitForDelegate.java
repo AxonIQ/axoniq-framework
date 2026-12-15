@@ -9,6 +9,7 @@ package io.axoniq.framework.workflow.runtime.execution;
 
 import io.axoniq.framework.workflow.dsl.api.EventCondition;
 import io.axoniq.framework.workflow.dsl.api.EventNameCustomizer;
+import io.axoniq.framework.workflow.dsl.api.StepInterruptedException;
 import io.axoniq.framework.workflow.dsl.api.StepStatus;
 import io.axoniq.framework.workflow.dsl.api.StepWaitInfo;
 import io.axoniq.framework.workflow.dsl.api.WorkflowStepResult;
@@ -104,7 +105,7 @@ public class WaitForDelegate extends AbstractStepExecutor implements WaitForPrim
                 workflowExecution.awaitStateChange(WorkflowStateUtils.stepStatus(stepName, StepStatus.STARTED));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                return WorkflowStepResults.canceled(stepName);
+                throw new StepInterruptedException("Interrupted while awaiting step '" + stepName + "'", e);
             }
         }
 

@@ -29,7 +29,7 @@
         <axoniq-entitlement-manager.version>1.3.2</axoniq-entitlement-manager.version>
         <axonserver-connector-java.version>2026.1.2</axonserver-connector-java.version>
         <!-- gRPC -->
-        <protobuf-java.version>4.36.2</protobuf-java.version>
+        <protobuf-java.version>4.37.0</protobuf-java.version>
         <!-- Must match build/parent/pom.xml's testcontainers.version: the apidocs profile below adds a
              direct dependency on org.testcontainers:testcontainers to this project, and the reactor-wide
              enforce-testcontainers-version rule needs this property to resolve to check it. -->
