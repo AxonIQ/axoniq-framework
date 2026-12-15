@@ -397,7 +397,7 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
     private void hibernate(WorkflowExecution execution, Supplier<Set<String>> openWaitsAtSafePoint) {
         var workflowId = execution.workflowId();
         try (var ignored = lockFactory.obtainLock(workflowId)) {
-            if (!running || !isInMemory(execution)) {
+            if (!running || repository.findById(workflowId).isEmpty()) {
                 return;
             }
             var openWaits = openWaitsAtSafePoint.get();
@@ -652,10 +652,6 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
             });
         }
         return true;
-    }
-
-    private boolean isInMemory(WorkflowExecution execution) {
-        return repository.findById(execution.workflowId()).orElse(null) == execution;
     }
 
     /**
