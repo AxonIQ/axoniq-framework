@@ -331,11 +331,9 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
             if (queued.get()) {
                 return;
             }
-            if (failure != null) {
-                ready.completeExceptionally(failure);
-            } else if (hibernations.containsKey(workflowId)) {
+            if (failure != null || hibernations.containsKey(workflowId)) {
                 ready.completeExceptionally(new IllegalStateException(
-                        "Workflow '" + workflowId + "' could not be woken from hibernation"
+                        "Workflow '" + workflowId + "' could not be woken from hibernation", failure
                 ));
             } else {
                 // Another wake restored it first, so queue the request there too, or it ended elsewhere and the
@@ -467,8 +465,12 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
         hibernations.put(workflowId, hibernation);
         var segment = hibernation.segment();
         if (segment != null) {
-            hibernatedBySegment.computeIfAbsent(segment.getSegmentId(), segmentId -> ConcurrentHashMap.newKeySet())
-                               .add(workflowId);
+            // Added inside the compute, so removing the last workflow of the segment cannot drop the set in between.
+            hibernatedBySegment.compute(segment.getSegmentId(), (segmentId, ofSegment) -> {
+                Set<String> workflowIds = ofSegment == null ? ConcurrentHashMap.newKeySet() : ofSegment;
+                workflowIds.add(workflowId);
+                return workflowIds;
+            });
         }
     }
 
@@ -508,32 +510,29 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
 
     /**
      * Wakes a hibernated workflow on a wake thread, for a queued event, its deadline or a cancellation request. A wake
-     * that the wake executor rejects, or that fails with more than a {@link RuntimeException}, is logged and
-     * {@link #retryWake(String, Hibernation, Throwable) tried again}, so the workflow never stays hibernated with a
-     * timer that already fired.
+     * that the wake executor rejects is logged and {@link #retryWake(String, Hibernation, Throwable) tried again}, the
+     * way a wake that fails is, so the workflow never stays hibernated with a timer that already fired.
      *
-     * @return a future completing once the wake ran, or was found unnecessary
+     * @return a future completing once the wake ran, or was found unnecessary, and failing when the wake failed
      */
     private CompletableFuture<Void> wakeAsync(String workflowId, Consumer<WorkflowExecution> beforeStart) {
-        var hibernation = hibernations.get(workflowId);
-        CompletableFuture<Void> wake;
         try {
-            wake = CompletableFuture.runAsync(() -> wakeDetached(workflowId, beforeStart), wakeExecutor);
+            return CompletableFuture.runAsync(() -> wakeDetached(workflowId, beforeStart), wakeExecutor);
         } catch (RejectedExecutionException e) {
-            wake = CompletableFuture.failedFuture(e);
-        }
-        return wake.whenComplete((ignored, failure) -> {
-            if (failure != null && hibernation != null) {
-                retryWake(workflowId, hibernation, failure);
+            var hibernation = hibernations.get(workflowId);
+            if (hibernation != null) {
+                retryWake(workflowId, hibernation, e);
             }
-        });
+            return CompletableFuture.failedFuture(e);
+        }
     }
 
     /**
      * Wakes a hibernated workflow on the calling wake thread. The restored execution runs on a unit of work of its own,
      * the way a claimed segment's executions do. It loads outside the lock of the workflow, so an event that arrives
      * meanwhile is queued instead of waiting. It waits for the load, so a failed wake schedules its retry on this
-     * thread rather than on the thread that times the load out.
+     * thread rather than on the thread that times the load out. The failure is thrown on, so whoever requested the wake
+     * learns why it failed.
      */
     private void wakeDetached(String workflowId, Consumer<WorkflowExecution> beforeStart) {
         var hibernation = hibernations.get(workflowId);
@@ -559,8 +558,9 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
                              })
                              .orTimeout(restoreTimeout.get().toMillis(), TimeUnit.MILLISECONDS)
                              .join();
-        } catch (RuntimeException e) {
+        } catch (Throwable e) {
             retryWake(workflowId, hibernation, e);
+            throw e;
         }
     }
 
@@ -636,9 +636,11 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
             return false;
         }
         var segment = hibernation.segment();
-        var ofSegment = segment == null ? null : hibernatedBySegment.get(segment.getSegmentId());
-        if (ofSegment != null) {
-            ofSegment.remove(workflowId);
+        if (segment != null) {
+            hibernatedBySegment.computeIfPresent(segment.getSegmentId(), (segmentId, ofSegment) -> {
+                ofSegment.remove(workflowId);
+                return ofSegment.isEmpty() ? null : ofSegment;
+            });
         }
         return true;
     }

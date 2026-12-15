@@ -234,6 +234,25 @@ class WorkflowConfigurerHibernationTest {
         }
 
         @Test
+        void failsACancellationWithTheCauseWhenItsWakeFails() {
+            // given: a hibernated workflow, and an event store that cannot be read
+            var configuration = start(true);
+            var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
+            awaitHibernated(configuration, workflowId);
+            storageEngine.failSourcing(true);
+
+            // when
+            var cancellation = cancellationService(configuration).requestWorkflowCancellation(workflowId, null)
+                                                                 .orTimeout(10, TimeUnit.SECONDS);
+
+            // then: the failed request names the failure of the event store
+            assertThatThrownBy(cancellation::join)
+                    .hasMessageContaining("could not be woken from hibernation")
+                    .hasRootCauseMessage("The event store is unreachable.");
+            storageEngine.failSourcing(false);
+        }
+
+        @Test
         void isForgottenByASegmentReleaseWhileItsFailedWakeIsRetried() throws InterruptedException {
             // given: a sleep of 2 seconds, and an event store that cannot be read when the deadline expires, so the
             // wake fails and schedules its retry, which the scheduler holds
