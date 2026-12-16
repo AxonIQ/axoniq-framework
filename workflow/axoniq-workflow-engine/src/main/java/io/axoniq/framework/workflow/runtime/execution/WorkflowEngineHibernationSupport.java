@@ -168,13 +168,16 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
      */
     @Override
     public void stop() {
-        running = false;
+        try (var ignored = lockFactory.obtainLock(SEGMENT_LOCK)) {
+            // Under the segment lock, so a hibernation is either recorded before this and dropped below, or sees it.
+            running = false;
+            claims.clear();
+        }
         var scan = nextIdleScan;
         if (scan != null) {
             scan.cancel();
         }
         drop(Map.copyOf(hibernations));
-        claims.clear();
     }
 
     /**
@@ -412,6 +415,10 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
             }
             var segment = Segment.fromContext(execution.processingContext()).orElse(null);
             try (var ignoredSegment = lockFactory.obtainLock(SEGMENT_LOCK)) {
+                if (!running) {
+                    // The engine stopped since the check above, and no longer drops what hibernates from now on.
+                    return;
+                }
                 if (segment != null && !isClaimed(segment)) {
                     // Its segment is being released, and the release stops the execution instead, or it is still
                     // being claimed, and a later idle scan hibernates it.
