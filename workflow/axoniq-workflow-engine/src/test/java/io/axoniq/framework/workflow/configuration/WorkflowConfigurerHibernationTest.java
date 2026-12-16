@@ -111,6 +111,7 @@ class WorkflowConfigurerHibernationTest {
     private boolean history = true;
     // The scheduler of the next configuration; null keeps the default.
     private @Nullable GatedScheduler scheduler;
+    private @Nullable WorkflowScheduler probeScheduler;
     private final CountDownLatch chargeDone = new CountDownLatch(1);
     private final AtomicInteger flakyChargeAttempts = new AtomicInteger();
 
@@ -127,6 +128,55 @@ class WorkflowConfigurerHibernationTest {
 
     @Nested
     class SafeWorkflow {
+
+        /** PROBE (re-review round 3): a workflow cancellation that races the hibernation of its workflow. */
+        @Test
+        void isCancelledByARequestThatRacesItsHibernation() throws Exception {
+            // given: the request reaches the cancellation registered for the workflow while it hibernates
+            scheduler = new GatedScheduler();
+            var configuration = start(true);
+            var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
+            var request = new CompletableFuture<CompletableFuture<Void>>();
+            var requestThread = java.util.concurrent.Executors.newSingleThreadExecutor();
+            var inHook = new java.util.concurrent.atomic.AtomicReference<String>("not run");
+            scheduler.onHibernationTimer = () -> {
+                requestThread.execute(() -> request.complete(
+                        cancellationService(configuration).requestWorkflowCancellation(workflowId, null)));
+                try {
+                    request.get(2, TimeUnit.SECONDS);
+                    inHook.set("returned");
+                } catch (InterruptedException e) {
+                    // the request interrupted the workflow thread, as it does in a real race: keep the flag
+                    inHook.set("returned, interrupted the workflow thread");
+                    Thread.currentThread().interrupt();
+                } catch (Exception e) {
+                    // the request waits for the lock of the workflow
+                    inHook.set("blocked by the workflow lock");
+                }
+            };
+
+            // when
+            awaitHibernated(configuration, workflowId);
+            var result = request.get(10, TimeUnit.SECONDS)
+                                .handle((ok, failure) -> failure == null ? "completed" : String.valueOf(failure))
+                                .get(10, TimeUnit.SECONDS);
+            var status = WorkflowStatus.STARTED;
+            for (int i = 0; i < 50 && status != WorkflowStatus.CANCELLED; i++) {
+                LockSupport.parkNanos(Duration.ofMillis(100).toNanos());
+                try {
+                    status = durableState(configuration, workflowId).workflowStatus();
+                } catch (RuntimeException e) {
+                    // read again
+                }
+            }
+            requestThread.shutdownNow();
+            System.out.println("PROBE cancellationRacingHibernation requestInHook=[" + inHook.get() + "]"
+                                       + " result=" + result + " statusWithin5s=" + status);
+
+            // then
+            assertThat(result).isEqualTo("completed");
+            assertThat(status).isEqualTo(WorkflowStatus.CANCELLED);
+        }
 
         @Test
         void isRestoredAndCompletedByTheAwaitedEvent() {
@@ -493,6 +543,45 @@ class WorkflowConfigurerHibernationTest {
             awaitRestoredAndHibernated(restarted, workflowId);
         }
 
+        /** PROBE (merge of PR 799 head with its base after PR 708's open-waits fix): no test of the PR or the base. */
+        @Test
+        void isWokenByTheAwaitedEventAfterAClaimWhoseOpenWaitsFailedToLoad() {
+            // given: a hibernated workflow, and an event store that cannot read the open waits
+            var configuration = start(true);
+            var engine = engine(configuration);
+            var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
+            awaitHibernated(configuration, workflowId);
+            storageEngine.failWaitAssociations = true;
+
+            // when: the segments are claimed again (their open waits fail to load), idle scans run, then the payment
+            releaseAllSegments(configuration);
+            await().atMost(5, TimeUnit.SECONDS).until(() -> storageEngine.failedWaitAssociationLoads.get() > 0);
+            var hibernatedAgain = false;
+            for (int i = 0; i < 30 && !hibernatedAgain; i++) {
+                WorkflowEngineHibernationAccess.runIdleScan(engine);
+                java.util.concurrent.locks.LockSupport.parkNanos(java.time.Duration.ofMillis(100).toNanos());
+                hibernatedAgain = WorkflowEngineHibernationAccess.isHibernated(engine, workflowId);
+            }
+            publish(configuration, "paid", "order-1", "");
+            var completed = false;
+            for (int i = 0; i < 50 && !completed; i++) {
+                java.util.concurrent.locks.LockSupport.parkNanos(java.time.Duration.ofMillis(100).toNanos());
+                try {
+                    completed = durableState(configuration, workflowId).workflowStatus() == WorkflowStatus.COMPLETED;
+                } catch (RuntimeException e) {
+                    // read again
+                }
+            }
+            System.out.println("PROBE mergeOpenWaitsFailed head=c8e4cc04ed"
+                                       + " failedWaitLoads=" + storageEngine.failedWaitAssociationLoads.get()
+                                       + " hibernatedAfterClaim=" + hibernatedAgain
+                                       + " completedWithin5sOfPaid=" + completed
+                                       + " status=" + durableState(configuration, workflowId).workflowStatus());
+
+            // then
+            assertThat(completed).as("the payment reaches the workflow").isTrue();
+        }
+
         @Test
         void isWokenByTheAwaitedEventAfterTheClaim() {
             // given: the claim restored it, and it hibernated again
@@ -830,6 +919,126 @@ class WorkflowConfigurerHibernationTest {
      * event, a sleep, an execute step that runs until the test lets it finish or that retries once, or a combinator of
      * them.
      */
+    @Nested
+    class ProbeFailedHandOver {
+
+        @Test
+        void aCancellationAskedAgainAfterAFailedHandOverIsNotReportedDoneWhileTheWorkflowIsHibernated()
+                throws InterruptedException {
+            // given: a hibernated workflow with a full queue of payments and the load of its first wake held, so the
+            // wake of a cancellation fails to hand its request over
+            var configuration = start(true);
+            var engine = engine(configuration);
+            var manager = find(configuration, WorkflowManager.class).orElseThrow();
+            var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
+            awaitHibernated(configuration, workflowId);
+            storageEngine.holdSourcingOf(workflowId);
+            IntStream.range(0, WorkflowEngineHibernationAccess.maxQueuedEvents())
+                     .forEach(i -> WorkflowEngineHibernationAccess.deliver(
+                             engine,
+                             workflowId,
+                             new GenericEventMessage(new MessageType("paid"), Map.of("orderId", "order-1"))
+                     ));
+            assertThat(storageEngine.awaitHeldSourcing()).isTrue();
+            var first = manager.findOne(WorkflowStateQuery.byWorkflowId(workflowId))
+                               .requestWorkflowCancellation(null)
+                               .orTimeout(10, TimeUnit.SECONDS);
+            assertThatThrownBy(first::join).hasMessageContaining("could not be woken from hibernation");
+
+            // when: the caller asks again right away
+            String second;
+            try {
+                manager.findOne(WorkflowStateQuery.byWorkflowId(workflowId))
+                       .requestWorkflowCancellation(null)
+                       .orTimeout(10, TimeUnit.SECONDS)
+                       .join();
+                second = "completed";
+            } catch (RuntimeException e) {
+                second = "failed: " + e.getMessage();
+            }
+            var hibernatedWhenAskedAgain = WorkflowEngineHibernationAccess.isHibernated(engine, workflowId);
+            storageEngine.releaseHeldSourcing();
+            await().atMost(15, TimeUnit.SECONDS).ignoreExceptions()
+                   .until(() -> durableState(configuration, workflowId).workflowStatus().isTerminal());
+            var status = durableState(configuration, workflowId).workflowStatus();
+            System.out.println("PROBE-R4 failedHandOver secondRequest=" + second
+                                       + " hibernatedWhenAskedAgain=" + hibernatedWhenAskedAgain
+                                       + " finalStatus=" + status);
+
+            // then: the workflow was still hibernated, so the request must fail and be asked again, not be
+            // reported as done
+            assertThat(hibernatedWhenAskedAgain).isTrue();
+            assertThat(second).startsWith("failed");
+        }
+    }
+
+    @Nested
+    class ProbeSchedulerThreads {
+
+        @Test
+        void retryOfAWakeWhoseAsyncLoadTimesOutIsScheduledOnTheWakeThread() throws Exception {
+            // given: a recording scheduler, a hibernated workflow and a store whose read of it never completes
+            var retryThreads = new java.util.concurrent.CopyOnWriteArrayList<String>();
+            var delegateTimer = new ScheduledThreadPoolExecutor(4);
+            var delegate = new DefaultWorkflowScheduler(Clock.systemUTC(), delegateTimer);
+            probeScheduler = deadline -> {
+                if (StackWalker.getInstance().walk(f -> f.anyMatch(fr -> fr.getMethodName().equals("retryWake")))) {
+                    var t = Thread.currentThread();
+                    retryThreads.add((t.isVirtual() ? "virtual:" : "platform:") + t.getName());
+                }
+                return delegate.schedule(deadline);
+            };
+            hibernationInterval = 60_000;
+            var configuration = start(true);
+            var engine = engine(configuration);
+            io.axoniq.framework.workflow.runtime.execution.WorkflowEngineProbeAccess.restoreTimeout(
+                    engine, Duration.ofMillis(300));
+            var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
+            awaitHibernated(configuration, workflowId);
+            storageEngine.neverCompleteSourcingOf = workflowId;
+
+            // when: the awaited event wakes it, and the load times out
+            publish(configuration, "paid", "order-1", "wait");
+
+            // then
+            await().atMost(10, TimeUnit.SECONDS).until(() -> !retryThreads.isEmpty());
+            System.out.println("PROBE-B1 retryWakeThreads=" + retryThreads);
+            storageEngine.neverCompleteSourcingOf = null;
+            awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED);
+            delegateTimer.shutdownNow();
+            assertThat(retryThreads).noneMatch(name -> name.contains("CompletableFutureDelayScheduler"));
+        }
+
+        @Test
+        void idleScanOfManyWorkflowsInMemoryTakesMilliseconds() {
+            // given: many idle workflows in memory, no scan run yet
+            hibernationInterval = 600_000;
+            var configuration = start(true);
+            var engine = engine(configuration);
+            int count = Integer.getInteger("probe.workflows", 2000);
+            for (int i = 0; i < count; i++) {
+                publish(configuration, "start", "order-" + i, "wait");
+            }
+            await().atMost(120, TimeUnit.SECONDS).pollInterval(Duration.ofMillis(200))
+                   .until(() -> engine.workflowExecutions().size() == count);
+            await().atMost(60, TimeUnit.SECONDS).pollInterval(Duration.ofMillis(200))
+                   .until(() -> engine.workflowExecutions().stream()
+                                      .allMatch(e -> !e.hasTasks()));
+
+            // when: an idle scan runs, the work it does on the timer thread
+            var timings = new ArrayList<Long>();
+            for (int round = 0; round < 3; round++) {
+                long startNanos = System.nanoTime();
+                WorkflowEngineHibernationAccess.runIdleScan(engine);
+                timings.add((System.nanoTime() - startNanos) / 1_000_000);
+            }
+
+            // then
+            System.out.println("PROBE-B2 workflowsInMemory=" + count + " scanMillis=" + timings
+                                       + " timerThreads=4 (WorkflowConfigurationDefaults.DEFAULT_WORKFLOW_TIMER_THREAD_COUNT)");
+        }
+    }
+
     private void body(HibernationContext ctx) {
         var orderId = String.valueOf(ctx.workflowPayload().get("orderId"));
         switch (String.valueOf(ctx.workflowPayload().get("kind"))) {
@@ -968,6 +1177,11 @@ class WorkflowConfigurerHibernationTest {
                 .registerComponent(EventStorageEngine.class, cfg -> storageEngine)
                 .registerComponent(TokenStore.class, cfg -> tokenStore)
                 .registerModule(module));
+        var recordingScheduler = probeScheduler;
+        if (recordingScheduler != null) {
+            configurer.componentRegistry(cr -> cr.registerComponent(WorkflowScheduler.class,
+                                                                    cfg -> recordingScheduler));
+        }
         var gatedScheduler = scheduler;
         if (gatedScheduler != null) {
             configurer.componentRegistry(cr -> cr.registerComponent(WorkflowScheduler.class, cfg -> gatedScheduler));
@@ -1184,6 +1398,8 @@ class WorkflowConfigurerHibernationTest {
             heldStartReleased.complete(null);
         }
 
+        private volatile @Nullable String neverCompleteSourcingOf;
+
         private void holdSourcingOf(String workflowId) {
             this.holdSourcingOf = workflowId;
         }
@@ -1212,15 +1428,26 @@ class WorkflowConfigurerHibernationTest {
             return delegate.appendEvents(condition, processingContext, events);
         }
 
+        private volatile boolean failWaitAssociations;
+        private final AtomicInteger failedWaitAssociationLoads = new AtomicInteger();
+
         @Override
         public MessageStream<EventMessage> source(SourcingCondition condition, ProcessingContext processingContext) {
             if (failSourcingOfOpenWaits && sources(condition, WorkflowEventTags.TAG_VALUE_EVENT_TYPE_WAIT_STEP)) {
                 failedOpenWaitLoads.incrementAndGet();
                 return MessageStream.failed(new IllegalStateException("The open waits cannot be read."));
             }
+            if (failWaitAssociations && sources(condition, io.axoniq.framework.workflow.runtime.execution.WorkflowEventTags.TAG_VALUE_EVENT_TYPE_WAIT_STEP)) {
+                failedWaitAssociationLoads.incrementAndGet();
+                return MessageStream.failed(new IllegalStateException("PROBE: the open waits cannot be read."));
+            }
             if (failSourcing) {
                 failedSourcings.incrementAndGet();
                 return MessageStream.failed(new IllegalStateException("The event store is unreachable."));
+            }
+            var neverCompleting = neverCompleteSourcingOf;
+            if (neverCompleting != null && sources(condition, neverCompleting)) {
+                return MessageStream.fromFuture(new CompletableFuture<EventMessage>());
             }
             var workflowId = holdSourcingOf;
             if (workflowId != null && sources(condition, workflowId)) {
@@ -1312,8 +1539,17 @@ class WorkflowConfigurerHibernationTest {
             timerExecutor.shutdownNow();
         }
 
+        // PROBE: runs once inside the next hibernation, between its safe point check and the stand-in registration.
+        private volatile @Nullable Runnable onHibernationTimer;
+
         @Override
         public ScheduledTask schedule(Instant deadline) {
+            var hook = onHibernationTimer;
+            if (hook != null && StackWalker.getInstance().walk(
+                    frames -> frames.anyMatch(frame -> frame.getMethodName().equals("recordHibernation")))) {
+                onHibernationTimer = null;
+                hook.run();
+            }
             if (holdRetryWake && StackWalker.getInstance().walk(
                     frames -> frames.anyMatch(frame -> frame.getMethodName().equals("retryWake")))) {
                 holdRetryWake = false;
