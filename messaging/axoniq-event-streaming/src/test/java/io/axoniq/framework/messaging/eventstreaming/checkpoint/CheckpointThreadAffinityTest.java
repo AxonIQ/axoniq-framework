@@ -10,6 +10,7 @@ package io.axoniq.framework.messaging.eventstreaming.checkpoint;
 
 import org.axonframework.common.FutureUtils;
 import org.axonframework.common.configuration.AxonConfiguration;
+import org.axonframework.common.infra.ComponentDescriptor;
 import org.axonframework.messaging.core.configuration.MessagingConfigurer;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.core.unitofwork.ProcessingLifecycle;
@@ -433,6 +434,11 @@ class CheckpointThreadAffinityTest {
         @Override
         public CompletableFuture<String> retrieveStorageIdentifier(@Nullable ProcessingContext context) {
             return delegate.retrieveStorageIdentifier(context);
+        }
+
+        @Override
+        public void describeTo(@Nullable ComponentDescriptor descriptor) {
+            // Not implemented
         }
     }
 
