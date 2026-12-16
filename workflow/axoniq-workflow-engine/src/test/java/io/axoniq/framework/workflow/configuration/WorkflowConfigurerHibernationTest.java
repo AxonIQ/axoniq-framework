@@ -282,6 +282,41 @@ class WorkflowConfigurerHibernationTest {
         }
 
         @Test
+        void failsACancellationAskedAgainBeforeTheRetryOfAFailedHandOver() throws InterruptedException {
+            // given: a hibernated workflow with as many payments queued as its queue holds, the load of the wake of the
+            // first payment held, and a cancellation whose wake failed to hand its request over
+            var configuration = start(true);
+            var engine = engine(configuration);
+            var manager = find(configuration, WorkflowManager.class).orElseThrow();
+            var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
+            awaitHibernated(configuration, workflowId);
+            storageEngine.holdSourcingOf(workflowId);
+            IntStream.range(0, WorkflowEngineHibernationAccess.maxQueuedEvents())
+                     .forEach(i -> WorkflowEngineHibernationAccess.deliver(
+                             engine,
+                             workflowId,
+                             new GenericEventMessage(new MessageType("paid"), Map.of("orderId", "order-1"))
+                     ));
+            assertThat(storageEngine.awaitHeldSourcing()).isTrue();
+            assertThatThrownBy(() -> manager.findOne(WorkflowStateQuery.byWorkflowId(workflowId))
+                                            .requestWorkflowCancellation(null)
+                                            .orTimeout(10, TimeUnit.SECONDS)
+                                            .join())
+                    .hasMessageContaining("could not be woken from hibernation");
+
+            // when: the cancellation is asked again while the workflow is still hibernated
+            var again = manager.findOne(WorkflowStateQuery.byWorkflowId(workflowId))
+                               .requestWorkflowCancellation(null)
+                               .orTimeout(10, TimeUnit.SECONDS);
+
+            // then: it fails as well, instead of reporting a cancellation that never happened
+            assertThat(WorkflowEngineHibernationAccess.isHibernated(engine, workflowId)).isTrue();
+            assertThatThrownBy(again::join).hasMessageContaining("could not be woken from hibernation");
+            storageEngine.releaseHeldSourcing();
+            awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED);
+        }
+
+        @Test
         void isForgottenByAnEngineShutdownWhileItHibernates() throws InterruptedException {
             // given: a workflow that is hibernating, with the timer of its hibernation held by the scheduler
             scheduler = new GatedScheduler();
