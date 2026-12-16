@@ -61,7 +61,7 @@ public final class WorkflowEngineHibernationAccess {
      * @return the most events queued for 1 hibernated workflow
      */
     public static int maxQueuedEvents() {
-        return WorkflowEngineHibernationSupport.MAX_QUEUED_EVENTS;
+        return QueuedEvents.MAX_PER_WORKFLOW;
     }
 
     /**
