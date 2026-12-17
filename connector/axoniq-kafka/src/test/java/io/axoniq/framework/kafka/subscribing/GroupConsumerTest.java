@@ -37,6 +37,7 @@ import org.apache.kafka.common.errors.FencedInstanceIdException;
 import org.apache.kafka.common.errors.SaslAuthenticationException;
 import org.apache.kafka.common.errors.TopicAuthorizationException;
 import org.apache.kafka.common.errors.WakeupException;
+import org.apache.kafka.common.record.TimestampType;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.Logger;
 import org.apache.logging.log4j.core.test.appender.ListAppender;
@@ -60,6 +61,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -381,6 +383,22 @@ class GroupConsumerTest {
             // then
             await().atMost(Duration.ofSeconds(5)).until(() -> consumer.commits.equals(List.of(1L)));
             await().atMost(Duration.ofSeconds(5)).until(() -> consumer.paused().isEmpty());
+        }
+
+        @Test
+        void commitsTheOffsetWithTheLeaderEpochOfTheLastProcessedRecord() {
+            // given
+            ConsumerRecord<String, byte[]> record = eventRecord(0);
+            assignWithRecords(new ConsumerRecord<>(TOPIC, PARTITION.partition(), 0, record.timestamp(),
+                                                   TimestampType.CREATE_TIME, -1, -1, record.key(), record.value(),
+                                                   record.headers(), Optional.of(7)));
+
+            // when
+            start(configuration());
+
+            // then
+            await().atMost(Duration.ofSeconds(5)).until(() -> consumer.commits.equals(List.of(1L)));
+            assertThat(consumer.committed(Set.of(PARTITION)).get(PARTITION).leaderEpoch()).hasValue(7);
         }
 
         @Test

@@ -149,6 +149,17 @@ final class BatchProcessor<V> {
         }
 
         /**
+         * Returns the leader epoch of the record before the {@link #nextOffset() offset to continue from}, which is
+         * committed together with that offset. It is empty when processing ended at the batch's first record, or
+         * when Kafka did not report the epoch.
+         *
+         * @return the leader epoch of the last record processed, if any
+         */
+        Optional<Integer> leaderEpoch() {
+            return index == 0 ? Optional.empty() : records.get(index - 1).leaderEpoch();
+        }
+
+        /**
          * Returns the record at which processing ended, which failed or did not start.
          *
          * @return the record at which processing ended

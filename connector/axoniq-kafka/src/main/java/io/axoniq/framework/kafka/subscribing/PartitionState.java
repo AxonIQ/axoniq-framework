@@ -8,12 +8,13 @@
 
 package io.axoniq.framework.kafka.subscribing;
 
+import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.common.TopicPartition;
 import org.axonframework.common.annotation.Internal;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
-import java.util.OptionalLong;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -46,7 +47,7 @@ final class PartitionState {
 
     private final TopicPartition partition;
     private @Nullable Batch inFlight;
-    private long pendingCommit = NONE;
+    private @Nullable OffsetAndMetadata pendingCommit;
     private int attempts;
     private @Nullable Long retryAt;
     private volatile @Nullable StoppedPartition stopped;
@@ -191,24 +192,30 @@ final class PartitionState {
     /**
      * Records that every record before the given {@code nextOffset} was processed successfully or skipped, without
      * resolving the reason the partition did not progress, if any.
+     * <p>
+     * The offset is committed with the given {@code leaderEpoch}, the leader epoch of the record before it, which lets
+     * Kafka detect that the partition's log was truncated after an unclean leader election. It is empty when that
+     * record is not known, for example for a position that a seek moved the consumer to.
      *
-     * @param nextOffset the offset of the first record that was not processed yet
+     * @param nextOffset  the offset of the first record that was not processed yet
+     * @param leaderEpoch the leader epoch of the record before the {@code nextOffset}, if known
      */
-    void processedBefore(long nextOffset) {
-        pendingCommit = nextOffset;
+    void processedBefore(long nextOffset, Optional<Integer> leaderEpoch) {
+        pendingCommit = new OffsetAndMetadata(nextOffset, leaderEpoch, "");
     }
 
     /**
      * Records that the partition moved past the record it was held at, if any: every record before the given
-     * {@code nextOffset} was processed successfully or skipped. Retry attempts start
-     * afresh, and the partition is no longer reported as stopped.
+     * {@code nextOffset} was processed successfully or skipped. Retry attempts start afresh, and the partition is no
+     * longer reported as stopped.
      *
-     * @param nextOffset the offset of the first record that was not processed yet
+     * @param nextOffset  the offset of the first record that was not processed yet
+     * @param leaderEpoch the leader epoch of the record before the {@code nextOffset}, if known
      */
-    void movedTo(long nextOffset) {
+    void movedTo(long nextOffset, Optional<Integer> leaderEpoch) {
         attempts = 0;
         stopped = null;
-        processedBefore(nextOffset);
+        processedBefore(nextOffset, leaderEpoch);
     }
 
     /**
@@ -218,26 +225,27 @@ final class PartitionState {
      * @param position the offset of the first record to consume
      */
     void startsAt(long position) {
-        processedBefore(position);
+        processedBefore(position, Optional.empty());
     }
 
     /**
      * Records that the record at the given {@code offset} is retried, because processing its event failed or did not
      * start. The partition is held at that record and reported as {@link StoppedPartition.Reason#RETRYING retrying}.
      *
-     * @param offset     the offset of the record that is retried
-     * @param progressed whether records before it were processed since the previous failure, which makes it a
-     *                   different record than the one retried before, if any
-     * @param failure    the failure of the record
+     * @param offset      the offset of the record that is retried
+     * @param progressed  whether records before it were processed since the previous failure, which makes it a
+     *                    different record than the one retried before, if any
+     * @param failure     the failure of the record
+     * @param leaderEpoch the leader epoch of the record before it, if known
      * @return the number of times processing the record failed, counting this failure
      */
-    int retrying(long offset, boolean progressed, Throwable failure) {
+    int retrying(long offset, boolean progressed, Throwable failure, Optional<Integer> leaderEpoch) {
         if (progressed) {
             attempts = 0;
         }
         attempts++;
         stopped = new StoppedPartition(partition, offset, StoppedPartition.Reason.RETRYING, failure, attempts);
-        processedBefore(offset);
+        processedBefore(offset, leaderEpoch);
         return attempts;
     }
 
@@ -269,14 +277,15 @@ final class PartitionState {
      * Records that the undecodable-record policy rejected the record at the given {@code offset}: the partition is
      * held at that record until it is assigned again.
      *
-     * @param offset    the offset of the rejected record
-     * @param rejection why the record was rejected
+     * @param offset      the offset of the rejected record
+     * @param rejection   why the record was rejected
+     * @param leaderEpoch the leader epoch of the record before it, if known
      */
-    void rejectedAt(long offset, Throwable rejection) {
+    void rejectedAt(long offset, Throwable rejection, Optional<Integer> leaderEpoch) {
         attempts = 0;
         retryAt = null;
         stopped = new StoppedPartition(partition, offset, StoppedPartition.Reason.UNDECODABLE_RECORD, rejection, 0);
-        processedBefore(offset);
+        processedBefore(offset, leaderEpoch);
     }
 
     /**
@@ -310,21 +319,21 @@ final class PartitionState {
     }
 
     /**
-     * Returns the offset to commit, if it changed since the last call, and forgets it.
+     * Returns the offset to commit, with its leader epoch, if it changed since the last call, and forgets it.
      *
      * @return the offset to commit, or empty when there is nothing to commit
      */
-    OptionalLong takePendingCommit() {
-        long offset = pendingCommit;
-        pendingCommit = NONE;
-        return offset == NONE ? OptionalLong.empty() : OptionalLong.of(offset);
+    Optional<OffsetAndMetadata> takePendingCommit() {
+        Optional<OffsetAndMetadata> offset = Optional.ofNullable(pendingCommit);
+        pendingCommit = null;
+        return offset;
     }
 
     /**
      * Forgets the offset to commit, if any.
      */
     void discardPendingCommit() {
-        pendingCommit = NONE;
+        pendingCommit = null;
     }
 
     /**
@@ -333,7 +342,7 @@ final class PartitionState {
      */
     void reset() {
         inFlight = null;
-        pendingCommit = NONE;
+        pendingCommit = null;
         attempts = 0;
         retryAt = null;
         stopped = null;

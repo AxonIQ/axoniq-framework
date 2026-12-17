@@ -9,8 +9,12 @@
 package io.axoniq.framework.kafka.subscribing;
 
 import io.axoniq.framework.kafka.subscribing.PartitionState.Batch;
+import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.*;
+
+import java.util.Optional;
+import java.util.OptionalLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -24,12 +28,19 @@ class PartitionStateTest {
 
     private static final TopicPartition PARTITION = new TopicPartition("orders", 0);
     private static final RuntimeException FAILURE = new IllegalStateException("handler failed");
+    private static final Optional<Integer> NO_EPOCH = Optional.empty();
 
     private PartitionState testSubject;
 
     @BeforeEach
     void setUp() {
         testSubject = new PartitionState(PARTITION);
+    }
+
+    private OptionalLong pendingOffset() {
+        return testSubject.takePendingCommit()
+                          .map(offset -> OptionalLong.of(offset.offset()))
+                          .orElse(OptionalLong.empty());
     }
 
     @Nested
@@ -44,55 +55,82 @@ class PartitionStateTest {
         @Test
         void commitsTheOffsetAfterTheProcessedRecordsOnce() {
             // given
-            testSubject.processedBefore(5);
+            testSubject.processedBefore(5, NO_EPOCH);
 
             // when / then
-            assertThat(testSubject.takePendingCommit()).hasValue(5);
+            assertThat(pendingOffset()).hasValue(5);
             assertThat(testSubject.takePendingCommit()).isEmpty();
+        }
+
+        @Test
+        void commitsTheOffsetWithTheLeaderEpochOfTheRecordBeforeIt() {
+            // given
+            testSubject.processedBefore(5, Optional.of(3));
+
+            // when
+            Optional<OffsetAndMetadata> commit = testSubject.takePendingCommit();
+
+            // then
+            assertThat(commit).hasValueSatisfying(offset -> {
+                assertThat(offset.offset()).isEqualTo(5);
+                assertThat(offset.leaderEpoch()).hasValue(3);
+            });
+        }
+
+        @Test
+        void commitsTheStartPositionWithoutLeaderEpoch() {
+            // given
+            testSubject.startsAt(42);
+
+            // when
+            Optional<OffsetAndMetadata> commit = testSubject.takePendingCommit();
+
+            // then
+            assertThat(commit).hasValueSatisfying(offset -> assertThat(offset.leaderEpoch()).isEmpty());
         }
 
         @Test
         void commitsOnlyTheLatestProgressSinceTheLastCommit() {
             // given
-            testSubject.processedBefore(3);
-            testSubject.processedBefore(7);
+            testSubject.processedBefore(3, NO_EPOCH);
+            testSubject.processedBefore(7, NO_EPOCH);
 
             // when / then
-            assertThat(testSubject.takePendingCommit()).hasValue(7);
+            assertThat(pendingOffset()).hasValue(7);
         }
 
         @Test
         void commitsTheOffsetAfterASkippedRecord() {
             // given
-            testSubject.retrying(4, false, FAILURE);
+            testSubject.retrying(4, false, FAILURE, NO_EPOCH);
             testSubject.takePendingCommit();
 
             // when
-            testSubject.movedTo(5);
+            testSubject.movedTo(5, NO_EPOCH);
 
             // then
-            assertThat(testSubject.takePendingCommit()).hasValue(5);
+            assertThat(pendingOffset()).hasValue(5);
         }
 
         @Test
         void commitsTheOffsetOfTheRetriedRecordNotPastIt() {
             // given
-            testSubject.processedBefore(3);
+            testSubject.processedBefore(3, NO_EPOCH);
 
             // when - records 3 and 4 were processed, record 5 failed
-            testSubject.retrying(5, true, FAILURE);
+            testSubject.retrying(5, true, FAILURE, NO_EPOCH);
 
             // then
-            assertThat(testSubject.takePendingCommit()).hasValue(5);
+            assertThat(pendingOffset()).hasValue(5);
         }
 
         @Test
         void commitsTheOffsetOfTheRejectedRecordNotPastIt() {
             // when
-            testSubject.rejectedAt(8, FAILURE);
+            testSubject.rejectedAt(8, FAILURE, NO_EPOCH);
 
             // then
-            assertThat(testSubject.takePendingCommit()).hasValue(8);
+            assertThat(pendingOffset()).hasValue(8);
         }
 
         @Test
@@ -110,7 +148,7 @@ class PartitionStateTest {
             testSubject.startsAt(42);
 
             // then
-            assertThat(testSubject.takePendingCommit()).hasValue(42);
+            assertThat(pendingOffset()).hasValue(42);
         }
 
         @Test
@@ -192,8 +230,8 @@ class PartitionStateTest {
         @Test
         void countsTheAttemptsOfTheSameRecord() {
             // when
-            int first = testSubject.retrying(5, false, FAILURE);
-            int second = testSubject.retrying(5, false, FAILURE);
+            int first = testSubject.retrying(5, false, FAILURE, NO_EPOCH);
+            int second = testSubject.retrying(5, false, FAILURE, NO_EPOCH);
 
             // then
             assertThat(first).isEqualTo(1);
@@ -210,11 +248,11 @@ class PartitionStateTest {
         @Test
         void startsAfreshForARecordAfterProgress() {
             // given
-            testSubject.retrying(5, false, FAILURE);
-            testSubject.retrying(5, false, FAILURE);
+            testSubject.retrying(5, false, FAILURE, NO_EPOCH);
+            testSubject.retrying(5, false, FAILURE, NO_EPOCH);
 
             // when
-            int attempt = testSubject.retrying(7, true, FAILURE);
+            int attempt = testSubject.retrying(7, true, FAILURE, NO_EPOCH);
 
             // then
             assertThat(attempt).isEqualTo(1);
@@ -223,15 +261,15 @@ class PartitionStateTest {
         @Test
         void movingPastTheRetriedRecordClearsTheStatusAndAttempts() {
             // given
-            testSubject.retrying(5, false, FAILURE);
-            testSubject.retrying(5, false, FAILURE);
+            testSubject.retrying(5, false, FAILURE, NO_EPOCH);
+            testSubject.retrying(5, false, FAILURE, NO_EPOCH);
 
             // when
-            testSubject.movedTo(6);
+            testSubject.movedTo(6, NO_EPOCH);
 
             // then
             assertThat(testSubject.stopped()).isNull();
-            assertThat(testSubject.retrying(9, false, FAILURE)).isEqualTo(1);
+            assertThat(testSubject.retrying(9, false, FAILURE, NO_EPOCH)).isEqualTo(1);
         }
 
         @Test
@@ -254,11 +292,11 @@ class PartitionStateTest {
         @Test
         void rejectedRecordCancelsTheScheduledRetry() {
             // given
-            testSubject.retrying(5, false, FAILURE);
+            testSubject.retrying(5, false, FAILURE, NO_EPOCH);
             testSubject.retryAt(1_000);
 
             // when
-            testSubject.rejectedAt(5, FAILURE);
+            testSubject.rejectedAt(5, FAILURE, NO_EPOCH);
 
             // then
             assertThat(testSubject.retryDue(2_000)).isFalse();
@@ -275,7 +313,7 @@ class PartitionStateTest {
         @Test
         void retentionGapStopsThePartitionAndCancelsTheScheduledRetry() {
             // given
-            testSubject.retrying(5, false, FAILURE);
+            testSubject.retrying(5, false, FAILURE, NO_EPOCH);
             testSubject.retryAt(1_000);
 
             // when
@@ -318,7 +356,7 @@ class PartitionStateTest {
         void doesNotClaimARetriedRecordAgain() {
             // given
             testSubject.claim(5);
-            testSubject.retrying(5, false, FAILURE);
+            testSubject.retrying(5, false, FAILURE, NO_EPOCH);
 
             // when / then
             assertThat(testSubject.claim(5)).isFalse();
@@ -333,8 +371,8 @@ class PartitionStateTest {
             // given
             testSubject.startBatch();
             testSubject.claim(5);
-            testSubject.retrying(5, false, FAILURE);
-            testSubject.retrying(5, false, FAILURE);
+            testSubject.retrying(5, false, FAILURE, NO_EPOCH);
+            testSubject.retrying(5, false, FAILURE, NO_EPOCH);
             testSubject.retryAt(1_000);
 
             // when
@@ -345,7 +383,7 @@ class PartitionStateTest {
             assertThat(testSubject.takePendingCommit()).isEmpty();
             assertThat(testSubject.stopped()).isNull();
             assertThat(testSubject.retryDue(2_000)).isFalse();
-            assertThat(testSubject.retrying(5, false, FAILURE)).isEqualTo(1);
+            assertThat(testSubject.retrying(5, false, FAILURE, NO_EPOCH)).isEqualTo(1);
             assertThat(testSubject.claim(5)).isFalse();
         }
     }

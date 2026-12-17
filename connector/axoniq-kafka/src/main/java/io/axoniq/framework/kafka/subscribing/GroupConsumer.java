@@ -48,6 +48,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -449,7 +450,8 @@ class GroupConsumer<V> implements Runnable {
                 case PROCESSED -> handleProcessed(result);
                 case FAILED -> handleFailure(result);
                 case UNDECODABLE ->
-                        stopAt(result.partition(), result.nextOffset(), Objects.requireNonNull(result.failure()));
+                        stopAt(result.partition(), result.nextOffset(), result.leaderEpoch(),
+                               Objects.requireNonNull(result.failure()));
                 case NOT_STARTED -> retry(result, FutureUtils.unwrap(Objects.requireNonNull(result.failure())),
                                           "could not start, for example because the executor rejected it");
             }
@@ -460,7 +462,7 @@ class GroupConsumer<V> implements Runnable {
     private void handleProcessed(BatchResult result) {
         TopicPartition partition = result.partition();
         if (result.index() > 0) {
-            result.state().movedTo(result.nextOffset());
+            result.state().movedTo(result.nextOffset(), result.leaderEpoch());
         }
         if (!result.complete() && owns(partition)) {
             // Processing stopped part-way through the batch, because the member stops or the partition was revoked.
@@ -478,7 +480,7 @@ class GroupConsumer<V> implements Runnable {
         if (configuration.failedRecordPolicy() == FailedRecordPolicy.SKIP) {
             logger.warn("Skipping the record at offset [{}] of partition [{}]: processing its event failed.",
                         record.offset(), partition, failure);
-            continueAfter(partition, record.offset());
+            continueAfter(partition, record.offset(), record.leaderEpoch());
         } else {
             retry(result, failure, "failed");
         }
@@ -498,7 +500,7 @@ class GroupConsumer<V> implements Runnable {
         long offset = result.nextOffset();
         // A record before this one succeeded, so it is not the record retried before. The progress of the records
         // before the retried one is kept.
-        int attempt = result.state().retrying(offset, result.index() > 0, failure);
+        int attempt = result.state().retrying(offset, result.index() > 0, failure, result.leaderEpoch());
         long delay = backoff(attempt);
         logger.warn("Processing the record at offset [{}] of partition [{}] {} (attempt {}). Retrying in {} ms.",
                     offset, partition, reason, attempt, delay, failure);
@@ -516,14 +518,14 @@ class GroupConsumer<V> implements Runnable {
             UndecodableRecordSupport.handle(configuration.undecodableRecordPolicy(), partition, offset, e);
         } catch (UndecodableRecordException rejected) {
             if (inFlight(partition) == null) {
-                stopAt(partition, offset, rejected);
+                stopAt(partition, offset, Optional.empty(), rejected);
             }
             // Otherwise, the consumer raises the same exception once the events in progress are done.
             return;
         }
         // The consumer cannot move past a record it cannot deserialize, so the position is moved explicitly.
         if (inFlight(partition) == null) {
-            continueAfter(partition, offset);
+            continueAfter(partition, offset, Optional.empty());
         } else if (owns(partition)) {
             consumer().seek(partition, offset + 1);
         }
@@ -571,12 +573,12 @@ class GroupConsumer<V> implements Runnable {
      * undecodable-record policy rejected. Offsets are committed up to that record, never past it, and the partition
      * stays paused until it is assigned again, for example after a restart. Other partitions are not affected.
      */
-    private void stopAt(TopicPartition partition, long offset, Throwable rejection) {
+    private void stopAt(TopicPartition partition, long offset, Optional<Integer> leaderEpoch, Throwable rejection) {
         logger.error("Stopped consuming partition [{}] at the record at offset [{}]: it cannot be decoded, and the "
                              + "undecodable-record policy is FAIL. The partition is consumed again from this record "
                              + "when it is assigned again, for example after a restart.",
                      partition, offset, rejection);
-        state(partition).rejectedAt(offset, rejection);
+        state(partition).rejectedAt(offset, rejection, leaderEpoch);
         if (owns(partition)) {
             consumer().pause(Set.of(partition));
             consumer().seek(partition, offset);
@@ -590,8 +592,8 @@ class GroupConsumer<V> implements Runnable {
         return delay <= 0 ? max : Math.min(delay, max);
     }
 
-    private void continueAfter(TopicPartition partition, long offset) {
-        state(partition).movedTo(offset + 1);
+    private void continueAfter(TopicPartition partition, long offset, Optional<Integer> leaderEpoch) {
+        state(partition).movedTo(offset + 1, leaderEpoch);
         if (owns(partition)) {
             consumer().seek(partition, offset + 1);
         }
@@ -625,7 +627,7 @@ class GroupConsumer<V> implements Runnable {
         Map<TopicPartition, OffsetAndMetadata> offsets = new HashMap<>();
         for (PartitionState state : partitionStates.values()) {
             state.takePendingCommit()
-                 .ifPresent(offset -> offsets.put(state.partition(), new OffsetAndMetadata(offset)));
+                 .ifPresent(offset -> offsets.put(state.partition(), offset));
         }
         if (offsets.isEmpty()) {
             return;
