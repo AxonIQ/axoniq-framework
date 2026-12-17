@@ -1,0 +1,1107 @@
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+
+ :: Spring Boot ::               (v3.5.16)
+
+2026-12-17T11:57:48.501+01:00  INFO 45496 --- [           main] p.ProbeApp                               : Starting ProbeApp using Java 25.0.3 with PID 45496 (/Users/mateusznowak/orca/workspaces/AxoniqFramework/coney/.ai/temp/pr-794/probe-wt/probes/794/spring-boot-shutdown/out started by mateusznowak in /Users/mateusznowak/orca/workspaces/AxoniqFramework/coney/.ai/temp/pr-794/probe-wt/probes/794/spring-boot-shutdown)
+2026-12-17T11:57:48.505+01:00  INFO 45496 --- [           main] p.ProbeApp                               : The following 1 profile is active: "busy"
+2026-12-17T11:57:48.550+01:00  WARN 45496 --- [           main] o.s.c.a.AnnotationTypeMapping            : Support for convention-based annotation attribute overrides is deprecated and will be removed in Spring Framework 7.0. Please annotate the following attributes in @org.axonframework.messaging.eventhandling.annotation.EventHandler with appropriate @AliasFor declarations: [payloadType]
+2026-12-17T11:57:48.864+01:00  INFO 45496 --- [           main] .s.d.r.c.RepositoryConfigurationDelegate : Multiple Spring Data modules found, entering strict repository configuration mode
+2026-12-17T11:57:48.865+01:00  INFO 45496 --- [           main] .s.d.r.c.RepositoryConfigurationDelegate : Bootstrapping Spring Data JPA repositories in DEFAULT mode.
+2026-12-17T11:57:48.881+01:00  INFO 45496 --- [           main] .s.d.r.c.RepositoryConfigurationDelegate : Finished Spring Data repository scanning in 10 ms. Found 0 JPA repository interfaces.
+2026-12-17T11:57:48.886+01:00  INFO 45496 --- [           main] .s.d.r.c.RepositoryConfigurationDelegate : Multiple Spring Data modules found, entering strict repository configuration mode
+2026-12-17T11:57:48.886+01:00  INFO 45496 --- [           main] .s.d.r.c.RepositoryConfigurationDelegate : Bootstrapping Spring Data MongoDB repositories in DEFAULT mode.
+2026-12-17T11:57:48.888+01:00  INFO 45496 --- [           main] .s.d.r.c.RepositoryConfigurationDelegate : Finished Spring Data repository scanning in 1 ms. Found 0 MongoDB repository interfaces.
+2026-12-17T11:57:49.427+01:00  INFO 45496 --- [           main] c.z.h.HikariDataSource                   : HikariPool-1 - Starting...
+2026-12-17T11:57:49.507+01:00  INFO 45496 --- [           main] c.z.h.p.PoolBase                         : HikariPool-1 - Driver does not support get/set network timeout for connections. (feature not supported)
+2026-12-17T11:57:49.508+01:00  INFO 45496 --- [           main] c.z.h.p.HikariPool                       : HikariPool-1 - Added connection org.hsqldb.jdbc.JDBCConnection@6164e137
+2026-12-17T11:57:49.508+01:00  INFO 45496 --- [           main] c.z.h.HikariDataSource                   : HikariPool-1 - Start completed.
+2026-12-17T11:57:49.525+01:00  INFO 45496 --- [           main] o.h.o.jpa                                : HHH008540: Processing PersistenceUnitInfo [name: default]
+2026-12-17T11:57:49.556+01:00  INFO 45496 --- [           main] o.h.o.core                               : HHH000001: Hibernate ORM core version 7.4.18.Final
+2026-12-17T11:57:49.711+01:00  INFO 45496 --- [           main] o.s.o.j.p.SpringPersistenceUnitInfo      : No LoadTimeWeaver setup: ignoring JPA class transformer
+2026-12-17T11:57:49.751+01:00  INFO 45496 --- [           main] o.h.o.c.pooling                          : HHH10001005: Database info:
+	Database JDBC URL [jdbc:hsqldb:mem:4dca0b2d-e908-48bf-a49a-65db4f314e1c]
+	Database driver: HSQL Database Engine Driver
+	Database dialect: HSQLDialect
+	Database version: 2.7.4
+	Default catalog/schema: PUBLIC/PUBLIC
+	Autocommit mode: undefined/unknown
+	Isolation level: READ_COMMITTED [default READ_COMMITTED]
+	JDBC fetch size: none
+	Pool: DataSourceConnectionProvider
+	Minimum pool size: undefined/unknown
+	Maximum pool size: undefined/unknown
+2026-12-17T11:57:50.154+01:00  INFO 45496 --- [           main] o.h.o.core                               : HHH000489: No JTA platform available (set 'hibernate.transaction.jta.platform' to enable JTA platform integration)
+2026-12-17T11:57:50.167+01:00  INFO 45496 --- [           main] j.LocalContainerEntityManagerFactoryBean : Initialized JPA EntityManagerFactory for persistence unit 'default'
+2026-12-17T11:57:50.305+01:00  INFO 45496 --- [           main] o.s.b.w.e.t.TomcatWebServer              : Tomcat initialized with port 8080 (http)
+Dec 17, 2026 11:57:50 AM org.apache.coyote.AbstractProtocol init
+INFO: Initializing ProtocolHandler ["http-nio-8080"]
+Dec 17, 2026 11:57:50 AM org.apache.catalina.core.StandardService startInternal
+INFO: Starting service [Tomcat]
+Dec 17, 2026 11:57:50 AM org.apache.catalina.core.StandardEngine startInternal
+INFO: Starting Servlet engine: [Apache Tomcat/10.1.55]
+Dec 17, 2026 11:57:50 AM org.apache.catalina.core.ApplicationContext log
+INFO: Initializing Spring embedded WebApplicationContext
+2026-12-17T11:57:50.336+01:00  INFO 45496 --- [           main] w.s.c.ServletWebServerApplicationContext : Root WebApplicationContext: initialization completed in 1814 ms
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::allocateMemory has been called by io.grpc.netty.shaded.io.netty.util.internal.PlatformDependent0$2 (file:/Users/mateusznowak/.m2/repository/io/grpc/grpc-netty-shaded/1.79.0/grpc-netty-shaded-1.79.0.jar)
+WARNING: Please consider reporting this to the maintainers of class io.grpc.netty.shaded.io.netty.util.internal.PlatformDependent0$2
+WARNING: sun.misc.Unsafe::allocateMemory will be removed in a future release
+2026-12-17T11:57:50.566+01:00  INFO 45496 --- [           main] i.a.a.c.i.AxonServerManagedChannel       : Requesting connection details from localhost:18124
+2026-12-17T11:57:50.798+01:00  INFO 45496 --- [           main] i.a.a.c.i.AxonServerManagedChannel       : Successfully connected to localhost:18124
+2026-12-17T11:57:50.802+01:00  INFO 45496 --- [           main] i.a.a.c.i.ControlChannelImpl             : Connected instruction stream for context 'default'. Sending client identification with clientId 45496@MacBook-Pro-Mateusz.local-6a9ba001
+2026-12-17T11:57:50.854+01:00  WARN 45496 --- [           main] JpaBaseConfiguration$JpaWebConfiguration : spring.jpa.open-in-view is enabled by default. Therefore, database queries may be performed during view rendering. Explicitly configure spring.jpa.open-in-view to disable this warning
+2026-12-17T11:57:51.029+01:00  INFO 45496 --- [localhost:27017] o.m.d.cluster                            : Exception in monitor thread while connecting to server localhost:27017
+
+com.mongodb.MongoSocketOpenException: Exception opening socket
+	at com.mongodb.internal.connection.SocketStream.lambda$open$0(SocketStream.java:85) ~[mongodb-driver-core-5.5.2.jar:?]
+	at java.base/java.util.Optional.orElseThrow(Optional.java:403) ~[?:?]
+	at com.mongodb.internal.connection.SocketStream.open(SocketStream.java:85) ~[mongodb-driver-core-5.5.2.jar:?]
+	at com.mongodb.internal.connection.InternalStreamConnection.open(InternalStreamConnection.java:233) ~[mongodb-driver-core-5.5.2.jar:?]
+	at com.mongodb.internal.connection.DefaultServerMonitor$ServerMonitor.lookupServerDescription(DefaultServerMonitor.java:219) [mongodb-driver-core-5.5.2.jar:?]
+	at com.mongodb.internal.connection.DefaultServerMonitor$ServerMonitor.run(DefaultServerMonitor.java:176) [mongodb-driver-core-5.5.2.jar:?]
+Caused by: java.net.ConnectException: Connection refused
+	at java.base/sun.nio.ch.Net.pollConnect(Native Method) ~[?:?]
+	at java.base/sun.nio.ch.Net.pollConnectNow(Net.java:639) ~[?:?]
+	at java.base/sun.nio.ch.NioSocketImpl.timedFinishConnect(NioSocketImpl.java:550) ~[?:?]
+	at java.base/sun.nio.ch.NioSocketImpl.connect(NioSocketImpl.java:594) ~[?:?]
+	at java.base/java.net.SocksSocketImpl.connect(SocksSocketImpl.java:284) ~[?:?]
+	at java.base/java.net.Socket.connect(Socket.java:666) ~[?:?]
+	at com.mongodb.internal.connection.SocketStreamHelper.initialize(SocketStreamHelper.java:76) ~[mongodb-driver-core-5.5.2.jar:?]
+	at com.mongodb.internal.connection.SocketStream.initializeSocket(SocketStream.java:104) ~[mongodb-driver-core-5.5.2.jar:?]
+	at com.mongodb.internal.connection.SocketStream.open(SocketStream.java:79) ~[mongodb-driver-core-5.5.2.jar:?]
+	... 3 more
+
+2026-12-17T11:57:51.032+01:00  INFO 45496 --- [           main] o.m.d.client                             : MongoClient with metadata {"driver": {"name": "mongo-java-driver|sync|spring-boot", "version": "5.5.2"}, "os": {"type": "Darwin", "name": "Mac OS X", "architecture": "aarch64", "version": "27.0.1"}, "platform": "Java/Azul Systems, Inc./25.0.3+9-LTS"} created with settings MongoClientSettings{readPreference=primary, writeConcern=WriteConcern{w=null, wTimeout=null ms, journal=null}, retryWrites=true, retryReads=true, readConcern=ReadConcern{level=null}, credential=null, transportSettings=null, commandListeners=[], codecRegistry=ProvidersCodecRegistry{codecProviders=[ValueCodecProvider{}, BsonValueCodecProvider{}, DBRefCodecProvider{}, DBObjectCodecProvider{}, DocumentCodecProvider{}, CollectionCodecProvider{}, IterableCodecProvider{}, MapCodecProvider{}, GeoJsonCodecProvider{}, GridFSFileCodecProvider{}, Jsr310CodecProvider{}, JsonObjectCodecProvider{}, BsonCodecProvider{}, EnumCodecProvider{}, com.mongodb.client.model.mql.ExpressionCodecProvider@3e6945c6, com.mongodb.Jep395RecordCodecProvider@16e6a643, com.mongodb.KotlinCodecProvider@3514ea20]}, loggerSettings=LoggerSettings{maxDocumentLength=1000}, clusterSettings={hosts=[localhost:27017], srvServiceName=mongodb, mode=SINGLE, requiredClusterType=UNKNOWN, requiredReplicaSetName='null', serverSelector='null', clusterListeners='[]', serverSelectionTimeout='30000 ms', localThreshold='15 ms'}, socketSettings=SocketSettings{connectTimeoutMS=10000, readTimeoutMS=0, receiveBufferSize=0, proxySettings=ProxySettings{host=null, port=null, username=null, password=null}}, heartbeatSocketSettings=SocketSettings{connectTimeoutMS=10000, readTimeoutMS=10000, receiveBufferSize=0, proxySettings=ProxySettings{host=null, port=null, username=null, password=null}}, connectionPoolSettings=ConnectionPoolSettings{maxSize=100, minSize=0, maxWaitTimeMS=120000, maxConnectionLifeTimeMS=0, maxConnectionIdleTimeMS=0, maintenanceInitialDelayMS=0, maintenanceFrequencyMS=60000, connectionPoolListeners=[], maxConnecting=2}, serverSettings=ServerSettings{heartbeatFrequencyMS=10000, minHeartbeatFrequencyMS=500, serverMonitoringMode=AUTO, serverListeners='[]', serverMonitorListeners='[]'}, sslSettings=SslSettings{enabled=false, invalidHostNameAllowed=false, context=null}, applicationName='null', compressorList=[], uuidRepresentation=JAVA_LEGACY, serverApi=null, autoEncryptionSettings=null, dnsClient=null, inetAddressResolver=null, contextProvider=null, timeoutMS=null}
+2026-12-17T11:57:51.254+01:00  INFO 45496 --- [           main] i.a.l.e.EnforcingEntitlementManager      : [AXONIQ] Looking for a license from Axoniq Platform, Axon Server, a license file or the AXONIQ_LICENSE environment variable. Without one, non-production permissions are requested from Axoniq Platform. If neither is obtained within 24 hours, the JVM will shut down.
+2026-12-17T11:57:51.266+01:00  INFO 45496 --- [           main] o.a.u.UpdateChecker                      : Your Axoniq libraries will be checked for update periodically. See https://www.axoniq.io/update-check for more information.
+2026-12-17T11:57:51.268+01:00  INFO 45496 --- [seSource-Poller] i.a.l.e.EnforcingEntitlementManager      : [AXONIQ] No license found. Requesting non-production permissions from Axoniq Platform (disable with EntitlementConfiguration.disablePermissions()).
+2026-12-17T11:57:51.382+01:00  INFO 45496 --- [ault-executor-0] i.a.f.a.c.e.PersistentStreamConnection   : Segment opened: probe-processor-stream[0]
+PROBE handled event-1 on PersistentStream[probe-processor-stream]-0
+PROBE handled event-2 on PersistentStream[probe-processor-stream]-0
+PROBE handled event-3 on PersistentStream[probe-processor-stream]-0
+2026-12-17T11:57:51.759+01:00  WARN 45496 --- [rmissionsSource] i.a.l.e.EnforcingEntitlementManager      : [AXONIQ] No license was found. Axoniq Platform issued permissions for NON-PRODUCTION use to this machine (machine id: 11df8067-ab2f-4577-bcfe-1bed8a099eb0), valid until 2026-12-20.
+2026-12-17T11:57:51.759+01:00  WARN 45496 --- [rmissionsSource] i.a.l.e.EnforcingEntitlementManager      : [AXONIQ] These permissions are granted under the Axoniq Terms of Service (https://www.axoniq.io/legal/terms-of-service) and must not be used in production. Production use requires a license: https://www.axoniq.io/pricing
+2026-12-17T11:57:51.759+01:00  INFO 45496 --- [rmissionsSource] i.a.l.e.EnforcingEntitlementManager      : [AXONIQ] Permissions are renewed hourly from Axoniq Platform, which records this machine's id, user name, JVM details and the Axoniq addons in use for that purpose. A reminder follows every 15 minutes for as long as this application runs without a license. To never request permissions, provide a license and call EntitlementConfiguration.disablePermissions().
+2026-12-17T11:57:52.618+01:00  INFO 45496 --- [         Axoniq] o.a.u.LoggingUpdateCheckerReporter       : All your Axoniq libraries are up-to-date, no upgrades or vulnerabilities found.
+PROBE after publish, before the failing start: live PersistentStream threads=1 nonDaemon=0 names=[PersistentStream[probe-processor-stream]-0]
+PROBE after publish, before the failing start: other non-daemon threads=[Catalina-utility-1, Catalina-utility-2, axon-connector-45496@MacBook-Pro-Mateusz.local-0, axon-connector-45496@MacBook-Pro-Mateusz.local-1, container-0, main]
+Dec 17, 2026 11:57:53 AM org.apache.coyote.AbstractProtocol start
+INFO: Starting ProtocolHandler ["http-nio-8080"]
+2026-12-17T11:57:53.417+01:00  INFO 45496 --- [           main] o.s.b.w.e.t.TomcatWebServer              : Tomcat started on port 8080 (http) with context path '/'
+2026-12-17T11:57:53.428+01:00  INFO 45496 --- [           main] p.ProbeApp                               : Started ProbeApp in 5.129 seconds (process running for 5.408)
+PROBE-ID busy-0
+PROBE-ID busy-1
+PROBE-ID busy-2
+PROBE-ID busy-3
+PROBE-ID busy-4
+PROBE-ID busy-5
+PROBE-ID busy-6
+PROBE-ID busy-7
+PROBE-ID busy-8
+PROBE-ID busy-9
+PROBE-ID busy-10
+PROBE-ID busy-11
+PROBE-ID busy-12
+PROBE-ID busy-13
+PROBE-ID busy-14
+PROBE-ID busy-15
+PROBE-ID busy-16
+PROBE-ID busy-17
+PROBE-ID busy-18
+PROBE-ID busy-19
+PROBE-ID busy-20
+PROBE-ID busy-21
+PROBE-ID busy-22
+PROBE-ID busy-23
+PROBE-ID busy-24
+PROBE-ID busy-25
+PROBE-ID busy-26
+PROBE-ID busy-27
+PROBE-ID busy-28
+PROBE-ID busy-29
+PROBE-ID busy-30
+PROBE-ID busy-31
+PROBE-ID busy-32
+PROBE-ID busy-33
+PROBE-ID busy-34
+PROBE-ID busy-35
+PROBE-ID busy-36
+PROBE-ID busy-37
+PROBE-ID busy-38
+PROBE-ID busy-39
+PROBE-ID busy-40
+PROBE-ID busy-41
+PROBE-ID busy-42
+PROBE-ID busy-43
+PROBE-ID busy-44
+PROBE closing while busy, handled so far=45
+2026-12-17T11:57:53.843+01:00  INFO 45496 --- [           main] o.s.b.w.e.t.GracefulShutdown             : Commencing graceful shutdown. Waiting for active requests to complete
+Dec 17, 2026 11:57:53 AM org.apache.coyote.AbstractProtocol pause
+INFO: Pausing ProtocolHandler ["http-nio-8080"]
+2026-12-17T11:57:53.845+01:00  INFO 45496 --- [tomcat-shutdown] o.s.b.w.e.t.GracefulShutdown             : Graceful shutdown complete
+Dec 17, 2026 11:57:53 AM org.apache.coyote.AbstractProtocol stop
+INFO: Stopping ProtocolHandler ["http-nio-8080"]
+PROBE-ID busy-45
+2026-12-17T11:57:53.854+01:00  INFO 45496 --- [           main] .a.c.e.i.BufferedPersistentStreamSegment : probe-processor-stream: Close segment 0
+2026-12-17T11:57:53.854+01:00  INFO 45496 --- [           main] i.a.f.a.c.e.PersistentStreamConnection   : Segment closed: probe-processor-stream[0]
+PROBE-ID busy-46
+PROBE-ID busy-47
+PROBE-ID busy-48
+PROBE-ID busy-49
+PROBE-ID busy-50
+PROBE-ID busy-51
+PROBE-ID busy-52
+PROBE-ID busy-53
+PROBE-ID busy-54
+PROBE-ID busy-55
+PROBE-ID busy-56
+PROBE-ID busy-57
+PROBE-ID busy-58
+PROBE-ID busy-59
+PROBE-ID busy-60
+PROBE-ID busy-61
+PROBE-ID busy-62
+PROBE-ID busy-63
+PROBE-ID busy-64
+PROBE-ID busy-65
+PROBE-ID busy-66
+PROBE-ID busy-67
+PROBE-ID busy-68
+PROBE-ID busy-69
+PROBE-ID busy-70
+PROBE-ID busy-71
+PROBE-ID busy-72
+PROBE-ID busy-73
+PROBE-ID busy-74
+PROBE-ID busy-75
+PROBE-ID busy-76
+PROBE-ID busy-77
+PROBE-ID busy-78
+PROBE-ID busy-79
+PROBE-ID busy-80
+PROBE-ID busy-81
+PROBE-ID busy-82
+PROBE-ID busy-83
+PROBE-ID busy-84
+PROBE-ID busy-85
+PROBE-ID busy-86
+PROBE-ID busy-87
+PROBE-ID busy-88
+PROBE-ID busy-89
+PROBE-ID busy-90
+PROBE-ID busy-91
+PROBE-ID busy-92
+PROBE-ID busy-93
+PROBE-ID busy-94
+PROBE-ID busy-95
+PROBE-ID busy-96
+PROBE-ID busy-97
+PROBE-ID busy-98
+PROBE-ID busy-99
+PROBE-ID busy-100
+PROBE-ID busy-101
+PROBE-ID busy-102
+PROBE-ID busy-103
+PROBE-ID busy-104
+PROBE-ID busy-105
+PROBE-ID busy-106
+PROBE-ID busy-107
+PROBE-ID busy-108
+PROBE-ID busy-109
+PROBE-ID busy-110
+PROBE-ID busy-111
+PROBE-ID busy-112
+PROBE-ID busy-113
+PROBE-ID busy-114
+PROBE-ID busy-115
+PROBE-ID busy-116
+PROBE-ID busy-117
+PROBE-ID busy-118
+PROBE-ID busy-119
+PROBE-ID busy-120
+PROBE-ID busy-121
+PROBE-ID busy-122
+PROBE-ID busy-123
+PROBE-ID busy-124
+PROBE-ID busy-125
+PROBE-ID busy-126
+PROBE-ID busy-127
+PROBE-ID busy-128
+PROBE-ID busy-129
+PROBE-ID busy-130
+PROBE-ID busy-131
+PROBE-ID busy-132
+PROBE-ID busy-133
+PROBE-ID busy-134
+PROBE-ID busy-135
+PROBE-ID busy-136
+PROBE-ID busy-137
+PROBE-ID busy-138
+PROBE-ID busy-139
+PROBE-ID busy-140
+PROBE-ID busy-141
+PROBE-ID busy-142
+PROBE-ID busy-143
+PROBE-ID busy-144
+PROBE-ID busy-145
+PROBE-ID busy-146
+PROBE-ID busy-147
+PROBE-ID busy-148
+PROBE-ID busy-149
+PROBE-ID busy-150
+PROBE-ID busy-151
+PROBE-ID busy-152
+PROBE-ID busy-153
+PROBE-ID busy-154
+PROBE-ID busy-155
+PROBE-ID busy-156
+PROBE-ID busy-157
+PROBE-ID busy-158
+PROBE-ID busy-159
+PROBE-ID busy-160
+PROBE-ID busy-161
+PROBE-ID busy-162
+PROBE-ID busy-163
+PROBE-ID busy-164
+PROBE-ID busy-165
+PROBE-ID busy-166
+PROBE-ID busy-167
+PROBE-ID busy-168
+PROBE-ID busy-169
+PROBE-ID busy-170
+PROBE-ID busy-171
+PROBE-ID busy-172
+PROBE-ID busy-173
+PROBE-ID busy-174
+PROBE-ID busy-175
+PROBE-ID busy-176
+PROBE-ID busy-177
+PROBE-ID busy-178
+PROBE-ID busy-179
+PROBE-ID busy-180
+PROBE-ID busy-181
+PROBE-ID busy-182
+PROBE-ID busy-183
+PROBE-ID busy-184
+PROBE-ID busy-185
+PROBE-ID busy-186
+PROBE-ID busy-187
+PROBE-ID busy-188
+PROBE-ID busy-189
+PROBE-ID busy-190
+PROBE-ID busy-191
+PROBE-ID busy-192
+PROBE-ID busy-193
+PROBE-ID busy-194
+PROBE-ID busy-195
+PROBE-ID busy-196
+PROBE-ID busy-197
+PROBE-ID busy-198
+PROBE-ID busy-199
+PROBE-ID busy-200
+PROBE-ID busy-201
+PROBE-ID busy-202
+PROBE-ID busy-203
+PROBE-ID busy-204
+PROBE-ID busy-205
+PROBE-ID busy-206
+PROBE-ID busy-207
+PROBE-ID busy-208
+PROBE-ID busy-209
+PROBE-ID busy-210
+PROBE-ID busy-211
+PROBE-ID busy-212
+PROBE-ID busy-213
+PROBE-ID busy-214
+PROBE-ID busy-215
+PROBE-ID busy-216
+PROBE-ID busy-217
+PROBE-ID busy-218
+PROBE-ID busy-219
+PROBE-ID busy-220
+PROBE-ID busy-221
+PROBE-ID busy-222
+PROBE-ID busy-223
+PROBE-ID busy-224
+PROBE-ID busy-225
+PROBE-ID busy-226
+PROBE-ID busy-227
+PROBE-ID busy-228
+PROBE-ID busy-229
+PROBE-ID busy-230
+PROBE-ID busy-231
+PROBE-ID busy-232
+PROBE-ID busy-233
+PROBE-ID busy-234
+PROBE-ID busy-235
+PROBE-ID busy-236
+PROBE-ID busy-237
+PROBE-ID busy-238
+PROBE-ID busy-239
+PROBE-ID busy-240
+PROBE-ID busy-241
+PROBE-ID busy-242
+PROBE-ID busy-243
+PROBE-ID busy-244
+PROBE-ID busy-245
+PROBE-ID busy-246
+PROBE-ID busy-247
+PROBE-ID busy-248
+PROBE-ID busy-249
+PROBE-ID busy-250
+PROBE-ID busy-251
+PROBE-ID busy-252
+PROBE-ID busy-253
+PROBE-ID busy-254
+PROBE-ID busy-255
+PROBE-ID busy-256
+PROBE-ID busy-257
+PROBE-ID busy-258
+PROBE-ID busy-259
+PROBE-ID busy-260
+PROBE-ID busy-261
+PROBE-ID busy-262
+PROBE-ID busy-263
+PROBE-ID busy-264
+PROBE-ID busy-265
+PROBE-ID busy-266
+PROBE-ID busy-267
+PROBE-ID busy-268
+PROBE-ID busy-269
+PROBE-ID busy-270
+PROBE-ID busy-271
+PROBE-ID busy-272
+PROBE-ID busy-273
+PROBE-ID busy-274
+PROBE-ID busy-275
+PROBE-ID busy-276
+PROBE-ID busy-277
+PROBE-ID busy-278
+PROBE-ID busy-279
+PROBE-ID busy-280
+PROBE-ID busy-281
+PROBE-ID busy-282
+PROBE-ID busy-283
+PROBE-ID busy-284
+PROBE-ID busy-285
+PROBE-ID busy-286
+PROBE-ID busy-287
+PROBE-ID busy-288
+PROBE-ID busy-289
+PROBE-ID busy-290
+PROBE-ID busy-291
+PROBE-ID busy-292
+PROBE-ID busy-293
+PROBE-ID busy-294
+PROBE-ID busy-295
+PROBE-ID busy-296
+PROBE-ID busy-297
+PROBE-ID busy-298
+PROBE-ID busy-299
+PROBE-ID busy-300
+PROBE-ID busy-301
+PROBE-ID busy-302
+PROBE-ID busy-303
+PROBE-ID busy-304
+PROBE-ID busy-305
+PROBE-ID busy-306
+PROBE-ID busy-307
+PROBE-ID busy-308
+PROBE-ID busy-309
+PROBE-ID busy-310
+PROBE-ID busy-311
+PROBE-ID busy-312
+PROBE-ID busy-313
+PROBE-ID busy-314
+PROBE-ID busy-315
+PROBE-ID busy-316
+PROBE-ID busy-317
+PROBE-ID busy-318
+PROBE-ID busy-319
+PROBE-ID busy-320
+PROBE-ID busy-321
+PROBE-ID busy-322
+PROBE-ID busy-323
+PROBE-ID busy-324
+PROBE-ID busy-325
+PROBE-ID busy-326
+PROBE-ID busy-327
+PROBE-ID busy-328
+PROBE-ID busy-329
+PROBE-ID busy-330
+PROBE-ID busy-331
+PROBE-ID busy-332
+PROBE-ID busy-333
+PROBE-ID busy-334
+PROBE-ID busy-335
+PROBE-ID busy-336
+PROBE-ID busy-337
+PROBE-ID busy-338
+2026-12-17T11:57:55.875+01:00  INFO 45496 --- [ault-executor-1] i.a.a.c.e.i.PersistentStreamImpl         : probe-processor-stream: Already closed, cannot close again
+PROBE-ID busy-339
+PROBE-ID busy-340
+PROBE-ID busy-341
+PROBE-ID busy-342
+PROBE-ID busy-343
+PROBE-ID busy-344
+PROBE-ID busy-345
+PROBE-ID busy-346
+PROBE-ID busy-347
+PROBE-ID busy-348
+PROBE-ID busy-349
+PROBE-ID busy-350
+PROBE-ID busy-351
+PROBE-ID busy-352
+PROBE-ID busy-353
+PROBE-ID busy-354
+PROBE-ID busy-355
+PROBE-ID busy-356
+PROBE-ID busy-357
+PROBE-ID busy-358
+PROBE-ID busy-359
+PROBE-ID busy-360
+PROBE-ID busy-361
+PROBE-ID busy-362
+PROBE-ID busy-363
+PROBE-ID busy-364
+PROBE-ID busy-365
+PROBE-ID busy-366
+PROBE-ID busy-367
+PROBE-ID busy-368
+PROBE-ID busy-369
+PROBE-ID busy-370
+PROBE-ID busy-371
+PROBE-ID busy-372
+PROBE-ID busy-373
+PROBE-ID busy-374
+PROBE-ID busy-375
+PROBE-ID busy-376
+PROBE-ID busy-377
+PROBE-ID busy-378
+PROBE-ID busy-379
+PROBE-ID busy-380
+PROBE-ID busy-381
+PROBE-ID busy-382
+PROBE-ID busy-383
+PROBE-ID busy-384
+PROBE-ID busy-385
+PROBE-ID busy-386
+PROBE-ID busy-387
+PROBE-ID busy-388
+PROBE-ID busy-389
+PROBE-ID busy-390
+PROBE-ID busy-391
+PROBE-ID busy-392
+PROBE-ID busy-393
+PROBE-ID busy-394
+PROBE-ID busy-395
+PROBE-ID busy-396
+PROBE-ID busy-397
+PROBE-ID busy-398
+PROBE-ID busy-399
+PROBE-ID busy-400
+PROBE-ID busy-401
+PROBE-ID busy-402
+PROBE-ID busy-403
+PROBE-ID busy-404
+PROBE-ID busy-405
+PROBE-ID busy-406
+PROBE-ID busy-407
+PROBE-ID busy-408
+PROBE-ID busy-409
+PROBE-ID busy-410
+PROBE-ID busy-411
+PROBE-ID busy-412
+PROBE-ID busy-413
+PROBE-ID busy-414
+PROBE-ID busy-415
+PROBE-ID busy-416
+PROBE-ID busy-417
+PROBE-ID busy-418
+PROBE-ID busy-419
+PROBE-ID busy-420
+PROBE-ID busy-421
+PROBE-ID busy-422
+PROBE-ID busy-423
+PROBE-ID busy-424
+PROBE-ID busy-425
+PROBE-ID busy-426
+PROBE-ID busy-427
+PROBE-ID busy-428
+PROBE-ID busy-429
+PROBE-ID busy-430
+PROBE-ID busy-431
+PROBE-ID busy-432
+PROBE-ID busy-433
+PROBE-ID busy-434
+PROBE-ID busy-435
+PROBE-ID busy-436
+PROBE-ID busy-437
+PROBE-ID busy-438
+PROBE-ID busy-439
+PROBE-ID busy-440
+PROBE-ID busy-441
+PROBE-ID busy-442
+PROBE-ID busy-443
+PROBE-ID busy-444
+PROBE-ID busy-445
+PROBE-ID busy-446
+PROBE-ID busy-447
+PROBE-ID busy-448
+PROBE-ID busy-449
+PROBE-ID busy-450
+PROBE-ID busy-451
+PROBE-ID busy-452
+PROBE-ID busy-453
+PROBE-ID busy-454
+PROBE-ID busy-455
+PROBE-ID busy-456
+PROBE-ID busy-457
+PROBE-ID busy-458
+PROBE-ID busy-459
+PROBE-ID busy-460
+PROBE-ID busy-461
+PROBE-ID busy-462
+PROBE-ID busy-463
+PROBE-ID busy-464
+PROBE-ID busy-465
+PROBE-ID busy-466
+PROBE-ID busy-467
+PROBE-ID busy-468
+PROBE-ID busy-469
+PROBE-ID busy-470
+PROBE-ID busy-471
+PROBE-ID busy-472
+PROBE-ID busy-473
+PROBE-ID busy-474
+PROBE-ID busy-475
+PROBE-ID busy-476
+PROBE-ID busy-477
+PROBE-ID busy-478
+PROBE-ID busy-479
+PROBE-ID busy-480
+2026-12-17T11:57:56.828+01:00  WARN 45496 --- [essor-stream]-0] axon-janitor                             : Message [java.lang.String] for handler [probe794.ProbeApp$ProbeHandler] could not schedule a warning because its executor is no longer accepting tasks. The timeout for this task will not be enforced.
+
+java.util.concurrent.RejectedExecutionException: Task java.util.concurrent.ScheduledThreadPoolExecutor$ScheduledFutureTask@58853990[Not completed, task = java.util.concurrent.Executors$RunnableAdapter@959d612[Wrapped task = org.axonframework.messaging.core.timeout.AxonTimeLimitedTask$$Lambda/0x00000fc001e93f20@45e2597f]] rejected from java.util.concurrent.ScheduledThreadPoolExecutor@48dbf9d[Terminated, pool size = 0, active threads = 0, queued tasks = 0, completed tasks = 0]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$AbortPolicy.rejectedExecution(ThreadPoolExecutor.java:2032) ~[?:?]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.reject(ThreadPoolExecutor.java:787) ~[?:?]
+	at java.base/java.util.concurrent.ScheduledThreadPoolExecutor.delayedExecute(ScheduledThreadPoolExecutor.java:345) ~[?:?]
+	at java.base/java.util.concurrent.ScheduledThreadPoolExecutor.schedule(ScheduledThreadPoolExecutor.java:549) ~[?:?]
+	at org.axonframework.messaging.core.timeout.AxonTimeLimitedTask.scheduleWarning(AxonTimeLimitedTask.java:333) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.timeout.AxonTimeLimitedTask.scheduleFirstWarning(AxonTimeLimitedTask.java:317) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.timeout.AxonTimeLimitedTask.start(AxonTimeLimitedTask.java:160) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.timeout.TimeoutWrappedMessageHandlingMember.handle(TimeoutWrappedMessageHandlingMember.java:91) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.annotation.WrappedMessageHandlingMember.handle(WrappedMessageHandlingMember.java:66) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.tracing.annotation.TracingHandlerEnhancerDefinition$TracingHandlerMember.handle(TracingHandlerEnhancerDefinition.java:137) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.interception.annotation.NoMoreInterceptors.handle(NoMoreInterceptors.java:52) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.eventhandling.annotation.AnnotatedEventHandlingComponent.lambda$constructEventHandlerFor$0(AnnotatedEventHandlingComponent.java:131) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.eventhandling.SimpleEventHandlingComponent.handle(SimpleEventHandlingComponent.java:133) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.eventhandling.annotation.AnnotatedEventHandlingComponent.handle(AnnotatedEventHandlingComponent.java:162) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.eventhandling.DelegatingEventHandlingComponent.handle(DelegatingEventHandlingComponent.java:56) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.eventhandling.interception.EventMessageHandlerInterceptorChain$InterceptingHandler.proceed(EventMessageHandlerInterceptorChain.java:88) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.eventhandling.interception.EventMessageHandlerInterceptorChain$InterceptingHandler.proceed(EventMessageHandlerInterceptorChain.java:74) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.interception.DefaultHandlerInterceptorRegistry.lambda$registerInterceptor$5(DefaultHandlerInterceptorRegistry.java:82) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.interception.CorrelationDataInterceptor.interceptOnHandle(CorrelationDataInterceptor.java:129) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.interception.DefaultHandlerInterceptorRegistry.lambda$registerInterceptor$4(DefaultHandlerInterceptorRegistry.java:79) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.eventhandling.interception.EventMessageHandlerInterceptorChain$InterceptingHandler.handle(EventMessageHandlerInterceptorChain.java:82) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.eventhandling.interception.EventMessageHandlerInterceptorChain.proceed(EventMessageHandlerInterceptorChain.java:68) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.eventhandling.interception.InterceptingEventHandlingComponent.handle(InterceptingEventHandlingComponent.java:85) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.eventhandling.processing.streaming.segmenting.SequencingEventHandlingComponent.chainedSequenceInvocations(SequencingEventHandlingComponent.java:101) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.eventhandling.processing.streaming.segmenting.SequencingEventHandlingComponent.lambda$handle$0(SequencingEventHandlingComponent.java:84) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at java.base/java.util.concurrent.CompletableFuture$UniCompose.tryFire(CompletableFuture.java:1171) [?:?]
+	at java.base/java.util.concurrent.CompletableFuture.postComplete(CompletableFuture.java:531) [?:?]
+	at java.base/java.util.concurrent.CompletableFuture.complete(CompletableFuture.java:2206) [?:?]
+	at org.axonframework.messaging.eventhandling.processing.streaming.segmenting.SequencingEventHandlingComponent.handle(SequencingEventHandlingComponent.java:88) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.eventhandling.processing.ProcessorEventHandlingComponents.handle(ProcessorEventHandlingComponents.java:154) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.eventhandling.processing.ProcessorEventHandlingComponents.handle(ProcessorEventHandlingComponents.java:131) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.eventhandling.processing.subscribing.SubscribingEventProcessor.processWithErrorHandling(SubscribingEventProcessor.java:208) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.eventhandling.processing.subscribing.SubscribingEventProcessor.processInGivenContext(SubscribingEventProcessor.java:185) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.eventhandling.processing.subscribing.SubscribingEventProcessor.processAsync(SubscribingEventProcessor.java:151) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.eventhandling.processing.subscribing.SubscribingEventProcessor.lambda$start$0(SubscribingEventProcessor.java:118) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at io.axoniq.framework.axonserver.connector.event.PersistentStreamConnection$SegmentConnection.lambda$processBatch$1(PersistentStreamConnection.java:505) [classes/:?]
+	at java.base/java.util.concurrent.CompletableFuture.uniComposeStage(CompletableFuture.java:1208) [?:?]
+	at java.base/java.util.concurrent.CompletableFuture.thenCompose(CompletableFuture.java:2368) [?:?]
+	at io.axoniq.framework.axonserver.connector.event.PersistentStreamConnection$SegmentConnection.lambda$processBatch$0(PersistentStreamConnection.java:504) [classes/:?]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork.lambda$executeWithResult$1(UnitOfWork.java:167) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork.safe(UnitOfWork.java:185) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork.lambda$executeWithResult$0(UnitOfWork.java:167) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$safe$0(UnitOfWork.java:336) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.intercept(UnitOfWork.java:529) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$runNextPhase$1(UnitOfWork.java:497) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at java.base/java.util.concurrent.CompletableFuture$UniCompose.tryFire(CompletableFuture.java:1171) [?:?]
+	at java.base/java.util.concurrent.CompletableFuture$Completion.run(CompletableFuture.java:503) [?:?]
+	at java.base/java.util.concurrent.CompletableFuture.uniComposeStage(CompletableFuture.java:1205) [?:?]
+	at java.base/java.util.concurrent.CompletableFuture.thenComposeAsync(CompletableFuture.java:2379) [?:?]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$runNextPhase$0(UnitOfWork.java:496) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at java.base/java.util.stream.ReferencePipeline$3$1.accept(ReferencePipeline.java:214) [?:?]
+	at java.base/java.util.concurrent.ConcurrentLinkedQueue.forEachFrom(ConcurrentLinkedQueue.java:1037) [?:?]
+	at java.base/java.util.concurrent.ConcurrentLinkedQueue$CLQSpliterator.forEachRemaining(ConcurrentLinkedQueue.java:894) [?:?]
+	at java.base/java.util.stream.AbstractPipeline.copyInto(AbstractPipeline.java:570) [?:?]
+	at java.base/java.util.stream.AbstractPipeline.wrapAndCopyInto(AbstractPipeline.java:560) [?:?]
+	at java.base/java.util.stream.ReduceOps$ReduceOp.evaluateSequential(ReduceOps.java:921) [?:?]
+	at java.base/java.util.stream.AbstractPipeline.evaluate(AbstractPipeline.java:265) [?:?]
+	at java.base/java.util.stream.ReferencePipeline.reduce(ReferencePipeline.java:698) [?:?]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.runNextPhase(UnitOfWork.java:509) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.executeAllPhaseHandlers(UnitOfWork.java:438) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.commit(UnitOfWork.java:411) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork.execute(UnitOfWork.java:147) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork.executeWithResult(UnitOfWork.java:168) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at io.axoniq.framework.axonserver.connector.event.PersistentStreamConnection$SegmentConnection.processBatch(PersistentStreamConnection.java:496) [classes/:?]
+	at io.axoniq.framework.axonserver.connector.event.PersistentStreamConnection$SegmentConnection$ProcessingState.lambda$readMessages$0(PersistentStreamConnection.java:396) [classes/:?]
+	at java.base/java.util.concurrent.CompletableFuture.uniHandle(CompletableFuture.java:955) [?:?]
+	at java.base/java.util.concurrent.CompletableFuture.uniHandleStage(CompletableFuture.java:971) [?:?]
+	at java.base/java.util.concurrent.CompletableFuture.handle(CompletableFuture.java:2399) [?:?]
+	at io.axoniq.framework.axonserver.connector.event.PersistentStreamConnection$SegmentConnection$ProcessingState.readMessages(PersistentStreamConnection.java:394) [classes/:?]
+	at io.axoniq.framework.axonserver.connector.event.PersistentStreamConnection$SegmentConnection.readMessagesFromSegment(PersistentStreamConnection.java:529) [classes/:?]
+	at java.base/java.util.concurrent.Executors$RunnableAdapter.call(Executors.java:545) [?:?]
+	at java.base/java.util.concurrent.FutureTask.run(FutureTask.java:328) [?:?]
+	at java.base/java.util.concurrent.ScheduledThreadPoolExecutor$ScheduledFutureTask.run(ScheduledThreadPoolExecutor.java:309) [?:?]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1090) [?:?]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:614) [?:?]
+	at java.base/java.lang.Thread.run(Thread.java:1474) [?:?]
+
+PROBE-ID busy-481
+2026-12-17T11:57:56.830+01:00  INFO 45496 --- [           main] j.LocalContainerEntityManagerFactoryBean : Closing JPA EntityManagerFactory for persistence unit 'default'
+2026-12-17T11:57:56.831+01:00  INFO 45496 --- [           main] c.z.h.HikariDataSource                   : HikariPool-1 - Shutdown initiated...
+2026-12-17T11:57:56.832+01:00  INFO 45496 --- [           main] c.z.h.HikariDataSource                   : HikariPool-1 - Shutdown completed.
+Dec 17, 2026 11:57:56 AM org.apache.catalina.core.StandardService stopInternal
+INFO: Stopping service [Tomcat]
+PROBE closed, handled=482
+2026-12-17T11:57:56.835+01:00  WARN 45496 --- [essor-stream]-0] c.z.h.p.ProxyConnection                  : HikariPool-1 - Connection org.hsqldb.jdbc.JDBCConnection@6164e137 marked as broken because of SQLSTATE(08003), ErrorCode(-1303)
+
+java.sql.SQLNonTransientConnectionException: connection exception: connection does not exist
+	at org.hsqldb.jdbc.JDBCUtil.sqlException(Unknown Source) ~[hsqldb-2.7.4.jar:2.7.4]
+	at org.hsqldb.jdbc.JDBCUtil.sqlException(Unknown Source) ~[hsqldb-2.7.4.jar:2.7.4]
+	at org.hsqldb.jdbc.JDBCUtil.sqlException(Unknown Source) ~[hsqldb-2.7.4.jar:2.7.4]
+	at org.hsqldb.jdbc.JDBCUtil.connectionClosedException(Unknown Source) ~[hsqldb-2.7.4.jar:2.7.4]
+	at org.hsqldb.jdbc.JDBCConnection.checkClosed(Unknown Source) ~[hsqldb-2.7.4.jar:2.7.4]
+	at org.hsqldb.jdbc.JDBCConnection.commit(Unknown Source) ~[hsqldb-2.7.4.jar:2.7.4]
+	at com.zaxxer.hikari.pool.ProxyConnection.commit(ProxyConnection.java:378) [HikariCP-7.1.0.jar:?]
+	at com.zaxxer.hikari.pool.HikariProxyConnection.commit(HikariProxyConnection.java) [HikariCP-7.1.0.jar:?]
+	at org.hibernate.resource.jdbc.internal.AbstractLogicalConnectionImplementor.commitConnection(AbstractLogicalConnectionImplementor.java:95) [hibernate-core-7.4.18.Final.jar:7.4.18.Final]
+	at org.hibernate.resource.jdbc.internal.AbstractLogicalConnectionImplementor.commit(AbstractLogicalConnectionImplementor.java:82) [hibernate-core-7.4.18.Final.jar:7.4.18.Final]
+	at org.hibernate.resource.transaction.backend.jdbc.internal.JdbcResourceLocalTransactionCoordinatorImpl$TransactionDriverControlImpl.commitNoRollbackOnly(JdbcResourceLocalTransactionCoordinatorImpl.java:273) [hibernate-core-7.4.18.Final.jar:7.4.18.Final]
+	at org.hibernate.resource.transaction.backend.jdbc.internal.JdbcResourceLocalTransactionCoordinatorImpl$TransactionDriverControlImpl.commit(JdbcResourceLocalTransactionCoordinatorImpl.java:242) [hibernate-core-7.4.18.Final.jar:7.4.18.Final]
+	at org.hibernate.engine.transaction.internal.TransactionImpl.commit(TransactionImpl.java:89) [hibernate-core-7.4.18.Final.jar:7.4.18.Final]
+	at org.springframework.orm.jpa.JpaTransactionManager.doCommit(JpaTransactionManager.java:563) [spring-orm-6.2.19.jar:6.2.19]
+	at org.springframework.transaction.support.AbstractPlatformTransactionManager.processCommit(AbstractPlatformTransactionManager.java:795) [spring-tx-6.2.19.jar:6.2.19]
+	at org.springframework.transaction.support.AbstractPlatformTransactionManager.commit(AbstractPlatformTransactionManager.java:758) [spring-tx-6.2.19.jar:6.2.19]
+	at org.axonframework.extension.spring.messaging.unitofwork.SpringTransactionManager.commitTransaction(SpringTransactionManager.java:156) [axon-spring-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.extension.spring.messaging.unitofwork.SpringTransactionManager$1.commit(SpringTransactionManager.java:134) [axon-spring-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.extension.spring.messaging.unitofwork.SpringTransactionManager.lambda$attachToProcessingLifecycle$3(SpringTransactionManager.java:123) [axon-spring-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.ProcessingLifecycle.lambda$runOn$0(ProcessingLifecycle.java:120) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$safe$0(UnitOfWork.java:336) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.intercept(UnitOfWork.java:529) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$runNextPhase$1(UnitOfWork.java:497) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at java.base/java.util.concurrent.CompletableFuture$UniCompose.tryFire(CompletableFuture.java:1171) [?:?]
+	at java.base/java.util.concurrent.CompletableFuture$Completion.run(CompletableFuture.java:503) [?:?]
+	at java.base/java.util.concurrent.CompletableFuture.uniComposeStage(CompletableFuture.java:1205) [?:?]
+	at java.base/java.util.concurrent.CompletableFuture.thenComposeAsync(CompletableFuture.java:2379) [?:?]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$runNextPhase$0(UnitOfWork.java:496) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at java.base/java.util.stream.ReferencePipeline$3$1.accept(ReferencePipeline.java:214) [?:?]
+	at java.base/java.util.concurrent.ConcurrentLinkedQueue.forEachFrom(ConcurrentLinkedQueue.java:1037) [?:?]
+	at java.base/java.util.concurrent.ConcurrentLinkedQueue$CLQSpliterator.forEachRemaining(ConcurrentLinkedQueue.java:894) [?:?]
+	at java.base/java.util.stream.AbstractPipeline.copyInto(AbstractPipeline.java:570) [?:?]
+	at java.base/java.util.stream.AbstractPipeline.wrapAndCopyInto(AbstractPipeline.java:560) [?:?]
+	at java.base/java.util.stream.ReduceOps$ReduceOp.evaluateSequential(ReduceOps.java:921) [?:?]
+	at java.base/java.util.stream.AbstractPipeline.evaluate(AbstractPipeline.java:265) [?:?]
+	at java.base/java.util.stream.ReferencePipeline.reduce(ReferencePipeline.java:698) [?:?]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.runNextPhase(UnitOfWork.java:509) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.executeAllPhaseHandlers(UnitOfWork.java:438) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.commit(UnitOfWork.java:411) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork.execute(UnitOfWork.java:147) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork.executeWithResult(UnitOfWork.java:168) [axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at io.axoniq.framework.axonserver.connector.event.PersistentStreamConnection$SegmentConnection.processBatch(PersistentStreamConnection.java:496) [classes/:?]
+	at io.axoniq.framework.axonserver.connector.event.PersistentStreamConnection$SegmentConnection$ProcessingState.lambda$readMessages$0(PersistentStreamConnection.java:396) [classes/:?]
+	at java.base/java.util.concurrent.CompletableFuture.uniHandle(CompletableFuture.java:955) [?:?]
+	at java.base/java.util.concurrent.CompletableFuture.uniHandleStage(CompletableFuture.java:971) [?:?]
+	at java.base/java.util.concurrent.CompletableFuture.handle(CompletableFuture.java:2399) [?:?]
+	at io.axoniq.framework.axonserver.connector.event.PersistentStreamConnection$SegmentConnection$ProcessingState.readMessages(PersistentStreamConnection.java:394) [classes/:?]
+	at io.axoniq.framework.axonserver.connector.event.PersistentStreamConnection$SegmentConnection.readMessagesFromSegment(PersistentStreamConnection.java:529) [classes/:?]
+	at java.base/java.util.concurrent.Executors$RunnableAdapter.call(Executors.java:545) [?:?]
+	at java.base/java.util.concurrent.FutureTask.run(FutureTask.java:328) [?:?]
+	at java.base/java.util.concurrent.ScheduledThreadPoolExecutor$ScheduledFutureTask.run(ScheduledThreadPoolExecutor.java:309) [?:?]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1090) [?:?]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:614) [?:?]
+	at java.base/java.lang.Thread.run(Thread.java:1474) [?:?]
+Caused by: org.hsqldb.HsqlException: connection exception: connection does not exist
+	at org.hsqldb.error.Error.error(Unknown Source) ~[hsqldb-2.7.4.jar:2.7.4]
+	at org.hsqldb.error.Error.error(Unknown Source) ~[hsqldb-2.7.4.jar:2.7.4]
+	... 52 more
+
+2026-12-17T11:57:56.837+01:00  WARN 45496 --- [essor-stream]-0] i.a.f.a.c.e.PersistentStreamConnection   : probe-processor-stream: Exception while processing events for segment 0, retrying after 1 second
+
+java.util.concurrent.CompletionException: org.springframework.dao.DataAccessResourceFailureException: Hibernate transaction: Unable to commit against JDBC Connection; connection exception: connection does not exist
+	at java.base/java.util.concurrent.CompletableFuture.wrapInCompletionException(CompletableFuture.java:323) ~[?:?]
+	at java.base/java.util.concurrent.CompletableFuture.encodeThrowable(CompletableFuture.java:376) [?:?]
+	at java.base/java.util.concurrent.CompletableFuture.uniComposeStage(CompletableFuture.java:1198) [?:?]
+	at java.base/java.util.concurrent.CompletableFuture.thenCompose(CompletableFuture.java:2368) [?:?]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork.executeWithResult(UnitOfWork.java:168) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at io.axoniq.framework.axonserver.connector.event.PersistentStreamConnection$SegmentConnection.processBatch(PersistentStreamConnection.java:496) ~[classes/:?]
+	at io.axoniq.framework.axonserver.connector.event.PersistentStreamConnection$SegmentConnection$ProcessingState.lambda$readMessages$0(PersistentStreamConnection.java:396) [classes/:?]
+	at java.base/java.util.concurrent.CompletableFuture.uniHandle(CompletableFuture.java:955) [?:?]
+	at java.base/java.util.concurrent.CompletableFuture.uniHandleStage(CompletableFuture.java:971) [?:?]
+	at java.base/java.util.concurrent.CompletableFuture.handle(CompletableFuture.java:2399) [?:?]
+	at io.axoniq.framework.axonserver.connector.event.PersistentStreamConnection$SegmentConnection$ProcessingState.readMessages(PersistentStreamConnection.java:394) [classes/:?]
+	at io.axoniq.framework.axonserver.connector.event.PersistentStreamConnection$SegmentConnection.readMessagesFromSegment(PersistentStreamConnection.java:529) [classes/:?]
+	at java.base/java.util.concurrent.Executors$RunnableAdapter.call(Executors.java:545) [?:?]
+	at java.base/java.util.concurrent.FutureTask.run(FutureTask.java:328) [?:?]
+	at java.base/java.util.concurrent.ScheduledThreadPoolExecutor$ScheduledFutureTask.run(ScheduledThreadPoolExecutor.java:309) [?:?]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1090) [?:?]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:614) [?:?]
+	at java.base/java.lang.Thread.run(Thread.java:1474) [?:?]
+Caused by: org.springframework.dao.DataAccessResourceFailureException: Hibernate transaction: Unable to commit against JDBC Connection; connection exception: connection does not exist
+	at org.springframework.jdbc.support.SQLExceptionSubclassTranslator.doTranslate(SQLExceptionSubclassTranslator.java:97) ~[spring-jdbc-6.2.19.jar:6.2.19]
+	at org.springframework.jdbc.support.AbstractFallbackSQLExceptionTranslator.translate(AbstractFallbackSQLExceptionTranslator.java:107) ~[spring-jdbc-6.2.19.jar:6.2.19]
+	at org.springframework.orm.jpa.vendor.HibernateJpaDialect.convertHibernateAccessException(HibernateJpaDialect.java:269) ~[spring-orm-6.2.19.jar:6.2.19]
+	at org.springframework.orm.jpa.vendor.HibernateJpaDialect.convertHibernateAccessException(HibernateJpaDialect.java:256) ~[spring-orm-6.2.19.jar:6.2.19]
+	at org.springframework.orm.jpa.vendor.HibernateJpaDialect.translateExceptionIfPossible(HibernateJpaDialect.java:241) ~[spring-orm-6.2.19.jar:6.2.19]
+	at org.springframework.orm.jpa.JpaTransactionManager.doCommit(JpaTransactionManager.java:567) ~[spring-orm-6.2.19.jar:6.2.19]
+	at org.springframework.transaction.support.AbstractPlatformTransactionManager.processCommit(AbstractPlatformTransactionManager.java:795) ~[spring-tx-6.2.19.jar:6.2.19]
+	at org.springframework.transaction.support.AbstractPlatformTransactionManager.commit(AbstractPlatformTransactionManager.java:758) ~[spring-tx-6.2.19.jar:6.2.19]
+	at org.axonframework.extension.spring.messaging.unitofwork.SpringTransactionManager.commitTransaction(SpringTransactionManager.java:156) ~[axon-spring-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.extension.spring.messaging.unitofwork.SpringTransactionManager$1.commit(SpringTransactionManager.java:134) ~[axon-spring-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.extension.spring.messaging.unitofwork.SpringTransactionManager.lambda$attachToProcessingLifecycle$3(SpringTransactionManager.java:123) ~[axon-spring-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.ProcessingLifecycle.lambda$runOn$0(ProcessingLifecycle.java:120) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$safe$0(UnitOfWork.java:336) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.intercept(UnitOfWork.java:529) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$runNextPhase$1(UnitOfWork.java:497) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at java.base/java.util.concurrent.CompletableFuture$UniCompose.tryFire(CompletableFuture.java:1171) ~[?:?]
+	at java.base/java.util.concurrent.CompletableFuture$Completion.run(CompletableFuture.java:503) ~[?:?]
+	at java.base/java.util.concurrent.CompletableFuture.uniComposeStage(CompletableFuture.java:1205) ~[?:?]
+	at java.base/java.util.concurrent.CompletableFuture.thenComposeAsync(CompletableFuture.java:2379) ~[?:?]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$runNextPhase$0(UnitOfWork.java:496) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at java.base/java.util.stream.ReferencePipeline$3$1.accept(ReferencePipeline.java:214) ~[?:?]
+	at java.base/java.util.concurrent.ConcurrentLinkedQueue.forEachFrom(ConcurrentLinkedQueue.java:1037) ~[?:?]
+	at java.base/java.util.concurrent.ConcurrentLinkedQueue$CLQSpliterator.forEachRemaining(ConcurrentLinkedQueue.java:894) ~[?:?]
+	at java.base/java.util.stream.AbstractPipeline.copyInto(AbstractPipeline.java:570) ~[?:?]
+	at java.base/java.util.stream.AbstractPipeline.wrapAndCopyInto(AbstractPipeline.java:560) ~[?:?]
+	at java.base/java.util.stream.ReduceOps$ReduceOp.evaluateSequential(ReduceOps.java:921) ~[?:?]
+	at java.base/java.util.stream.AbstractPipeline.evaluate(AbstractPipeline.java:265) ~[?:?]
+	at java.base/java.util.stream.ReferencePipeline.reduce(ReferencePipeline.java:698) ~[?:?]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.runNextPhase(UnitOfWork.java:509) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.executeAllPhaseHandlers(UnitOfWork.java:438) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.commit(UnitOfWork.java:411) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork.execute(UnitOfWork.java:147) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	... 14 more
+Caused by: java.sql.SQLNonTransientConnectionException: connection exception: connection does not exist
+	at org.hsqldb.jdbc.JDBCUtil.sqlException(Unknown Source) ~[hsqldb-2.7.4.jar:2.7.4]
+	at org.hsqldb.jdbc.JDBCUtil.sqlException(Unknown Source) ~[hsqldb-2.7.4.jar:2.7.4]
+	at org.hsqldb.jdbc.JDBCUtil.sqlException(Unknown Source) ~[hsqldb-2.7.4.jar:2.7.4]
+	at org.hsqldb.jdbc.JDBCUtil.connectionClosedException(Unknown Source) ~[hsqldb-2.7.4.jar:2.7.4]
+	at org.hsqldb.jdbc.JDBCConnection.checkClosed(Unknown Source) ~[hsqldb-2.7.4.jar:2.7.4]
+	at org.hsqldb.jdbc.JDBCConnection.commit(Unknown Source) ~[hsqldb-2.7.4.jar:2.7.4]
+	at com.zaxxer.hikari.pool.ProxyConnection.commit(ProxyConnection.java:378) ~[HikariCP-7.1.0.jar:?]
+	at com.zaxxer.hikari.pool.HikariProxyConnection.commit(HikariProxyConnection.java) ~[HikariCP-7.1.0.jar:?]
+	at org.hibernate.resource.jdbc.internal.AbstractLogicalConnectionImplementor.commitConnection(AbstractLogicalConnectionImplementor.java:95) ~[hibernate-core-7.4.18.Final.jar:7.4.18.Final]
+	at org.hibernate.resource.jdbc.internal.AbstractLogicalConnectionImplementor.commit(AbstractLogicalConnectionImplementor.java:82) ~[hibernate-core-7.4.18.Final.jar:7.4.18.Final]
+	at org.hibernate.resource.transaction.backend.jdbc.internal.JdbcResourceLocalTransactionCoordinatorImpl$TransactionDriverControlImpl.commitNoRollbackOnly(JdbcResourceLocalTransactionCoordinatorImpl.java:273) ~[hibernate-core-7.4.18.Final.jar:7.4.18.Final]
+	at org.hibernate.resource.transaction.backend.jdbc.internal.JdbcResourceLocalTransactionCoordinatorImpl$TransactionDriverControlImpl.commit(JdbcResourceLocalTransactionCoordinatorImpl.java:242) ~[hibernate-core-7.4.18.Final.jar:7.4.18.Final]
+	at org.hibernate.engine.transaction.internal.TransactionImpl.commit(TransactionImpl.java:89) ~[hibernate-core-7.4.18.Final.jar:7.4.18.Final]
+	at org.springframework.orm.jpa.JpaTransactionManager.doCommit(JpaTransactionManager.java:563) ~[spring-orm-6.2.19.jar:6.2.19]
+	at org.springframework.transaction.support.AbstractPlatformTransactionManager.processCommit(AbstractPlatformTransactionManager.java:795) ~[spring-tx-6.2.19.jar:6.2.19]
+	at org.springframework.transaction.support.AbstractPlatformTransactionManager.commit(AbstractPlatformTransactionManager.java:758) ~[spring-tx-6.2.19.jar:6.2.19]
+	at org.axonframework.extension.spring.messaging.unitofwork.SpringTransactionManager.commitTransaction(SpringTransactionManager.java:156) ~[axon-spring-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.extension.spring.messaging.unitofwork.SpringTransactionManager$1.commit(SpringTransactionManager.java:134) ~[axon-spring-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.extension.spring.messaging.unitofwork.SpringTransactionManager.lambda$attachToProcessingLifecycle$3(SpringTransactionManager.java:123) ~[axon-spring-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.ProcessingLifecycle.lambda$runOn$0(ProcessingLifecycle.java:120) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$safe$0(UnitOfWork.java:336) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.intercept(UnitOfWork.java:529) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$runNextPhase$1(UnitOfWork.java:497) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at java.base/java.util.concurrent.CompletableFuture$UniCompose.tryFire(CompletableFuture.java:1171) ~[?:?]
+	at java.base/java.util.concurrent.CompletableFuture$Completion.run(CompletableFuture.java:503) ~[?:?]
+	at java.base/java.util.concurrent.CompletableFuture.uniComposeStage(CompletableFuture.java:1205) ~[?:?]
+	at java.base/java.util.concurrent.CompletableFuture.thenComposeAsync(CompletableFuture.java:2379) ~[?:?]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$runNextPhase$0(UnitOfWork.java:496) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at java.base/java.util.stream.ReferencePipeline$3$1.accept(ReferencePipeline.java:214) ~[?:?]
+	at java.base/java.util.concurrent.ConcurrentLinkedQueue.forEachFrom(ConcurrentLinkedQueue.java:1037) ~[?:?]
+	at java.base/java.util.concurrent.ConcurrentLinkedQueue$CLQSpliterator.forEachRemaining(ConcurrentLinkedQueue.java:894) ~[?:?]
+	at java.base/java.util.stream.AbstractPipeline.copyInto(AbstractPipeline.java:570) ~[?:?]
+	at java.base/java.util.stream.AbstractPipeline.wrapAndCopyInto(AbstractPipeline.java:560) ~[?:?]
+	at java.base/java.util.stream.ReduceOps$ReduceOp.evaluateSequential(ReduceOps.java:921) ~[?:?]
+	at java.base/java.util.stream.AbstractPipeline.evaluate(AbstractPipeline.java:265) ~[?:?]
+	at java.base/java.util.stream.ReferencePipeline.reduce(ReferencePipeline.java:698) ~[?:?]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.runNextPhase(UnitOfWork.java:509) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.executeAllPhaseHandlers(UnitOfWork.java:438) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.commit(UnitOfWork.java:411) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork.execute(UnitOfWork.java:147) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	... 14 more
+	Suppressed: java.sql.SQLException: Connection is closed
+		at com.zaxxer.hikari.pool.ProxyConnection$ClosedConnection.lambda$getClosedConnection$0(ProxyConnection.java:559) ~[HikariCP-7.1.0.jar:?]
+		at jdk.proxy3/jdk.proxy3.$Proxy102.rollback(Unknown Source) ~[?:?]
+		at com.zaxxer.hikari.pool.ProxyConnection.rollback(ProxyConnection.java:386) ~[HikariCP-7.1.0.jar:?]
+		at com.zaxxer.hikari.pool.HikariProxyConnection.rollback(HikariProxyConnection.java) ~[HikariCP-7.1.0.jar:?]
+		at org.hibernate.resource.jdbc.internal.AbstractLogicalConnectionImplementor.commitConnection(AbstractLogicalConnectionImplementor.java:105) ~[hibernate-core-7.4.18.Final.jar:7.4.18.Final]
+		at org.hibernate.resource.jdbc.internal.AbstractLogicalConnectionImplementor.commit(AbstractLogicalConnectionImplementor.java:82) ~[hibernate-core-7.4.18.Final.jar:7.4.18.Final]
+		at org.hibernate.resource.transaction.backend.jdbc.internal.JdbcResourceLocalTransactionCoordinatorImpl$TransactionDriverControlImpl.commitNoRollbackOnly(JdbcResourceLocalTransactionCoordinatorImpl.java:273) ~[hibernate-core-7.4.18.Final.jar:7.4.18.Final]
+		at org.hibernate.resource.transaction.backend.jdbc.internal.JdbcResourceLocalTransactionCoordinatorImpl$TransactionDriverControlImpl.commit(JdbcResourceLocalTransactionCoordinatorImpl.java:242) ~[hibernate-core-7.4.18.Final.jar:7.4.18.Final]
+		at org.hibernate.engine.transaction.internal.TransactionImpl.commit(TransactionImpl.java:89) ~[hibernate-core-7.4.18.Final.jar:7.4.18.Final]
+		at org.springframework.orm.jpa.JpaTransactionManager.doCommit(JpaTransactionManager.java:563) ~[spring-orm-6.2.19.jar:6.2.19]
+		at org.springframework.transaction.support.AbstractPlatformTransactionManager.processCommit(AbstractPlatformTransactionManager.java:795) ~[spring-tx-6.2.19.jar:6.2.19]
+		at org.springframework.transaction.support.AbstractPlatformTransactionManager.commit(AbstractPlatformTransactionManager.java:758) ~[spring-tx-6.2.19.jar:6.2.19]
+		at org.axonframework.extension.spring.messaging.unitofwork.SpringTransactionManager.commitTransaction(SpringTransactionManager.java:156) ~[axon-spring-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+		at org.axonframework.extension.spring.messaging.unitofwork.SpringTransactionManager$1.commit(SpringTransactionManager.java:134) ~[axon-spring-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+		at org.axonframework.extension.spring.messaging.unitofwork.SpringTransactionManager.lambda$attachToProcessingLifecycle$3(SpringTransactionManager.java:123) ~[axon-spring-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+		at org.axonframework.messaging.core.unitofwork.ProcessingLifecycle.lambda$runOn$0(ProcessingLifecycle.java:120) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+		at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$safe$0(UnitOfWork.java:336) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+		at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.intercept(UnitOfWork.java:529) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+		at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$runNextPhase$1(UnitOfWork.java:497) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+		at java.base/java.util.concurrent.CompletableFuture$UniCompose.tryFire(CompletableFuture.java:1171) ~[?:?]
+		at java.base/java.util.concurrent.CompletableFuture$Completion.run(CompletableFuture.java:503) ~[?:?]
+		at java.base/java.util.concurrent.CompletableFuture.uniComposeStage(CompletableFuture.java:1205) [?:?]
+		at java.base/java.util.concurrent.CompletableFuture.thenComposeAsync(CompletableFuture.java:2379) [?:?]
+		at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$runNextPhase$0(UnitOfWork.java:496) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+		at java.base/java.util.stream.ReferencePipeline$3$1.accept(ReferencePipeline.java:214) ~[?:?]
+		at java.base/java.util.concurrent.ConcurrentLinkedQueue.forEachFrom(ConcurrentLinkedQueue.java:1037) ~[?:?]
+		at java.base/java.util.concurrent.ConcurrentLinkedQueue$CLQSpliterator.forEachRemaining(ConcurrentLinkedQueue.java:894) ~[?:?]
+		at java.base/java.util.stream.AbstractPipeline.copyInto(AbstractPipeline.java:570) ~[?:?]
+		at java.base/java.util.stream.AbstractPipeline.wrapAndCopyInto(AbstractPipeline.java:560) ~[?:?]
+		at java.base/java.util.stream.ReduceOps$ReduceOp.evaluateSequential(ReduceOps.java:921) ~[?:?]
+		at java.base/java.util.stream.AbstractPipeline.evaluate(AbstractPipeline.java:265) ~[?:?]
+		at java.base/java.util.stream.ReferencePipeline.reduce(ReferencePipeline.java:698) ~[?:?]
+		at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.runNextPhase(UnitOfWork.java:509) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+		at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.executeAllPhaseHandlers(UnitOfWork.java:438) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+		at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.commit(UnitOfWork.java:411) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+		at org.axonframework.messaging.core.unitofwork.UnitOfWork.execute(UnitOfWork.java:147) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+		at org.axonframework.messaging.core.unitofwork.UnitOfWork.executeWithResult(UnitOfWork.java:168) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+		at io.axoniq.framework.axonserver.connector.event.PersistentStreamConnection$SegmentConnection.processBatch(PersistentStreamConnection.java:496) ~[classes/:?]
+		at io.axoniq.framework.axonserver.connector.event.PersistentStreamConnection$SegmentConnection$ProcessingState.lambda$readMessages$0(PersistentStreamConnection.java:396) [classes/:?]
+		at java.base/java.util.concurrent.CompletableFuture.uniHandle(CompletableFuture.java:955) [?:?]
+		at java.base/java.util.concurrent.CompletableFuture.uniHandleStage(CompletableFuture.java:971) [?:?]
+		at java.base/java.util.concurrent.CompletableFuture.handle(CompletableFuture.java:2399) [?:?]
+		at io.axoniq.framework.axonserver.connector.event.PersistentStreamConnection$SegmentConnection$ProcessingState.readMessages(PersistentStreamConnection.java:394) [classes/:?]
+		at io.axoniq.framework.axonserver.connector.event.PersistentStreamConnection$SegmentConnection.readMessagesFromSegment(PersistentStreamConnection.java:529) [classes/:?]
+		at java.base/java.util.concurrent.Executors$RunnableAdapter.call(Executors.java:545) [?:?]
+		at java.base/java.util.concurrent.FutureTask.run(FutureTask.java:328) [?:?]
+		at java.base/java.util.concurrent.ScheduledThreadPoolExecutor$ScheduledFutureTask.run(ScheduledThreadPoolExecutor.java:309) [?:?]
+		at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1090) [?:?]
+		at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:614) [?:?]
+		at java.base/java.lang.Thread.run(Thread.java:1474) [?:?]
+Caused by: org.hsqldb.HsqlException: connection exception: connection does not exist
+	at org.hsqldb.error.Error.error(Unknown Source) ~[hsqldb-2.7.4.jar:2.7.4]
+	at org.hsqldb.error.Error.error(Unknown Source) ~[hsqldb-2.7.4.jar:2.7.4]
+	at org.hsqldb.jdbc.JDBCUtil.sqlException(Unknown Source) ~[hsqldb-2.7.4.jar:2.7.4]
+	at org.hsqldb.jdbc.JDBCUtil.connectionClosedException(Unknown Source) ~[hsqldb-2.7.4.jar:2.7.4]
+	at org.hsqldb.jdbc.JDBCConnection.checkClosed(Unknown Source) ~[hsqldb-2.7.4.jar:2.7.4]
+	at org.hsqldb.jdbc.JDBCConnection.commit(Unknown Source) ~[hsqldb-2.7.4.jar:2.7.4]
+	at com.zaxxer.hikari.pool.ProxyConnection.commit(ProxyConnection.java:378) ~[HikariCP-7.1.0.jar:?]
+	at com.zaxxer.hikari.pool.HikariProxyConnection.commit(HikariProxyConnection.java) ~[HikariCP-7.1.0.jar:?]
+	at org.hibernate.resource.jdbc.internal.AbstractLogicalConnectionImplementor.commitConnection(AbstractLogicalConnectionImplementor.java:95) ~[hibernate-core-7.4.18.Final.jar:7.4.18.Final]
+	at org.hibernate.resource.jdbc.internal.AbstractLogicalConnectionImplementor.commit(AbstractLogicalConnectionImplementor.java:82) ~[hibernate-core-7.4.18.Final.jar:7.4.18.Final]
+	at org.hibernate.resource.transaction.backend.jdbc.internal.JdbcResourceLocalTransactionCoordinatorImpl$TransactionDriverControlImpl.commitNoRollbackOnly(JdbcResourceLocalTransactionCoordinatorImpl.java:273) ~[hibernate-core-7.4.18.Final.jar:7.4.18.Final]
+	at org.hibernate.resource.transaction.backend.jdbc.internal.JdbcResourceLocalTransactionCoordinatorImpl$TransactionDriverControlImpl.commit(JdbcResourceLocalTransactionCoordinatorImpl.java:242) ~[hibernate-core-7.4.18.Final.jar:7.4.18.Final]
+	at org.hibernate.engine.transaction.internal.TransactionImpl.commit(TransactionImpl.java:89) ~[hibernate-core-7.4.18.Final.jar:7.4.18.Final]
+	at org.springframework.orm.jpa.JpaTransactionManager.doCommit(JpaTransactionManager.java:563) ~[spring-orm-6.2.19.jar:6.2.19]
+	at org.springframework.transaction.support.AbstractPlatformTransactionManager.processCommit(AbstractPlatformTransactionManager.java:795) ~[spring-tx-6.2.19.jar:6.2.19]
+	at org.springframework.transaction.support.AbstractPlatformTransactionManager.commit(AbstractPlatformTransactionManager.java:758) ~[spring-tx-6.2.19.jar:6.2.19]
+	at org.axonframework.extension.spring.messaging.unitofwork.SpringTransactionManager.commitTransaction(SpringTransactionManager.java:156) ~[axon-spring-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.extension.spring.messaging.unitofwork.SpringTransactionManager$1.commit(SpringTransactionManager.java:134) ~[axon-spring-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.extension.spring.messaging.unitofwork.SpringTransactionManager.lambda$attachToProcessingLifecycle$3(SpringTransactionManager.java:123) ~[axon-spring-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.ProcessingLifecycle.lambda$runOn$0(ProcessingLifecycle.java:120) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$safe$0(UnitOfWork.java:336) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.intercept(UnitOfWork.java:529) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$runNextPhase$1(UnitOfWork.java:497) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at java.base/java.util.concurrent.CompletableFuture$UniCompose.tryFire(CompletableFuture.java:1171) ~[?:?]
+	at java.base/java.util.concurrent.CompletableFuture$Completion.run(CompletableFuture.java:503) ~[?:?]
+	at java.base/java.util.concurrent.CompletableFuture.uniComposeStage(CompletableFuture.java:1205) ~[?:?]
+	at java.base/java.util.concurrent.CompletableFuture.thenComposeAsync(CompletableFuture.java:2379) ~[?:?]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$runNextPhase$0(UnitOfWork.java:496) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at java.base/java.util.stream.ReferencePipeline$3$1.accept(ReferencePipeline.java:214) ~[?:?]
+	at java.base/java.util.concurrent.ConcurrentLinkedQueue.forEachFrom(ConcurrentLinkedQueue.java:1037) ~[?:?]
+	at java.base/java.util.concurrent.ConcurrentLinkedQueue$CLQSpliterator.forEachRemaining(ConcurrentLinkedQueue.java:894) ~[?:?]
+	at java.base/java.util.stream.AbstractPipeline.copyInto(AbstractPipeline.java:570) ~[?:?]
+	at java.base/java.util.stream.AbstractPipeline.wrapAndCopyInto(AbstractPipeline.java:560) ~[?:?]
+	at java.base/java.util.stream.ReduceOps$ReduceOp.evaluateSequential(ReduceOps.java:921) ~[?:?]
+	at java.base/java.util.stream.AbstractPipeline.evaluate(AbstractPipeline.java:265) ~[?:?]
+	at java.base/java.util.stream.ReferencePipeline.reduce(ReferencePipeline.java:698) ~[?:?]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.runNextPhase(UnitOfWork.java:509) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.executeAllPhaseHandlers(UnitOfWork.java:438) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.commit(UnitOfWork.java:411) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork.execute(UnitOfWork.java:147) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	... 14 more
+
+2026-12-17T11:57:56.840+01:00  WARN 45496 --- [essor-stream]-0] i.a.f.a.c.e.PersistentStreamConnection   : probe-processor-stream: Exception while processing events for segment 0, retrying after 1 second
+
+java.util.concurrent.CompletionException: org.springframework.transaction.CannotCreateTransactionException: Could not open JPA EntityManager for transaction
+	at java.base/java.util.concurrent.CompletableFuture.wrapInCompletionException(CompletableFuture.java:323) ~[?:?]
+	at java.base/java.util.concurrent.CompletableFuture.encodeThrowable(CompletableFuture.java:376) [?:?]
+	at java.base/java.util.concurrent.CompletableFuture.uniComposeStage(CompletableFuture.java:1198) [?:?]
+	at java.base/java.util.concurrent.CompletableFuture.thenCompose(CompletableFuture.java:2368) [?:?]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork.executeWithResult(UnitOfWork.java:168) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at io.axoniq.framework.axonserver.connector.event.PersistentStreamConnection$SegmentConnection.processBatch(PersistentStreamConnection.java:496) ~[classes/:?]
+	at io.axoniq.framework.axonserver.connector.event.PersistentStreamConnection$SegmentConnection$ProcessingState.lambda$readMessages$0(PersistentStreamConnection.java:396) [classes/:?]
+	at java.base/java.util.concurrent.CompletableFuture.uniHandle(CompletableFuture.java:955) [?:?]
+	at java.base/java.util.concurrent.CompletableFuture.uniHandleStage(CompletableFuture.java:971) [?:?]
+	at java.base/java.util.concurrent.CompletableFuture.handle(CompletableFuture.java:2399) [?:?]
+	at io.axoniq.framework.axonserver.connector.event.PersistentStreamConnection$SegmentConnection$ProcessingState.readMessages(PersistentStreamConnection.java:394) [classes/:?]
+	at io.axoniq.framework.axonserver.connector.event.PersistentStreamConnection$SegmentConnection.readMessagesFromSegment(PersistentStreamConnection.java:529) [classes/:?]
+	at java.base/java.util.concurrent.Executors$RunnableAdapter.call(Executors.java:545) [?:?]
+	at java.base/java.util.concurrent.FutureTask.run(FutureTask.java:328) [?:?]
+	at java.base/java.util.concurrent.ScheduledThreadPoolExecutor$ScheduledFutureTask.run(ScheduledThreadPoolExecutor.java:309) [?:?]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1090) [?:?]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:614) [?:?]
+	at java.base/java.lang.Thread.run(Thread.java:1474) [?:?]
+Caused by: org.springframework.transaction.CannotCreateTransactionException: Could not open JPA EntityManager for transaction
+	at org.springframework.orm.jpa.JpaTransactionManager.doBegin(JpaTransactionManager.java:467) ~[spring-orm-6.2.19.jar:6.2.19]
+	at org.springframework.transaction.support.AbstractPlatformTransactionManager.startTransaction(AbstractPlatformTransactionManager.java:532) ~[spring-tx-6.2.19.jar:6.2.19]
+	at org.springframework.transaction.support.AbstractPlatformTransactionManager.getTransaction(AbstractPlatformTransactionManager.java:405) ~[spring-tx-6.2.19.jar:6.2.19]
+	at org.axonframework.extension.spring.messaging.unitofwork.SpringTransactionManager.startTransaction(SpringTransactionManager.java:130) ~[axon-spring-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.extension.spring.messaging.unitofwork.SpringTransactionManager.lambda$attachToProcessingLifecycle$0(SpringTransactionManager.java:107) ~[axon-spring-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.ProcessingLifecycle.lambda$runOn$0(ProcessingLifecycle.java:120) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$safe$0(UnitOfWork.java:336) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.intercept(UnitOfWork.java:529) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$runNextPhase$1(UnitOfWork.java:497) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at java.base/java.util.concurrent.CompletableFuture$UniCompose.tryFire(CompletableFuture.java:1171) ~[?:?]
+	at java.base/java.util.concurrent.CompletableFuture$Completion.run(CompletableFuture.java:503) ~[?:?]
+	at java.base/java.util.concurrent.CompletableFuture.uniComposeStage(CompletableFuture.java:1205) ~[?:?]
+	at java.base/java.util.concurrent.CompletableFuture.thenComposeAsync(CompletableFuture.java:2379) ~[?:?]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$runNextPhase$0(UnitOfWork.java:496) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at java.base/java.util.stream.ReferencePipeline$3$1.accept(ReferencePipeline.java:214) ~[?:?]
+	at java.base/java.util.concurrent.ConcurrentLinkedQueue.forEachFrom(ConcurrentLinkedQueue.java:1037) ~[?:?]
+	at java.base/java.util.concurrent.ConcurrentLinkedQueue$CLQSpliterator.forEachRemaining(ConcurrentLinkedQueue.java:894) ~[?:?]
+	at java.base/java.util.stream.AbstractPipeline.copyInto(AbstractPipeline.java:570) ~[?:?]
+	at java.base/java.util.stream.AbstractPipeline.wrapAndCopyInto(AbstractPipeline.java:560) ~[?:?]
+	at java.base/java.util.stream.ReduceOps$ReduceOp.evaluateSequential(ReduceOps.java:921) ~[?:?]
+	at java.base/java.util.stream.AbstractPipeline.evaluate(AbstractPipeline.java:265) ~[?:?]
+	at java.base/java.util.stream.ReferencePipeline.reduce(ReferencePipeline.java:698) ~[?:?]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.runNextPhase(UnitOfWork.java:509) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.executeAllPhaseHandlers(UnitOfWork.java:432) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.commit(UnitOfWork.java:411) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork.execute(UnitOfWork.java:147) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	... 14 more
+Caused by: java.lang.IllegalStateException: EntityManagerFactory is closed
+	at org.hibernate.internal.SessionFactoryImpl.validateNotClosed(SessionFactoryImpl.java:591) ~[hibernate-core-7.4.18.Final.jar:7.4.18.Final]
+	at org.hibernate.internal.SessionFactoryImpl.createEntityManager(SessionFactoryImpl.java:647) ~[hibernate-core-7.4.18.Final.jar:7.4.18.Final]
+	at org.hibernate.internal.SessionFactoryImpl.createEntityManager(SessionFactoryImpl.java:158) ~[hibernate-core-7.4.18.Final.jar:7.4.18.Final]
+	at org.springframework.orm.jpa.AbstractEntityManagerFactoryBean.createNativeEntityManager(AbstractEntityManagerFactoryBean.java:594) ~[spring-orm-6.2.19.jar:6.2.19]
+	at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:104) ~[?:?]
+	at java.base/java.lang.reflect.Method.invoke(Method.java:565) ~[?:?]
+	at org.springframework.orm.jpa.AbstractEntityManagerFactoryBean.invokeProxyMethod(AbstractEntityManagerFactoryBean.java:497) ~[spring-orm-6.2.19.jar:6.2.19]
+	at org.springframework.orm.jpa.AbstractEntityManagerFactoryBean$ManagedEntityManagerFactoryInvocationHandler.invoke(AbstractEntityManagerFactoryBean.java:750) ~[spring-orm-6.2.19.jar:6.2.19]
+	at jdk.proxy2/jdk.proxy2.$Proxy149.createNativeEntityManager(Unknown Source) ~[?:?]
+	at org.springframework.orm.jpa.JpaTransactionManager.createEntityManagerForTransaction(JpaTransactionManager.java:485) ~[spring-orm-6.2.19.jar:6.2.19]
+	at org.springframework.orm.jpa.JpaTransactionManager.doBegin(JpaTransactionManager.java:410) ~[spring-orm-6.2.19.jar:6.2.19]
+	at org.springframework.transaction.support.AbstractPlatformTransactionManager.startTransaction(AbstractPlatformTransactionManager.java:532) ~[spring-tx-6.2.19.jar:6.2.19]
+	at org.springframework.transaction.support.AbstractPlatformTransactionManager.getTransaction(AbstractPlatformTransactionManager.java:405) ~[spring-tx-6.2.19.jar:6.2.19]
+	at org.axonframework.extension.spring.messaging.unitofwork.SpringTransactionManager.startTransaction(SpringTransactionManager.java:130) ~[axon-spring-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.extension.spring.messaging.unitofwork.SpringTransactionManager.lambda$attachToProcessingLifecycle$0(SpringTransactionManager.java:107) ~[axon-spring-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.ProcessingLifecycle.lambda$runOn$0(ProcessingLifecycle.java:120) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$safe$0(UnitOfWork.java:336) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.intercept(UnitOfWork.java:529) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$runNextPhase$1(UnitOfWork.java:497) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at java.base/java.util.concurrent.CompletableFuture$UniCompose.tryFire(CompletableFuture.java:1171) ~[?:?]
+	at java.base/java.util.concurrent.CompletableFuture$Completion.run(CompletableFuture.java:503) ~[?:?]
+	at java.base/java.util.concurrent.CompletableFuture.uniComposeStage(CompletableFuture.java:1205) ~[?:?]
+	at java.base/java.util.concurrent.CompletableFuture.thenComposeAsync(CompletableFuture.java:2379) ~[?:?]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$runNextPhase$0(UnitOfWork.java:496) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at java.base/java.util.stream.ReferencePipeline$3$1.accept(ReferencePipeline.java:214) ~[?:?]
+	at java.base/java.util.concurrent.ConcurrentLinkedQueue.forEachFrom(ConcurrentLinkedQueue.java:1037) ~[?:?]
+	at java.base/java.util.concurrent.ConcurrentLinkedQueue$CLQSpliterator.forEachRemaining(ConcurrentLinkedQueue.java:894) ~[?:?]
+	at java.base/java.util.stream.AbstractPipeline.copyInto(AbstractPipeline.java:570) ~[?:?]
+	at java.base/java.util.stream.AbstractPipeline.wrapAndCopyInto(AbstractPipeline.java:560) ~[?:?]
+	at java.base/java.util.stream.ReduceOps$ReduceOp.evaluateSequential(ReduceOps.java:921) ~[?:?]
+	at java.base/java.util.stream.AbstractPipeline.evaluate(AbstractPipeline.java:265) ~[?:?]
+	at java.base/java.util.stream.ReferencePipeline.reduce(ReferencePipeline.java:698) ~[?:?]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.runNextPhase(UnitOfWork.java:509) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.executeAllPhaseHandlers(UnitOfWork.java:432) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.commit(UnitOfWork.java:411) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork.execute(UnitOfWork.java:147) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	... 14 more
+
+2026-12-17T11:57:56.840+01:00  WARN 45496 --- [essor-stream]-0] i.a.f.a.c.e.PersistentStreamConnection   : probe-processor-stream: Exception while processing events for segment 0, retrying after 1 second
+
+java.util.concurrent.CompletionException: org.springframework.transaction.CannotCreateTransactionException: Could not open JPA EntityManager for transaction
+	at java.base/java.util.concurrent.CompletableFuture.wrapInCompletionException(CompletableFuture.java:323) ~[?:?]
+	at java.base/java.util.concurrent.CompletableFuture.encodeThrowable(CompletableFuture.java:376) [?:?]
+	at java.base/java.util.concurrent.CompletableFuture.uniComposeStage(CompletableFuture.java:1198) [?:?]
+	at java.base/java.util.concurrent.CompletableFuture.thenCompose(CompletableFuture.java:2368) [?:?]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork.executeWithResult(UnitOfWork.java:168) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at io.axoniq.framework.axonserver.connector.event.PersistentStreamConnection$SegmentConnection.processBatch(PersistentStreamConnection.java:496) ~[classes/:?]
+	at io.axoniq.framework.axonserver.connector.event.PersistentStreamConnection$SegmentConnection$ProcessingState.lambda$readMessages$0(PersistentStreamConnection.java:396) [classes/:?]
+	at java.base/java.util.concurrent.CompletableFuture.uniHandle(CompletableFuture.java:955) [?:?]
+	at java.base/java.util.concurrent.CompletableFuture.uniHandleStage(CompletableFuture.java:971) [?:?]
+	at java.base/java.util.concurrent.CompletableFuture.handle(CompletableFuture.java:2399) [?:?]
+	at io.axoniq.framework.axonserver.connector.event.PersistentStreamConnection$SegmentConnection$ProcessingState.readMessages(PersistentStreamConnection.java:394) [classes/:?]
+	at io.axoniq.framework.axonserver.connector.event.PersistentStreamConnection$SegmentConnection.readMessagesFromSegment(PersistentStreamConnection.java:529) [classes/:?]
+	at java.base/java.util.concurrent.Executors$RunnableAdapter.call(Executors.java:545) [?:?]
+	at java.base/java.util.concurrent.FutureTask.run(FutureTask.java:328) [?:?]
+	at java.base/java.util.concurrent.ScheduledThreadPoolExecutor$ScheduledFutureTask.run(ScheduledThreadPoolExecutor.java:309) [?:?]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1090) [?:?]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:614) [?:?]
+	at java.base/java.lang.Thread.run(Thread.java:1474) [?:?]
+Caused by: org.springframework.transaction.CannotCreateTransactionException: Could not open JPA EntityManager for transaction
+	at org.springframework.orm.jpa.JpaTransactionManager.doBegin(JpaTransactionManager.java:467) ~[spring-orm-6.2.19.jar:6.2.19]
+	at org.springframework.transaction.support.AbstractPlatformTransactionManager.startTransaction(AbstractPlatformTransactionManager.java:532) ~[spring-tx-6.2.19.jar:6.2.19]
+	at org.springframework.transaction.support.AbstractPlatformTransactionManager.getTransaction(AbstractPlatformTransactionManager.java:405) ~[spring-tx-6.2.19.jar:6.2.19]
+	at org.axonframework.extension.spring.messaging.unitofwork.SpringTransactionManager.startTransaction(SpringTransactionManager.java:130) ~[axon-spring-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.extension.spring.messaging.unitofwork.SpringTransactionManager.lambda$attachToProcessingLifecycle$0(SpringTransactionManager.java:107) ~[axon-spring-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.ProcessingLifecycle.lambda$runOn$0(ProcessingLifecycle.java:120) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$safe$0(UnitOfWork.java:336) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.intercept(UnitOfWork.java:529) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$runNextPhase$1(UnitOfWork.java:497) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at java.base/java.util.concurrent.CompletableFuture$UniCompose.tryFire(CompletableFuture.java:1171) ~[?:?]
+	at java.base/java.util.concurrent.CompletableFuture$Completion.run(CompletableFuture.java:503) ~[?:?]
+	at java.base/java.util.concurrent.CompletableFuture.uniComposeStage(CompletableFuture.java:1205) ~[?:?]
+	at java.base/java.util.concurrent.CompletableFuture.thenComposeAsync(CompletableFuture.java:2379) ~[?:?]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$runNextPhase$0(UnitOfWork.java:496) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at java.base/java.util.stream.ReferencePipeline$3$1.accept(ReferencePipeline.java:214) ~[?:?]
+	at java.base/java.util.concurrent.ConcurrentLinkedQueue.forEachFrom(ConcurrentLinkedQueue.java:1037) ~[?:?]
+	at java.base/java.util.concurrent.ConcurrentLinkedQueue$CLQSpliterator.forEachRemaining(ConcurrentLinkedQueue.java:894) ~[?:?]
+	at java.base/java.util.stream.AbstractPipeline.copyInto(AbstractPipeline.java:570) ~[?:?]
+	at java.base/java.util.stream.AbstractPipeline.wrapAndCopyInto(AbstractPipeline.java:560) ~[?:?]
+	at java.base/java.util.stream.ReduceOps$ReduceOp.evaluateSequential(ReduceOps.java:921) ~[?:?]
+	at java.base/java.util.stream.AbstractPipeline.evaluate(AbstractPipeline.java:265) ~[?:?]
+	at java.base/java.util.stream.ReferencePipeline.reduce(ReferencePipeline.java:698) ~[?:?]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.runNextPhase(UnitOfWork.java:509) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.executeAllPhaseHandlers(UnitOfWork.java:432) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.commit(UnitOfWork.java:411) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork.execute(UnitOfWork.java:147) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	... 14 more
+Caused by: java.lang.IllegalStateException: EntityManagerFactory is closed
+	at org.hibernate.internal.SessionFactoryImpl.validateNotClosed(SessionFactoryImpl.java:591) ~[hibernate-core-7.4.18.Final.jar:7.4.18.Final]
+	at org.hibernate.internal.SessionFactoryImpl.createEntityManager(SessionFactoryImpl.java:647) ~[hibernate-core-7.4.18.Final.jar:7.4.18.Final]
+	at org.hibernate.internal.SessionFactoryImpl.createEntityManager(SessionFactoryImpl.java:158) ~[hibernate-core-7.4.18.Final.jar:7.4.18.Final]
+	at org.springframework.orm.jpa.AbstractEntityManagerFactoryBean.createNativeEntityManager(AbstractEntityManagerFactoryBean.java:594) ~[spring-orm-6.2.19.jar:6.2.19]
+	at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:104) ~[?:?]
+	at java.base/java.lang.reflect.Method.invoke(Method.java:565) ~[?:?]
+	at org.springframework.orm.jpa.AbstractEntityManagerFactoryBean.invokeProxyMethod(AbstractEntityManagerFactoryBean.java:497) ~[spring-orm-6.2.19.jar:6.2.19]
+	at org.springframework.orm.jpa.AbstractEntityManagerFactoryBean$ManagedEntityManagerFactoryInvocationHandler.invoke(AbstractEntityManagerFactoryBean.java:750) ~[spring-orm-6.2.19.jar:6.2.19]
+	at jdk.proxy2/jdk.proxy2.$Proxy149.createNativeEntityManager(Unknown Source) ~[?:?]
+	at org.springframework.orm.jpa.JpaTransactionManager.createEntityManagerForTransaction(JpaTransactionManager.java:485) ~[spring-orm-6.2.19.jar:6.2.19]
+	at org.springframework.orm.jpa.JpaTransactionManager.doBegin(JpaTransactionManager.java:410) ~[spring-orm-6.2.19.jar:6.2.19]
+	at org.springframework.transaction.support.AbstractPlatformTransactionManager.startTransaction(AbstractPlatformTransactionManager.java:532) ~[spring-tx-6.2.19.jar:6.2.19]
+	at org.springframework.transaction.support.AbstractPlatformTransactionManager.getTransaction(AbstractPlatformTransactionManager.java:405) ~[spring-tx-6.2.19.jar:6.2.19]
+	at org.axonframework.extension.spring.messaging.unitofwork.SpringTransactionManager.startTransaction(SpringTransactionManager.java:130) ~[axon-spring-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.extension.spring.messaging.unitofwork.SpringTransactionManager.lambda$attachToProcessingLifecycle$0(SpringTransactionManager.java:107) ~[axon-spring-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.ProcessingLifecycle.lambda$runOn$0(ProcessingLifecycle.java:120) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$safe$0(UnitOfWork.java:336) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.intercept(UnitOfWork.java:529) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$runNextPhase$1(UnitOfWork.java:497) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at java.base/java.util.concurrent.CompletableFuture$UniCompose.tryFire(CompletableFuture.java:1171) ~[?:?]
+	at java.base/java.util.concurrent.CompletableFuture$Completion.run(CompletableFuture.java:503) ~[?:?]
+	at java.base/java.util.concurrent.CompletableFuture.uniComposeStage(CompletableFuture.java:1205) ~[?:?]
+	at java.base/java.util.concurrent.CompletableFuture.thenComposeAsync(CompletableFuture.java:2379) ~[?:?]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.lambda$runNextPhase$0(UnitOfWork.java:496) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at java.base/java.util.stream.ReferencePipeline$3$1.accept(ReferencePipeline.java:214) ~[?:?]
+	at java.base/java.util.concurrent.ConcurrentLinkedQueue.forEachFrom(ConcurrentLinkedQueue.java:1037) ~[?:?]
+	at java.base/java.util.concurrent.ConcurrentLinkedQueue$CLQSpliterator.forEachRemaining(ConcurrentLinkedQueue.java:894) ~[?:?]
+	at java.base/java.util.stream.AbstractPipeline.copyInto(AbstractPipeline.java:570) ~[?:?]
+	at java.base/java.util.stream.AbstractPipeline.wrapAndCopyInto(AbstractPipeline.java:560) ~[?:?]
+	at java.base/java.util.stream.ReduceOps$ReduceOp.evaluateSequential(ReduceOps.java:921) ~[?:?]
+	at java.base/java.util.stream.AbstractPipeline.evaluate(AbstractPipeline.java:265) ~[?:?]
+	at java.base/java.util.stream.ReferencePipeline.reduce(ReferencePipeline.java:698) ~[?:?]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.runNextPhase(UnitOfWork.java:509) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.executeAllPhaseHandlers(UnitOfWork.java:432) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork$UnitOfWorkProcessingContext.commit(UnitOfWork.java:411) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	at org.axonframework.messaging.core.unitofwork.UnitOfWork.execute(UnitOfWork.java:147) ~[axon-messaging-5.5.0-SNAPSHOT.jar:5.5.0-SNAPSHOT]
+	... 14 more
+
+PROBE 3s after close/failure: live PersistentStream threads=0 nonDaemon=0 names=[]
+PROBE 3s after close/failure: other non-daemon threads=[main]
+PROBE main returns
