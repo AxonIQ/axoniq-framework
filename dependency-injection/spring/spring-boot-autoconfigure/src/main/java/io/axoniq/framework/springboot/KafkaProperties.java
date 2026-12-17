@@ -704,6 +704,13 @@ public class KafkaProperties {
         private int consumerCount = KafkaSubscribableEventSourceConfiguration.DEFAULT_CONSUMER_COUNT;
 
         /**
+         * The largest number of consecutive records of one partition whose events are processed together, in one unit
+         * of work. Defaults to 1: every event is processed in a unit of work of its own. With a larger size, a failure
+         * retries or skips the whole batch, and the context only carries the record's partition.
+         */
+        private int maxBatchSize = KafkaSubscribableEventSourceConfiguration.DEFAULT_MAX_BATCH_SIZE;
+
+        /**
          * What the source does with records whose event fails: {@code retry} or {@code skip}. Defaults to
          * {@code retry}.
          */
@@ -831,6 +838,26 @@ public class KafkaProperties {
          */
         public void setConsumerCount(int consumerCount) {
             this.consumerCount = consumerCount;
+        }
+
+        /**
+         * Returns the largest number of consecutive records of one partition whose events are processed in one unit
+         * of work.
+         *
+         * @return the maximum batch size
+         */
+        public int getMaxBatchSize() {
+            return maxBatchSize;
+        }
+
+        /**
+         * Sets the largest number of consecutive records of one partition whose events are processed in one unit of
+         * work.
+         *
+         * @param maxBatchSize the maximum batch size
+         */
+        public void setMaxBatchSize(int maxBatchSize) {
+            this.maxBatchSize = maxBatchSize;
         }
 
         /**

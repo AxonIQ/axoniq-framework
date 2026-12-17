@@ -287,6 +287,7 @@ public class KafkaAutoConfiguration {
         connector.subscribableSource(name, subscription, groupId, (config, configuration) -> {
             KafkaSubscribableEventSourceConfiguration result =
                     configuration.consumerCount(source.getConsumerCount())
+                                 .maxBatchSize(source.getMaxBatchSize())
                                  .failedRecordPolicy(source.getFailedRecordPolicy())
                                  .undecodableRecordPolicy(source.getUndecodableRecordPolicy())
                                  .retentionGapPolicy(source.getRetentionGapPolicy())

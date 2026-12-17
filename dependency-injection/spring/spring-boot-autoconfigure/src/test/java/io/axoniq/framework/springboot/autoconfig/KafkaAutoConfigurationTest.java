@@ -501,6 +501,7 @@ class KafkaAutoConfigurationTest {
                             "axon.kafka.subscribable-sources.group.topics=parcels",
                             "axon.kafka.subscribable-sources.group.group-id=billing",
                             "axon.kafka.subscribable-sources.group.consumer-count=3",
+                            "axon.kafka.subscribable-sources.group.max-batch-size=50",
                             "axon.kafka.subscribable-sources.group.failed-record-policy=skip",
                             "axon.kafka.subscribable-sources.group.retention-gap-policy=reset-to-earliest",
                             "axon.kafka.subscribable-sources.group.initial-position=latest",
@@ -517,6 +518,7 @@ class KafkaAutoConfigurationTest {
                         configurationFrom(context).getComponent(SubscribableEventSource.class, "group")
                 );
                 assertThat(source).containsEntry("consumerCount", 3)
+                                  .containsEntry("maxBatchSize", 50)
                                   .containsEntry("failedRecordPolicy", FailedRecordPolicy.SKIP)
                                   .containsEntry("retentionGapPolicy", RetentionGapPolicy.RESET_TO_EARLIEST)
                                   .containsEntry("initialPosition", InitialPosition.LATEST)
@@ -541,6 +543,7 @@ class KafkaAutoConfigurationTest {
                         configurationFrom(context).getComponent(SubscribableEventSource.class, "group")
                 );
                 assertThat(source).containsEntry("consumerCount", 1)
+                                  .containsEntry("maxBatchSize", 1)
                                   .containsEntry("failedRecordPolicy", FailedRecordPolicy.RETRY)
                                   .containsEntry("retentionGapPolicy", RetentionGapPolicy.FAIL)
                                   .containsEntry("initialPosition", InitialPosition.EARLIEST);
