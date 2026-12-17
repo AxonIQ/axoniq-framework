@@ -36,6 +36,7 @@ import static io.axoniq.framework.kafka.common.KafkaConnectorUtils.requirePositi
  *     <li>failed records are retried ({@link FailedRecordPolicy#RETRY}), with a delay growing from
  *     {@link #DEFAULT_RETRY_INITIAL_BACKOFF} to {@link #DEFAULT_RETRY_MAX_BACKOFF};</li>
  *     <li>records that carry no event are skipped with a warning ({@link UndecodableRecordPolicy#SKIP_AND_LOG});</li>
+ *     <li>every event is processed in a unit of work of its own ({@link #DEFAULT_MAX_BATCH_SIZE});</li>
  *     <li>a poll timeout of {@link #DEFAULT_POLL_TIMEOUT}, and a revocation timeout of
  *     {@link #DEFAULT_REVOCATION_TIMEOUT};</li>
  *     <li>a new consumer group starts at the earliest available records ({@link InitialPosition#EARLIEST});</li>
@@ -80,6 +81,11 @@ public final class KafkaSubscribableEventSourceConfiguration {
      */
     public static final int DEFAULT_CONSUMER_COUNT = 1;
     /**
+     * The default largest number of records whose events are processed together, in one unit of work: 1, so that
+     * every event is processed in a unit of work of its own.
+     */
+    public static final int DEFAULT_MAX_BATCH_SIZE = 1;
+    /**
      * The default failed-record policy: {@link FailedRecordPolicy#RETRY}.
      */
     public static final FailedRecordPolicy DEFAULT_FAILED_RECORD_POLICY = FailedRecordPolicy.RETRY;
@@ -101,6 +107,7 @@ public final class KafkaSubscribableEventSourceConfiguration {
     private final String groupId;
     private final KafkaEventCodec<?> codec;
     private int consumerCount = DEFAULT_CONSUMER_COUNT;
+    private int maxBatchSize = DEFAULT_MAX_BATCH_SIZE;
     private FailedRecordPolicy failedRecordPolicy = DEFAULT_FAILED_RECORD_POLICY;
     private Duration retryInitialBackoff = DEFAULT_RETRY_INITIAL_BACKOFF;
     private Duration retryMaxBackoff = DEFAULT_RETRY_MAX_BACKOFF;
@@ -155,6 +162,47 @@ public final class KafkaSubscribableEventSourceConfiguration {
             throw new IllegalArgumentException("The consumerCount must be at least 1.");
         }
         this.consumerCount = consumerCount;
+        return this;
+    }
+
+    /**
+     * Sets the largest number of consecutive records of one partition whose events are handed to the subscriber
+     * together, as one {@code List}, and processed in one unit of work. Defaults to {@link #DEFAULT_MAX_BATCH_SIZE}:
+     * every event is processed in a unit of work of its own.
+     * <p>
+     * Processing several events in one unit of work trades precision for throughput, as handlers that write to a
+     * database then use one transaction per batch instead of one per event:
+     * <ul>
+     *     <li>The context of a batch only carries the
+     *     {@link io.axoniq.framework.kafka.common.KafkaResources#TOPIC_PARTITION partition} its records came from. The
+     *     resources that describe a single record, its
+     *     {@link io.axoniq.framework.kafka.common.KafkaResources#OFFSET offset},
+     *     {@link io.axoniq.framework.kafka.common.KafkaResources#RECORD_KEY key} and
+     *     {@link io.axoniq.framework.kafka.common.KafkaResources#RECORD_TIMESTAMP timestamp}, and the resources the
+     *     codec decodes, such as tags, are only available when every event is processed on its own.</li>
+     *     <li>A batch fails as a whole. Under {@link FailedRecordPolicy#RETRY}, all of its records are processed again,
+     *     also those whose events were handled before the failure, so handlers must be idempotent. Under
+     *     {@link FailedRecordPolicy#SKIP}, all of its records are skipped.</li>
+     *     <li>Offsets are committed after whole batches only. When a partition is revoked, or the source stops, the
+     *     batch in progress must finish within the {@link #revocationTimeout(Duration) revocation timeout}; otherwise
+     *     the partition's next owner processes all of its records again.</li>
+     * </ul>
+     * <p>
+     * A batch never mixes partitions and never spans polls: it holds at most the records one poll fetched from a
+     * partition, so batches stay smaller than this size when the consumer's {@code max.poll.records} is smaller, or
+     * when few records are available. Records that the
+     * {@link #undecodableRecordPolicy(UndecodableRecordPolicy) undecodable-record policy} skips count towards the
+     * batch size, but carry no event; a record it rejects ends the batch before it.
+     *
+     * @param maxBatchSize the largest number of records whose events are processed in one unit of work, at least 1
+     * @return the current instance, for fluent interfacing
+     * @throws IllegalArgumentException if the {@code maxBatchSize} is less than 1
+     */
+    public KafkaSubscribableEventSourceConfiguration maxBatchSize(int maxBatchSize) {
+        if (maxBatchSize < 1) {
+            throw new IllegalArgumentException("The maxBatchSize must be at least 1.");
+        }
+        this.maxBatchSize = maxBatchSize;
         return this;
     }
 
@@ -397,6 +445,16 @@ public final class KafkaSubscribableEventSourceConfiguration {
     }
 
     /**
+     * Returns the largest number of consecutive records of one partition whose events are processed in one unit of
+     * work.
+     *
+     * @return the largest number of records processed in one unit of work
+     */
+    public int maxBatchSize() {
+        return maxBatchSize;
+    }
+
+    /**
      * Returns what to do with records whose event fails to be processed.
      *
      * @return the failed-record policy
@@ -502,6 +560,7 @@ public final class KafkaSubscribableEventSourceConfiguration {
                 + ", groupId=" + groupId
                 + ", codec=" + codec
                 + ", consumerCount=" + consumerCount
+                + ", maxBatchSize=" + maxBatchSize
                 + ", failedRecordPolicy=" + failedRecordPolicy
                 + ", retryInitialBackoff=" + retryInitialBackoff
                 + ", retryMaxBackoff=" + retryMaxBackoff

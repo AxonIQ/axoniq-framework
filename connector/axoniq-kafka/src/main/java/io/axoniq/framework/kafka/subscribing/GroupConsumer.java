@@ -70,9 +70,12 @@ import java.util.regex.Pattern;
  * is paused and the thread keeps polling, so that slow handlers never exceed {@code max.poll.interval.ms}. Once the
  * records are processed, the thread commits the offset after the last processed record and resumes the partition.
  * <p>
- * Every event is processed in a unit of work of its own, whose context carries the
- * {@link KafkaResources} of its record and the resources the codec decoded. A failed event is dealt with according
- * to the {@link FailedRecordPolicy}, and a record that yields no event according to the
+ * By default, every event is processed in a unit of work of its own, whose context carries the
+ * {@link KafkaResources} of its record and the resources the codec decoded. With a
+ * {@link KafkaSubscribableEventSourceConfiguration#maxBatchSize(int) maximum batch size} above 1, the events of
+ * consecutive records of a partition are processed together, in one unit of work. A failed unit of work is dealt with
+ * according to the {@link FailedRecordPolicy}, which applies to all of its records, and a record that yields no event
+ * according to the
  * {@link io.axoniq.framework.kafka.codec.UndecodableRecordPolicy}. When that policy rejects a record, the member
  * stops consuming the record's partition at that record, whatever the {@link FailedRecordPolicy}. A record whose
  * processing cannot start, because the executor rejects its task, is retried after a backoff, without applying the
@@ -146,7 +149,7 @@ class GroupConsumer<V> implements Runnable {
      * @param configuration         the settings of the owning source
      * @param codec                 the codec that decodes records
      * @param subscriber            the subscriber that processes the events
-     * @param unitOfWorkFactory     the factory of the unit of work each event is processed in
+     * @param unitOfWorkFactory     the factory of the units of work events are processed in
      * @param executor              the executor that processes records, off the polling thread
      * @param entitlementManager    the entitlement manager processed events are claimed against
      */
@@ -475,21 +478,22 @@ class GroupConsumer<V> implements Runnable {
 
     private void handleFailure(BatchResult result) {
         TopicPartition partition = result.partition();
-        ConsumerRecord<String, ?> record = result.record();
+        List<? extends ConsumerRecord<String, ?>> failed = result.failedRecords();
         Throwable failure = FutureUtils.unwrap(Objects.requireNonNull(result.failure()));
         if (configuration.failedRecordPolicy() == FailedRecordPolicy.SKIP) {
-            logger.warn("Skipping the record at offset [{}] of partition [{}]: processing its event failed.",
-                        record.offset(), partition, failure);
-            continueAfter(partition, record.offset(), record.leaderEpoch());
+            logger.warn("Skipping the records at offsets [{}] to [{}] of partition [{}]: processing their events "
+                                + "failed.",
+                        failed.getFirst().offset(), failed.getLast().offset(), partition, failure);
+            continueAfter(partition, failed.getLast().offset(), failed.getLast().leaderEpoch());
         } else {
             retry(result, failure, "failed");
         }
     }
 
     /**
-     * Retries the record at which processing ended, after the backoff. A record whose processing could not start, for
-     * example because the executor rejected its task, is retried this way too, without applying the
-     * {@link FailedRecordPolicy}: its event never ran.
+     * Retries the records from the one at which processing ended, after the backoff: the whole unit of work that failed
+     * is processed again. A unit of work whose processing could not start, for example because the executor rejected
+     * its task, is retried this way too, without applying the {@link FailedRecordPolicy}: its events never ran.
      *
      * @param result  the outcome of the batch whose record is retried
      * @param failure the failure of the record

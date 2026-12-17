@@ -46,6 +46,7 @@ import org.axonframework.conversion.jackson.JacksonConverter;
 import org.axonframework.messaging.core.LegacyResources;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.core.unitofwork.UnitOfWorkTestUtils;
+import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventhandling.EventTestUtils;
 import org.axonframework.messaging.eventhandling.conversion.DelegatingEventConverter;
 import org.axonframework.messaging.eventstreaming.Tag;
@@ -104,6 +105,12 @@ class GroupConsumerTest {
     private volatile Function<Long, CompletableFuture<?>> handler = offset -> FutureUtils.emptyCompletedFuture();
     private volatile BiFunction<Integer, Long, CompletableFuture<?>> partitionHandler =
             (partition, offset) -> handler.apply(offset);
+    private final Map<String, Long> offsetsByEventId = new ConcurrentHashMap<>();
+    private final Map<Integer, List<List<Long>>> batchesByPartition = new ConcurrentHashMap<>();
+    private volatile Function<List<Long>, CompletableFuture<?>> batchHandler =
+            offsets -> FutureUtils.emptyCompletedFuture();
+    private volatile BiFunction<List<? extends EventMessage>, ProcessingContext, CompletableFuture<?>> subscriber =
+            this::processEvent;
     private KafkaEventCodec<byte[]> recordCodec = codec;
     private @Nullable GroupConsumer<byte[]> testSubject;
     private volatile @Nullable Thread pollingThread;
@@ -298,20 +305,7 @@ class GroupConsumerTest {
                 consumers,
                 configuration,
                 recordCodec,
-                (events, context) -> {
-                    ProcessingContext eventContext = Objects.requireNonNull(context);
-                    contexts.add(eventContext);
-                    processingThreads.add(Thread.currentThread().getName());
-                    long offset = eventContext.getResource(KafkaResources.OFFSET);
-                    int partition = eventContext.getResource(KafkaResources.TOPIC_PARTITION).partition();
-                    processedByPartition.computeIfAbsent(partition, p -> new CopyOnWriteArrayList<>()).add(offset);
-                    if (partition == failingPartition) {
-                        return CompletableFuture.failedFuture(new IllegalStateException("partition fails"));
-                    }
-                    processed.add(offset);
-                    attempts.computeIfAbsent(offset, o -> new AtomicInteger()).incrementAndGet();
-                    return partitionHandler.apply(partition, offset);
-                },
+                (events, context) -> subscriber.apply(events, Objects.requireNonNull(context)),
                 UnitOfWorkTestUtils.SIMPLE_FACTORY,
                 processingExecutor,
                 entitlementManager
@@ -322,6 +316,38 @@ class GroupConsumerTest {
             return thread;
         });
         testSubject.start();
+    }
+
+    /**
+     * Processes the single event of a unit of work, identified by the offset its context carries.
+     */
+    private CompletableFuture<?> processEvent(List<? extends EventMessage> events, ProcessingContext context) {
+        contexts.add(context);
+        processingThreads.add(Thread.currentThread().getName());
+        long offset = context.getResource(KafkaResources.OFFSET);
+        int partition = context.getResource(KafkaResources.TOPIC_PARTITION).partition();
+        processedByPartition.computeIfAbsent(partition, p -> new CopyOnWriteArrayList<>()).add(offset);
+        if (partition == failingPartition) {
+            return CompletableFuture.failedFuture(new IllegalStateException("partition fails"));
+        }
+        processed.add(offset);
+        attempts.computeIfAbsent(offset, o -> new AtomicInteger()).incrementAndGet();
+        return partitionHandler.apply(partition, offset);
+    }
+
+    /**
+     * Processes the events of a unit of work as a batch, identified by the offsets of the records they came from.
+     */
+    private CompletableFuture<?> processBatch(List<? extends EventMessage> events, ProcessingContext context) {
+        contexts.add(context);
+        List<Long> offsets = events.stream().map(event -> offsetsByEventId.get(event.identifier())).toList();
+        int partition = context.getResource(KafkaResources.TOPIC_PARTITION).partition();
+        batchesByPartition.computeIfAbsent(partition, p -> new CopyOnWriteArrayList<>()).add(offsets);
+        return batchHandler.apply(offsets);
+    }
+
+    private List<List<Long>> batchesOf(TopicPartition partition) {
+        return batchesByPartition.getOrDefault(partition.partition(), List.of());
     }
 
     private void awaitPollingThreadEnded() {
@@ -353,9 +379,9 @@ class GroupConsumerTest {
     }
 
     private ConsumerRecord<String, byte[]> eventRecord(TopicPartition partition, long offset) {
-        ProducerRecord<String, byte[]> produced = codec.encode(
-                EventTestUtils.asEventMessage(new ParcelDispatched("p-" + offset)), TOPIC, null, null
-        );
+        EventMessage event = EventTestUtils.asEventMessage(new ParcelDispatched("p-" + offset));
+        offsetsByEventId.put(event.identifier(), offset);
+        ProducerRecord<String, byte[]> produced = codec.encode(event, TOPIC, null, null);
         return ConsumedRecords.consumed(produced, partition.partition(), offset);
     }
 
@@ -1468,6 +1494,158 @@ class GroupConsumerTest {
             await().during(Duration.ofMillis(500)).atMost(Duration.ofSeconds(2))
                    .until(() -> processed.isEmpty() && consumer.paused().contains(PARTITION));
             assertThat(consumer.commits).allMatch(offset -> offset <= 0L);
+        }
+    }
+
+    @Nested
+    class BatchDelivery {
+
+        @BeforeEach
+        void processEventsAsBatches() {
+            subscriber = GroupConsumerTest.this::processBatch;
+        }
+
+        @SafeVarargs
+        private void redeliver(ConsumerRecord<String, byte[]>... records) {
+            consumer.schedulePollTask(() -> {
+                for (ConsumerRecord<String, byte[]> record : records) {
+                    consumer.addRecord(record);
+                }
+            });
+        }
+
+        @Test
+        void processesEveryEventInAUnitOfWorkOfItsOwnByDefault() {
+            // given
+            assignWithRecords(eventRecord(0), eventRecord(1), eventRecord(2));
+
+            // when
+            start(configuration());
+
+            // then
+            await().atMost(Duration.ofSeconds(5)).until(() -> consumer.commits.contains(3L));
+            assertThat(batchesOf(PARTITION)).containsExactly(List.of(0L), List.of(1L), List.of(2L));
+            assertThat(contexts).allMatch(context -> context.containsResource(KafkaResources.OFFSET));
+        }
+
+        @Test
+        void processesConsecutiveRecordsOfAPartitionInBatchesOfAtMostTheMaxBatchSize() {
+            // given
+            assignWithRecords(eventRecord(0), eventRecord(1), eventRecord(2), eventRecord(3), eventRecord(4));
+
+            // when
+            start(configuration().maxBatchSize(2));
+
+            // then - the context of a batch only carries the partition, as the other resources describe one record
+            await().atMost(Duration.ofSeconds(5)).until(() -> consumer.commits.contains(5L));
+            assertThat(batchesOf(PARTITION)).containsExactly(List.of(0L, 1L), List.of(2L, 3L), List.of(4L));
+            assertThat(contexts).allSatisfy(context -> {
+                assertThat(context.getResource(KafkaResources.TOPIC_PARTITION)).isEqualTo(PARTITION);
+                assertThat(context.containsResource(KafkaResources.OFFSET)).isFalse();
+            });
+            assertThat(consumer.commits).containsExactly(5L);
+            assertThat(entitlementManager.claims()).extracting(RecordingEntitlementManager.Claim::count)
+                                                   .containsExactly(2, 2, 1);
+        }
+
+        @Test
+        void batchesNeverMixPartitions() {
+            // given
+            consumer.schedulePollTask(() -> {
+                consumer.rebalance(List.of(PARTITION, OTHER_PARTITION));
+                consumer.addRecord(eventRecord(PARTITION, 0));
+                consumer.addRecord(eventRecord(OTHER_PARTITION, 0));
+                consumer.addRecord(eventRecord(PARTITION, 1));
+                consumer.addRecord(eventRecord(OTHER_PARTITION, 1));
+            });
+
+            // when
+            start(configuration().maxBatchSize(10));
+
+            // then
+            await().atMost(Duration.ofSeconds(5)).until(
+                    () -> consumer.commitsByPartition.getOrDefault(OTHER_PARTITION, List.of()).contains(2L)
+                            && consumer.commitsByPartition.getOrDefault(PARTITION, List.of()).contains(2L)
+            );
+            assertThat(batchesOf(PARTITION)).containsExactly(List.of(0L, 1L));
+            assertThat(batchesOf(OTHER_PARTITION)).containsExactly(List.of(0L, 1L));
+        }
+
+        @Test
+        void failedBatchIsRetriedAsAWholeAndClaimedOnce() {
+            // given - the second batch fails on its first attempt
+            AtomicInteger secondBatchAttempts = new AtomicInteger();
+            batchHandler = offsets -> {
+                if (!offsets.contains(2L) || secondBatchAttempts.incrementAndGet() > 1) {
+                    return FutureUtils.emptyCompletedFuture();
+                }
+                // the member seeks back to the failed batch; the mock consumer needs its records again
+                redeliver(eventRecord(2), eventRecord(3));
+                return CompletableFuture.failedFuture(new IllegalStateException("first attempt fails"));
+            };
+            assignWithRecords(eventRecord(0), eventRecord(1), eventRecord(2), eventRecord(3));
+
+            // when
+            start(configuration().maxBatchSize(2));
+
+            // then - the progress before the failed batch is committed, and nothing within it
+            await().atMost(Duration.ofSeconds(5)).until(() -> consumer.commits.contains(4L));
+            assertThat(batchesOf(PARTITION)).containsExactly(List.of(0L, 1L), List.of(2L, 3L), List.of(2L, 3L));
+            assertThat(consumer.commits).containsExactly(2L, 4L);
+            assertThat(entitlementManager.claims()).extracting(RecordingEntitlementManager.Claim::count)
+                                                   .containsExactly(2, 2);
+        }
+
+        @Test
+        void failedBatchIsSkippedAsAWholeUnderTheSkipPolicy() {
+            // given
+            batchHandler = offsets -> {
+                if (!offsets.contains(0L)) {
+                    return FutureUtils.emptyCompletedFuture();
+                }
+                // the member seeks past the skipped batch; the mock consumer needs the records after it again
+                redeliver(eventRecord(2), eventRecord(3));
+                return CompletableFuture.failedFuture(new IllegalStateException("first batch fails"));
+            };
+            assignWithRecords(eventRecord(0), eventRecord(1), eventRecord(2), eventRecord(3));
+
+            // when
+            start(configuration().maxBatchSize(2).failedRecordPolicy(FailedRecordPolicy.SKIP));
+
+            // then
+            await().atMost(Duration.ofSeconds(5)).until(() -> consumer.commits.contains(4L));
+            assertThat(batchesOf(PARTITION)).containsExactly(List.of(0L, 1L), List.of(2L, 3L));
+            assertThat(consumer.commits).containsExactly(2L, 4L);
+        }
+
+        @Test
+        void recordThatTheUndecodableRecordPolicySkipsCountsTowardsTheBatchWithoutAnEvent() {
+            // given
+            assignWithRecords(eventRecord(0), malformedRecord(1), eventRecord(2), eventRecord(3));
+
+            // when
+            start(configuration().maxBatchSize(3));
+
+            // then
+            await().atMost(Duration.ofSeconds(5)).until(() -> consumer.commits.contains(4L));
+            assertThat(batchesOf(PARTITION)).containsExactly(List.of(0L, 2L), List.of(3L));
+        }
+
+        @Test
+        void recordThatTheUndecodableRecordPolicyRejectsEndsTheBatchBeforeIt() {
+            // given
+            assignWithRecords(eventRecord(0), eventRecord(1), malformedRecord(2), eventRecord(3));
+
+            // when
+            start(configuration().maxBatchSize(5).undecodableRecordPolicy(UndecodableRecordPolicy.FAIL));
+
+            // then - the records before it are processed and committed; nothing moves past it
+            await().atMost(Duration.ofSeconds(5)).until(() -> consumer.commits.contains(2L));
+            assertThat(testSubject.stoppedPartitions()).singleElement()
+                                                       .extracting(StoppedPartition::offset)
+                                                       .isEqualTo(2L);
+            assertThat(batchesOf(PARTITION)).containsExactly(List.of(0L, 1L));
+            assertThat(consumer.commits).containsExactly(2L);
         }
     }
 

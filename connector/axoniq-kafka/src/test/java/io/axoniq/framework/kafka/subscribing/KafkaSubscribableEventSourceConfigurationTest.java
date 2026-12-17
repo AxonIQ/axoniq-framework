@@ -73,6 +73,13 @@ class KafkaSubscribableEventSourceConfigurationTest {
     }
 
     @Test
+    void rejectsAMaxBatchSizeBelowOne() {
+        // when / then
+        assertThatThrownBy(() -> defaults.maxBatchSize(0))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("maxBatchSize");
+    }
+
+    @Test
     void rejectsAnInitialRetryBackoffAboveTheMaximum() {
         // when / then
         assertThatThrownBy(() -> defaults.retryBackoff(Duration.ofMinutes(1), Duration.ofSeconds(30)))

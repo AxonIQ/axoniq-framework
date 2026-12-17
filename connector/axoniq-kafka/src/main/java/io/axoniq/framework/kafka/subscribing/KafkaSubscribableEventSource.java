@@ -52,9 +52,11 @@ import java.util.function.BiFunction;
  * once its event has been processed. A crash before the commit processes the event again, so events are delivered at
  * least once. Axon's sequencing policies, segments, token stores and processor resets do not apply.
  * <p>
- * Every event is processed in a unit of work of its own, whose context carries the
- * {@link io.axoniq.framework.kafka.common.KafkaResources} of the record it came from. Failed events are dealt with by
- * the source itself, according to the configured {@link FailedRecordPolicy}. Events are processed on virtual threads,
+ * By default, every event is processed in a unit of work of its own, whose context carries the
+ * {@link io.axoniq.framework.kafka.common.KafkaResources} of the record it came from. To process the events of
+ * consecutive records of a partition together, in one unit of work, configure a
+ * {@link KafkaSubscribableEventSourceConfiguration#maxBatchSize(int) maximum batch size}. Failed events are dealt with
+ * by the source itself, according to the configured {@link FailedRecordPolicy}. Events are processed on virtual threads,
  * unless an executor is configured with
  * {@link KafkaSubscribableEventSourceConfiguration#executor(java.util.concurrent.Executor)}.
  * <p>
@@ -116,7 +118,7 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
      *
      * @param clientFactory     the factory creating the Kafka clients of this source
      * @param configuration     the settings of this source
-     * @param unitOfWorkFactory the factory of the unit of work each event is processed in
+     * @param unitOfWorkFactory the factory of the units of work events are processed in
      */
     public KafkaSubscribableEventSource(KafkaClientFactory clientFactory,
                                         KafkaSubscribableEventSourceConfiguration configuration,
@@ -130,7 +132,7 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
      *
      * @param clientFactory      the factory creating the Kafka clients of this source
      * @param configuration      the settings of this source
-     * @param unitOfWorkFactory  the factory of the unit of work each event is processed in
+     * @param unitOfWorkFactory  the factory of the units of work events are processed in
      * @param entitlementManager the entitlement manager consumed events are claimed against
      */
     KafkaSubscribableEventSource(KafkaClientFactory clientFactory,
@@ -417,6 +419,7 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
         descriptor.describeProperty("groupId", configuration.groupId());
         descriptor.describeProperty("codec", configuration.codec());
         descriptor.describeProperty("consumerCount", configuration.consumerCount());
+        descriptor.describeProperty("maxBatchSize", configuration.maxBatchSize());
         descriptor.describeProperty("failedRecordPolicy", configuration.failedRecordPolicy());
         descriptor.describeProperty("retryInitialBackoff", configuration.retryInitialBackoff());
         descriptor.describeProperty("retryMaxBackoff", configuration.retryMaxBackoff());
