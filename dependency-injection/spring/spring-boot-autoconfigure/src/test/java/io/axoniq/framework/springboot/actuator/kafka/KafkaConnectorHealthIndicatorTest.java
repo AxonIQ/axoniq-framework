@@ -5,12 +5,11 @@
  * use this file except in compliance with the Terms, available at
  * https://www.axoniq.io/legal/terms-of-service
  */
-package io.axoniq.framework.springboot.kafka;
+package io.axoniq.framework.springboot.actuator.kafka;
 
 import io.axoniq.framework.kafka.common.KafkaClientFactory;
 import io.axoniq.framework.kafka.configuration.KafkaConnectorStatus;
 import io.axoniq.framework.kafka.subscribing.KafkaSourceStatus;
-import io.axoniq.framework.springboot.actuator.kafka.KafkaConnectorHealthIndicator;
 import org.apache.kafka.clients.CommonClientConfigs;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.consumer.Consumer;
@@ -64,8 +63,8 @@ import static org.awaitility.Awaitility.await;
         "axon.kafka.subscribable-sources.shipments.group-id=shipping",
         "axon.kafka.subscribable-sources.unused.topics=parcels",
         "axon.kafka.subscribable-sources.unused.group-id=auditing",
-        "axon.eventhandling.processors[io.axoniq.framework.springboot.kafka].mode=subscribing",
-        "axon.eventhandling.processors[io.axoniq.framework.springboot.kafka].source=parcels",
+        "axon.eventhandling.processors[io.axoniq.framework.springboot.actuator.kafka].mode=subscribing",
+        "axon.eventhandling.processors[io.axoniq.framework.springboot.actuator.kafka].source=parcels",
         "axon.eventhandling.processors[shipping].mode=subscribing",
         "axon.eventhandling.processors[shipping].source=shipments"
 })

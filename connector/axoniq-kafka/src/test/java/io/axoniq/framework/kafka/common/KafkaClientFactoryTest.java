@@ -44,47 +44,68 @@ class KafkaClientFactoryTest {
                       .collect(Collectors.toSet());
     }
 
-    @Test
-    void rejectsASharedTransactionalIdentifier() {
-        // when / then - producers that share a transactional identifier fence each other off
-        assertThatThrownBy(() -> KafkaClientFactory.create(Map.of(
-                CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG, "localhost:1",
-                ProducerConfig.TRANSACTIONAL_ID_CONFIG, "shared"
-        ))).isInstanceOf(AxonConfigurationException.class).hasMessageContaining("transactional.id");
-    }
+    @Nested
+    class Create {
 
-    @Test
-    void rejectsASharedGroupInstanceIdentifier() {
-        // when / then - consumers that share a group instance identifier fence each other off
-        assertThatThrownBy(() -> KafkaClientFactory.create(Map.of(
-                CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG, "localhost:1",
-                ConsumerConfig.GROUP_INSTANCE_ID_CONFIG, "shared"
-        ))).isInstanceOf(AxonConfigurationException.class).hasMessageContaining("group.instance.id");
-    }
+        @Test
+        void rejectsASharedTransactionalIdentifier() {
+            // when / then - producers that share a transactional identifier fence each other off
+            assertThatThrownBy(() -> KafkaClientFactory.create(Map.of(
+                    CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG, "localhost:1",
+                    ProducerConfig.TRANSACTIONAL_ID_CONFIG, "shared"
+            ))).isInstanceOf(AxonConfigurationException.class).hasMessageContaining("transactional.id");
+        }
 
-    @Test
-    void producerUsesSharedConfiguration() {
-        // when
-        Producer<String, String> producer =
-                testSubject.createProducer(Map.of(), new StringSerializer(), new StringSerializer());
-
-        // then
-        try {
-            assertThat(clientIds(producer.metrics())).containsExactly("shared");
-        } finally {
-            // closed without waiting: nothing listens, so there is nothing to wait for
-            producer.close(Duration.ZERO);
+        @Test
+        void rejectsASharedGroupInstanceIdentifier() {
+            // when / then - consumers that share a group instance identifier fence each other off
+            assertThatThrownBy(() -> KafkaClientFactory.create(Map.of(
+                    CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG, "localhost:1",
+                    ConsumerConfig.GROUP_INSTANCE_ID_CONFIG, "shared"
+            ))).isInstanceOf(AxonConfigurationException.class).hasMessageContaining("group.instance.id");
         }
     }
 
-    @Test
-    void componentPropertiesTakePrecedenceOverSharedConfiguration() {
-        // when
-        try (Consumer<String, String> consumer = testSubject.createConsumer(
-                Map.of(CommonClientConfigs.CLIENT_ID_CONFIG, "specific"),
-                new StringDeserializer(), new StringDeserializer())) {
+    @Nested
+    class SharedConfiguration {
+
+        @Test
+        void producerUsesSharedConfiguration() {
+            // when
+            Producer<String, String> producer =
+                    testSubject.createProducer(Map.of(), new StringSerializer(), new StringSerializer());
+
             // then
-            assertThat(clientIds(consumer.metrics())).containsExactly("specific");
+            try {
+                assertThat(clientIds(producer.metrics())).containsExactly("shared");
+            } finally {
+                // closed without waiting: nothing listens, so there is nothing to wait for
+                producer.close(Duration.ZERO);
+            }
+        }
+
+        @Test
+        void componentPropertiesTakePrecedenceOverSharedConfiguration() {
+            // when
+            try (Consumer<String, String> consumer = testSubject.createConsumer(
+                    Map.of(CommonClientConfigs.CLIENT_ID_CONFIG, "specific"),
+                    new StringDeserializer(), new StringDeserializer())) {
+                // then
+                assertThat(clientIds(consumer.metrics())).containsExactly("specific");
+            }
+        }
+
+        @Test
+        void adminUsesSharedConfiguration() {
+            // when
+            Admin admin = testSubject.createAdmin(Map.of());
+
+            // then
+            try {
+                assertThat(clientIds(admin.metrics())).containsExactly("shared");
+            } finally {
+                admin.close(Duration.ZERO);
+            }
         }
     }
 
@@ -197,19 +218,6 @@ class KafkaClientFactoryTest {
             } finally {
                 admin.close(Duration.ZERO);
             }
-        }
-    }
-
-    @Test
-    void adminUsesSharedConfiguration() {
-        // when
-        Admin admin = testSubject.createAdmin(Map.of());
-
-        // then
-        try {
-            assertThat(clientIds(admin.metrics())).containsExactly("shared");
-        } finally {
-            admin.close(Duration.ZERO);
         }
     }
 }
