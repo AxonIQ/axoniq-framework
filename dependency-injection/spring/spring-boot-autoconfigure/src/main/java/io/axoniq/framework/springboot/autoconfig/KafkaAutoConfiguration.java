@@ -22,12 +22,12 @@ import org.apache.kafka.clients.CommonClientConfigs;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.axonframework.common.AxonConfigurationException;
 import org.axonframework.common.configuration.Configuration;
+import org.axonframework.extension.spring.SpringUtils;
 import org.axonframework.messaging.core.QualifiedName;
 import org.axonframework.messaging.eventhandling.EventSink;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.BeanFactoryAnnotationUtils;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
@@ -245,9 +245,7 @@ public class KafkaAutoConfiguration {
                                                   Class<?> type,
                                                   String qualifier) {
         List<String> matches = Arrays.stream(beanFactory.getBeanNamesForType(type, true, false))
-                                     .filter(bean -> BeanFactoryAnnotationUtils.isQualifierMatch(
-                                             qualifier::equals, bean, beanFactory
-                                     ))
+                                     .filter(bean -> SpringUtils.isQualifierMatch(bean, beanFactory, qualifier))
                                      .toList();
         if (matches.size() > 1) {
             throw new AxonConfigurationException("Several " + type.getSimpleName() + " beans are qualified with ["
