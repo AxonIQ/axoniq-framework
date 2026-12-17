@@ -54,7 +54,7 @@ Register no chain and the event store is left untouched.
 [#event_sources]
 === Event sources other than the event store
 
-Event processors can also read from sources other than the event store, such as the sources of the xref:connector:kafka.adoc[Kafka connector].
+Event processors can also read from sources other than the event store, such as the sources of the xref:connector:kafka/index.adoc[Kafka connector].
 The same enhancer decorates every component registered as a `StreamableEventSource` or `SubscribableEventSource` with the chain, so their events are transformed as they are read, just like those of the event store.
 Components registered as a more specific type are not decorated: the event store, for instance, already has its own decorator, and an event bus only carries events published by the application itself.
 

@@ -1,1 +1,1 @@
-*** xref:connector:kafka.adoc[[.advanced-framework]#Kafka#]
+*** xref:connector:kafka/index.adoc[[.advanced-framework]#Kafka#]

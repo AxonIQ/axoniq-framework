@@ -3,7 +3,7 @@
 :navtitle: Kafka Migration
 
 Axon Framework 4 applications connected to Kafka through the separate `extension-kafka`.
-Axoniq Framework ships that capability itself, as the `axoniq-kafka` module described in xref:connector:kafka.adoc[].
+Axoniq Framework ships that capability itself, as the `axoniq-kafka` module described in xref:connector:kafka/index.adoc[].
 The module keeps the two ways of consuming a topic, and changes how events get onto a topic: nothing is published unless the application publishes it explicitly.
 
 [#before-you-start]
@@ -74,7 +74,7 @@ Replace the automatic publishing by an event handler that publishes the events t
 The handler is the place to give events on the outside a shape of their own, so that the events your application sources its state from can evolve freely.
 The handling component obtains the Kafka sink by name: in Spring, inject an `EventSink` qualified with the sink's name (`@Qualifier("<sink>")`) into its constructor or a field; with the Configuration API, use `config.getComponent(EventSink.class, "<sink>")`.
 A `@Qualifier` on an `EventSink` parameter of an event handler method is not honored: such a parameter receives the application's own event sink.
-See xref:connector:kafka.adoc#publishing[Publishing events].
+See xref:connector:kafka/index.adoc#publishing[Publishing events].
 
 If an event genuinely is the contract with other systems, publish it as it is with `exposeEvents` on the `KafkaConnector`, or `axon.kafka.sinks.<sink>.expose-events` in Spring Boot.
 

@@ -69,4 +69,4 @@ Event transformation ships in the `axoniq-message-transformation` module:
 ----
 
 Once the module is on the classpath and an `EventTransformerChain` is registered, Axon Framework applies it automatically whenever events are read from the store.
-It also applies to the events of every other event source registered as a `StreamableEventSource` or `SubscribableEventSource`, such as the sources of the xref:connector:kafka.adoc[Kafka connector].
+It also applies to the events of every other event source registered as a `StreamableEventSource` or `SubscribableEventSource`, such as the sources of the xref:connector:kafka/index.adoc[Kafka connector].
