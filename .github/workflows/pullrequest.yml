@@ -117,12 +117,12 @@ jobs:
 
       # The regular build tests the connector against the default kafka-clients version only. Spring Boot 3
       # applications use the 3.9 line, so the connector's unit and integration tests also run against that one.
-      - name: Build the Kafka connector's upstream modules
-        run: ./mvnw -B -U -ntp -Dstyle.color=always install -DskipTests -Djacoco.skip=true -pl connector/axoniq-kafka -am
+      - name: Build the Kafka connector and its integration tests' upstream modules
+        run: ./mvnw -B -U -ntp -Dstyle.color=always install -DskipTests -Djacoco.skip=true -pl integrationtests/connector/kafka -am
 
       - name: Test the Kafka connector against kafka-clients 3.9
         run: |
-          ./mvnw -B -ntp -Dstyle.color=always verify -pl connector/axoniq-kafka \
+          ./mvnw -B -ntp -Dstyle.color=always verify -pl connector/axoniq-kafka,integrationtests/connector/kafka \
           -Pkafka-clients-3.9 -Pintegration-test -Djacoco.skip=true \
           -Dsurefire.rerunFailingTestsCount=5 -Dfailsafe.rerunFailingTestsCount=5
         env:

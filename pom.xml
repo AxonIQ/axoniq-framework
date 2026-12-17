@@ -239,6 +239,7 @@
                         <excludeArtifact>axoniq-integrationtests-support</excludeArtifact>
                         <excludeArtifact>axoniq-integrationtests-connector</excludeArtifact>
                         <excludeArtifact>axoniq-integrationtests-connector-axon-server</excludeArtifact>
+                        <excludeArtifact>axoniq-integrationtests-connector-kafka</excludeArtifact>
                         <excludeArtifact>axoniq-integrationtests-connector-spring-cloud</excludeArtifact>
                         <excludeArtifact>axoniq-integrationtests-conformance</excludeArtifact>
                         <excludeArtifact>axoniq-integrationtests-tracing</excludeArtifact>

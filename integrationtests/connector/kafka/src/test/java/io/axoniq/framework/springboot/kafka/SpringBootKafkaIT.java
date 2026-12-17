@@ -35,6 +35,8 @@ import org.axonframework.messaging.eventhandling.annotation.Event;
 import org.axonframework.messaging.eventhandling.annotation.EventHandler;
 import org.axonframework.messaging.eventhandling.conversion.DelegatingEventConverter;
 import org.axonframework.messaging.eventhandling.gateway.DefaultEventGateway;
+import org.axonframework.messaging.eventhandling.processing.streaming.token.store.TokenStore;
+import org.axonframework.messaging.eventhandling.processing.streaming.token.store.inmemory.InMemoryTokenStore;
 import org.axonframework.messaging.eventhandling.tracing.TracingEventSink;
 import org.axonframework.messaging.tracing.LoggingSpanFactory;
 import org.axonframework.messaging.tracing.SpanFactory;
@@ -158,6 +160,12 @@ class SpringBootKafkaIT {
         @Bean
         SpanFactory spanFactory() {
             return LoggingSpanFactory.INSTANCE;
+        }
+
+        // the streaming processor reading the Kafka source needs a token store; this application has no database
+        @Bean
+        TokenStore tokenStore() {
+            return new InMemoryTokenStore();
         }
     }
 

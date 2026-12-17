@@ -28,6 +28,7 @@
 
     <modules>
         <module>axon-server</module>
+        <module>kafka</module>
         <module>spring-cloud</module>
     </modules>
 </project>

@@ -86,25 +86,14 @@
             <version>${project.version}</version>
             <scope>test</scope>
         </dependency>
-        <dependency>
-            <groupId>org.testcontainers</groupId>
-            <artifactId>testcontainers</artifactId>
-            <version>${testcontainers.version}</version>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.testcontainers</groupId>
-            <artifactId>testcontainers-kafka</artifactId>
-            <version>${testcontainers.version}</version>
-            <scope>test</scope>
-        </dependency>
     </dependencies>
 
     <profiles>
         <profile>
             <!--
-                Builds and tests the module against the kafka-clients 3.9 line, which Spring Boot 3 applications use:
-                ./mvnw -Pkafka-clients-3.9 -Pintegration-test -pl connector/axoniq-kafka verify
+                Builds and tests the module against the kafka-clients 3.9 line, which Spring Boot 3 applications use.
+                Its integration tests live in integrationtests/connector/kafka, which has the same profile:
+                ./mvnw -Pkafka-clients-3.9 -Pintegration-test -pl connector/axoniq-kafka,integrationtests/connector/kafka verify
             -->
             <id>kafka-clients-3.9</id>
             <properties>
@@ -125,6 +114,13 @@
                         </manifestEntries>
                     </archive>
                 </configuration>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>test-jar</goal>
+                        </goals>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
     </build>
