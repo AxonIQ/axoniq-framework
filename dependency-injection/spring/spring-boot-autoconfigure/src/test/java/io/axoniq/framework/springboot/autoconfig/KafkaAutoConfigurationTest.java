@@ -504,10 +504,8 @@ class KafkaAutoConfigurationTest {
                             "axon.kafka.subscribable-sources.group.initial-position=latest",
                             "axon.kafka.subscribable-sources.group.retry-initial-backoff=1s",
                             "axon.kafka.subscribable-sources.group.retry-max-backoff=1m",
-                            "axon.kafka.subscribable-sources.group.dead-letter-topic-suffix=.failed",
                             "axon.kafka.subscribable-sources.group.poll-timeout=50ms",
-                            "axon.kafka.subscribable-sources.group.revocation-timeout=20s",
-                            "axon.kafka.subscribable-sources.group.producer-properties.acks=all"
+                            "axon.kafka.subscribable-sources.group.revocation-timeout=20s"
                     );
 
             // when
@@ -522,7 +520,6 @@ class KafkaAutoConfigurationTest {
                                   .containsEntry("initialPosition", InitialPosition.LATEST)
                                   .containsEntry("retryInitialBackoff", Duration.ofSeconds(1))
                                   .containsEntry("retryMaxBackoff", Duration.ofMinutes(1))
-                                  .containsEntry("deadLetterTopicSuffix", ".failed")
                                   .containsEntry("pollTimeout", Duration.ofMillis(50))
                                   .containsEntry("revocationTimeout", Duration.ofSeconds(20));
             });

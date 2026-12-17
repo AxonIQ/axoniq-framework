@@ -16,7 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Test class validating the {@link PartitionState}: the offset it marks for commit, which never passes a record that
- * was not processed, skipped or dead-lettered, and its batch, retry and stop transitions.
+ * was not processed or skipped, and its batch, retry and stop transitions.
  *
  * @author Allard Buijze
  */
@@ -62,7 +62,7 @@ class PartitionStateTest {
         }
 
         @Test
-        void commitsTheOffsetAfterASkippedOrDeadLetteredRecord() {
+        void commitsTheOffsetAfterASkippedRecord() {
             // given
             testSubject.retrying(4, false, FAILURE);
             testSubject.takePendingCommit();
@@ -123,19 +123,6 @@ class PartitionStateTest {
 
             // then
             assertThat(testSubject.takePendingCommit()).isEmpty();
-        }
-
-        @Test
-        void progressBeforeADeferredDeadLetterKeepsTheRetryStatus() {
-            // given
-            testSubject.retrying(4, false, FAILURE);
-
-            // when - records before the failed record at 6 were processed, its dead-letter write is deferred
-            testSubject.processedBefore(6);
-
-            // then
-            assertThat(testSubject.takePendingCommit()).hasValue(6);
-            assertThat(testSubject.stopped()).isNotNull();
         }
     }
 

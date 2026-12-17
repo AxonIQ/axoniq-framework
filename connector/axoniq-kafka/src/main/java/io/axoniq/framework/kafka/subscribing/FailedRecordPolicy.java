@@ -20,6 +20,9 @@ package io.axoniq.framework.kafka.subscribing;
  * <p>
  * Records that carry no event, or that cannot be deserialized or decoded, are not subject to this policy, but to the
  * {@link io.axoniq.framework.kafka.codec.UndecodableRecordPolicy}.
+ * <p>
+ * Failures that the event processor deals with itself, for example by putting the event in a dead-letter queue, do
+ * not reach this policy either.
  *
  * @author Allard Buijze
  * @since 5.5.0
@@ -36,12 +39,5 @@ public enum FailedRecordPolicy {
     /**
      * Logs a warning and continues with the next record. The failed event is not processed again.
      */
-    SKIP,
-
-    /**
-     * Publishes the original record to a dead-letter topic, named after the record's topic with the configured
-     * suffix, and continues with the next record. The dead-letter record carries headers describing the failure and
-     * the record's original position. When publishing to the dead-letter topic fails, the record is retried instead.
-     */
-    DEAD_LETTER_TOPIC
+    SKIP
 }

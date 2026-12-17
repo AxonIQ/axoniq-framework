@@ -493,8 +493,7 @@ public class KafkaProperties {
         private List<String> topics = new ArrayList<>();
 
         /**
-         * A regular expression matching the names of the topics to read. The source reads every matching topic,
-         * dead-letter topics included.
+         * A regular expression matching the names of the topics to read.
          */
         private @Nullable String topicPattern;
 
@@ -690,8 +689,7 @@ public class KafkaProperties {
         private List<String> topics = new ArrayList<>();
 
         /**
-         * A regular expression matching the names of the topics to read. The source leaves out the topics whose names
-         * end in its dead-letter topic suffix.
+         * A regular expression matching the names of the topics to read.
          */
         private @Nullable String topicPattern;
 
@@ -706,8 +704,8 @@ public class KafkaProperties {
         private int consumerCount = KafkaSubscribableEventSourceConfiguration.DEFAULT_CONSUMER_COUNT;
 
         /**
-         * What the source does with records whose event fails: {@code retry}, {@code skip} or
-         * {@code dead-letter-topic}. Defaults to {@code retry}.
+         * What the source does with records whose event fails: {@code retry} or {@code skip}. Defaults to
+         * {@code retry}.
          */
         private FailedRecordPolicy failedRecordPolicy =
                 KafkaSubscribableEventSourceConfiguration.DEFAULT_FAILED_RECORD_POLICY;
@@ -750,12 +748,6 @@ public class KafkaProperties {
         private Duration retryMaxBackoff = KafkaSubscribableEventSourceConfiguration.DEFAULT_RETRY_MAX_BACKOFF;
 
         /**
-         * The suffix appended to a topic's name to name its dead-letter topic. Defaults to {@code .DLT}.
-         */
-        private String deadLetterTopicSuffix =
-                KafkaSubscribableEventSourceConfiguration.DEFAULT_DEAD_LETTER_TOPIC_SUFFIX;
-
-        /**
          * How long the source waits for events in progress when Kafka takes partitions away, or when it stops.
          * Defaults to 10 seconds. Stopping takes at most this plus 15 seconds, so raising it beyond 15 seconds also
          * requires raising {@code spring.lifecycle.timeout-per-shutdown-phase}.
@@ -768,11 +760,6 @@ public class KafkaProperties {
          * suffixed with each consumer's index when {@code consumer-count} is above 1.
          */
         private Map<String, String> properties = new HashMap<>();
-
-        /**
-         * Settings of the producer that writes to dead-letter topics.
-         */
-        private Map<String, String> producerProperties = new HashMap<>();
 
         /**
          * Returns the topics to read.
@@ -973,24 +960,6 @@ public class KafkaProperties {
         }
 
         /**
-         * Returns the suffix that names dead-letter topics.
-         *
-         * @return the dead-letter topic suffix
-         */
-        public String getDeadLetterTopicSuffix() {
-            return deadLetterTopicSuffix;
-        }
-
-        /**
-         * Sets the suffix that names dead-letter topics.
-         *
-         * @param deadLetterTopicSuffix the suffix that names dead-letter topics
-         */
-        public void setDeadLetterTopicSuffix(String deadLetterTopicSuffix) {
-            this.deadLetterTopicSuffix = deadLetterTopicSuffix;
-        }
-
-        /**
          * Returns how long the source waits for events in progress when Kafka takes partitions away.
          *
          * @return the revocation timeout
@@ -1024,24 +993,6 @@ public class KafkaProperties {
          */
         public void setProperties(Map<String, String> properties) {
             this.properties = properties;
-        }
-
-        /**
-         * Returns the settings of the producer that writes to dead-letter topics.
-         *
-         * @return the dead-letter producer settings
-         */
-        public Map<String, String> getProducerProperties() {
-            return producerProperties;
-        }
-
-        /**
-         * Sets the settings of the producer that writes to dead-letter topics.
-         *
-         * @param producerProperties the settings of the producer that writes to dead-letter topics
-         */
-        public void setProducerProperties(Map<String, String> producerProperties) {
-            this.producerProperties = producerProperties;
         }
     }
 }

@@ -12,7 +12,6 @@ import io.axoniq.framework.kafka.codec.KafkaEventCodec;
 import io.axoniq.framework.kafka.codec.UndecodableRecordPolicy;
 import io.axoniq.framework.kafka.common.RetentionGapPolicy;
 import io.axoniq.framework.kafka.common.TopicSubscription;
-import org.apache.kafka.clients.producer.ProducerConfig;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Duration;
@@ -33,8 +32,6 @@ import static io.axoniq.framework.kafka.common.KafkaConnectorUtils.requirePositi
  *     <li>failed records are retried ({@link FailedRecordPolicy#RETRY}), with a delay growing from
  *     {@link #DEFAULT_RETRY_INITIAL_BACKOFF} to {@link #DEFAULT_RETRY_MAX_BACKOFF};</li>
  *     <li>records that carry no event are skipped with a warning ({@link UndecodableRecordPolicy#SKIP_AND_LOG});</li>
- *     <li>dead-letter topics are named after the original topic with the suffix
- *     {@value #DEFAULT_DEAD_LETTER_TOPIC_SUFFIX};</li>
  *     <li>a poll timeout of {@link #DEFAULT_POLL_TIMEOUT}, and a revocation timeout of
  *     {@link #DEFAULT_REVOCATION_TIMEOUT};</li>
  *     <li>a new consumer group starts at the earliest available records ({@link InitialPosition#EARLIEST});</li>
@@ -49,7 +46,7 @@ import static io.axoniq.framework.kafka.common.KafkaConnectorUtils.requirePositi
  *                                                          TopicSubscription.topics("parcels"),
  *                                                          "billing")
  *                                                  .consumerCount(4)
- *                                                  .failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC);
+ *                                                  .failedRecordPolicy(FailedRecordPolicy.SKIP);
  * }</pre>
  *
  * @author Allard Buijze
@@ -65,10 +62,6 @@ public final class KafkaSubscribableEventSourceConfiguration {
      * The default longest delay between retries of a failed record: 30 seconds.
      */
     public static final Duration DEFAULT_RETRY_MAX_BACKOFF = Duration.ofSeconds(30);
-    /**
-     * The default suffix of dead-letter topic names.
-     */
-    public static final String DEFAULT_DEAD_LETTER_TOPIC_SUFFIX = ".DLT";
     /**
      * The default poll timeout: 100 milliseconds.
      */
@@ -107,11 +100,9 @@ public final class KafkaSubscribableEventSourceConfiguration {
     private Duration retryInitialBackoff = DEFAULT_RETRY_INITIAL_BACKOFF;
     private Duration retryMaxBackoff = DEFAULT_RETRY_MAX_BACKOFF;
     private UndecodableRecordPolicy undecodableRecordPolicy = DEFAULT_UNDECODABLE_RECORD_POLICY;
-    private String deadLetterTopicSuffix = DEFAULT_DEAD_LETTER_TOPIC_SUFFIX;
     private Duration pollTimeout = DEFAULT_POLL_TIMEOUT;
     private Duration revocationTimeout = DEFAULT_REVOCATION_TIMEOUT;
     private Map<String, Object> consumerProperties = Map.of();
-    private Map<String, Object> producerProperties = Map.of();
     private RetentionGapPolicy retentionGapPolicy = DEFAULT_RETENTION_GAP_POLICY;
     private InitialPosition initialPosition = DEFAULT_INITIAL_POSITION;
     private @Nullable Executor executor;
@@ -247,23 +238,6 @@ public final class KafkaSubscribableEventSourceConfiguration {
     }
 
     /**
-     * Sets the suffix appended to a topic's name to name its dead-letter topic. Defaults to
-     * {@link #DEFAULT_DEAD_LETTER_TOPIC_SUFFIX}.
-     *
-     * @param deadLetterTopicSuffix the suffix appended to a topic's name to name its dead-letter topic
-     * @return the current instance, for fluent interfacing
-     * @throws IllegalArgumentException if the {@code deadLetterTopicSuffix} is empty
-     */
-    public KafkaSubscribableEventSourceConfiguration deadLetterTopicSuffix(String deadLetterTopicSuffix) {
-        Objects.requireNonNull(deadLetterTopicSuffix, "The deadLetterTopicSuffix must not be null.");
-        if (deadLetterTopicSuffix.isEmpty()) {
-            throw new IllegalArgumentException("The deadLetterTopicSuffix must not be empty.");
-        }
-        this.deadLetterTopicSuffix = deadLetterTopicSuffix;
-        return this;
-    }
-
-    /**
      * Sets the longest time a single poll of a consumer waits for records. Defaults to
      * {@link #DEFAULT_POLL_TIMEOUT}.
      *
@@ -322,36 +296,6 @@ public final class KafkaSubscribableEventSourceConfiguration {
     public KafkaSubscribableEventSourceConfiguration consumerProperties(Map<String, Object> consumerProperties) {
         this.consumerProperties = Map.copyOf(Objects.requireNonNull(consumerProperties,
                                                                     "The consumerProperties must not be null."));
-        return this;
-    }
-
-    /**
-     * Sets the settings of the producer that writes to dead-letter topics, which take precedence over those of the
-     * {@link io.axoniq.framework.kafka.common.KafkaClientFactory}.
-     * <p>
-     * Dead-letter records are written from the consumer's polling thread, one record between two polls. Writing one
-     * blocks that thread for at most the producer's {@code max.block.ms}, which is 10 seconds unless set here, plus 20
-     * seconds for the acknowledgement. Together with the {@link #revocationTimeout(Duration) revocation timeout},
-     * this must stay well below the consumer's {@code max.poll.interval.ms} (5 minutes by default).
-     * <p>
-     * A {@code max.block.ms} above the revocation timeout plus 10 seconds extends how long stopping may take; see
-     * {@link KafkaSubscribableEventSource#shutdown()}. The settings must not set {@code transactional.id}. Defaults to
-     * no producer settings besides those of the client factory.
-     *
-     * @param producerProperties the producer settings, using the property names of the {@code kafka-clients} library
-     * @return the current instance, for fluent interfacing
-     * @throws IllegalArgumentException if the {@code producerProperties} set {@code transactional.id}
-     */
-    public KafkaSubscribableEventSourceConfiguration producerProperties(Map<String, Object> producerProperties) {
-        Map<String, Object> copy = Map.copyOf(Objects.requireNonNull(producerProperties,
-                                                                     "The producerProperties must not be null."));
-        if (copy.containsKey(ProducerConfig.TRANSACTIONAL_ID_CONFIG)) {
-            throw new IllegalArgumentException(
-                    "The producerProperties must not set " + ProducerConfig.TRANSACTIONAL_ID_CONFIG + ": the producer "
-                            + "that writes to dead-letter topics is not transactional."
-            );
-        }
-        this.producerProperties = copy;
         return this;
     }
 
@@ -455,15 +399,6 @@ public final class KafkaSubscribableEventSourceConfiguration {
     }
 
     /**
-     * Returns the suffix appended to a topic's name to name its dead-letter topic.
-     *
-     * @return the dead-letter topic suffix
-     */
-    public String deadLetterTopicSuffix() {
-        return deadLetterTopicSuffix;
-    }
-
-    /**
      * Returns the longest time a single poll of a consumer waits for records.
      *
      * @return the poll timeout
@@ -488,15 +423,6 @@ public final class KafkaSubscribableEventSourceConfiguration {
      */
     public Map<String, Object> consumerProperties() {
         return consumerProperties;
-    }
-
-    /**
-     * Returns the settings of the producer that writes to dead-letter topics.
-     *
-     * @return the producer settings, as an unmodifiable map
-     */
-    public Map<String, Object> producerProperties() {
-        return producerProperties;
     }
 
     /**
@@ -537,11 +463,9 @@ public final class KafkaSubscribableEventSourceConfiguration {
                 + ", retryInitialBackoff=" + retryInitialBackoff
                 + ", retryMaxBackoff=" + retryMaxBackoff
                 + ", undecodableRecordPolicy=" + undecodableRecordPolicy
-                + ", deadLetterTopicSuffix=" + deadLetterTopicSuffix
                 + ", pollTimeout=" + pollTimeout
                 + ", revocationTimeout=" + revocationTimeout
                 + ", consumerProperties=" + consumerProperties.keySet()
-                + ", producerProperties=" + producerProperties.keySet()
                 + ", retentionGapPolicy=" + retentionGapPolicy
                 + ", initialPosition=" + initialPosition
                 + ", executor=" + executor + "}";

@@ -26,11 +26,7 @@ import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.MockConsumer;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.clients.consumer.OffsetResetStrategy;
-import org.apache.kafka.clients.producer.Callback;
-import org.apache.kafka.clients.producer.MockProducer;
-import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerRecord;
-import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.KafkaException;
 import org.apache.kafka.common.Node;
 import org.apache.kafka.common.PartitionInfo;
@@ -40,9 +36,6 @@ import org.apache.kafka.common.errors.FencedInstanceIdException;
 import org.apache.kafka.common.errors.SaslAuthenticationException;
 import org.apache.kafka.common.errors.TopicAuthorizationException;
 import org.apache.kafka.common.errors.WakeupException;
-import org.apache.kafka.common.record.TimestampType;
-import org.apache.kafka.common.serialization.ByteArraySerializer;
-import org.apache.kafka.common.serialization.StringSerializer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.Logger;
 import org.apache.logging.log4j.core.test.appender.ListAppender;
@@ -66,7 +59,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -76,7 +68,6 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -86,7 +77,6 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
-import static io.axoniq.framework.kafka.codec.CodecTestFixtures.header;
 import static org.assertj.core.api.Assertions.*;
 import static org.awaitility.Awaitility.await;
 
@@ -99,8 +89,6 @@ class GroupConsumerTest {
     private final DefaultKafkaEventCodec codec =
             CodecTestFixtures.defaultCodec();
     private final TestConsumer consumer = new TestConsumer();
-    private final MockProducer<String, byte[]> deadLetterProducer =
-            new MockProducer<>(true, null, new StringSerializer(), new ByteArraySerializer());
     private final RecordingEntitlementManager entitlementManager = new RecordingEntitlementManager();
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final TrackingExecutor processingExecutor = new TrackingExecutor(executor);
@@ -302,12 +290,6 @@ class GroupConsumerTest {
 
     private void start(KafkaSubscribableEventSourceConfiguration configuration,
                        Supplier<Consumer<String, byte[]>> consumers) {
-        start(configuration, consumers, () -> deadLetterProducer);
-    }
-
-    private void start(KafkaSubscribableEventSourceConfiguration configuration,
-                       Supplier<Consumer<String, byte[]>> consumers,
-                       Supplier<Producer<String, byte[]>> deadLetterProducers) {
         consumer.updateBeginningOffsets(Map.of(PARTITION, 0L, OTHER_PARTITION, 0L));
         testSubject = new GroupConsumer<>(
                 consumers,
@@ -329,7 +311,6 @@ class GroupConsumerTest {
                 },
                 UnitOfWorkTestUtils.SIMPLE_FACTORY,
                 processingExecutor,
-                new DeadLetterTopicWriter<>(deadLetterProducers, configuration.deadLetterTopicSuffix()),
                 entitlementManager
         );
         testSubject.start("group-consumer-test");
@@ -353,12 +334,6 @@ class GroupConsumerTest {
         ConsumerRecord<String, byte[]> malformed = eventRecord(offset);
         CodecTestFixtures.makeTimestampUnreadable(malformed.headers());
         return malformed;
-    }
-
-    private ConsumerRecord<String, byte[]> eventRecordAt(long offset, long timestamp) {
-        ConsumerRecord<String, byte[]> record = eventRecord(offset);
-        return new ConsumerRecord<>(TOPIC, PARTITION.partition(), offset, timestamp, TimestampType.CREATE_TIME, -1, -1,
-                                    record.key(), record.value(), record.headers(), Optional.empty());
     }
 
     private ConsumerRecord<String, byte[]> eventRecord(long offset) {
@@ -479,11 +454,11 @@ class GroupConsumerTest {
     class TopicPatterns {
 
         @Test
-        void patternSubscriptionLeavesOutTheDeadLetterTopics() {
-            // given - a pattern that also matches the dead-letter topics of the topics it matches
+        void patternSubscriptionSubscribesToEveryMatchingTopic() {
+            // given
             consumer.updatePartitions("orders.created", List.of(partitionInfo("orders.created")));
-            consumer.updatePartitions("orders.created.DLT", List.of(partitionInfo("orders.created.DLT")));
-            consumer.updatePartitions("orders.created.DLT.DLT", List.of(partitionInfo("orders.created.DLT.DLT")));
+            consumer.updatePartitions("orders.shipped", List.of(partitionInfo("orders.shipped")));
+            consumer.updatePartitions("invoices", List.of(partitionInfo("invoices")));
             KafkaSubscribableEventSourceConfiguration configuration =
                     KafkaSubscribableEventSourceConfiguration.create(codec,
                                                                      TopicSubscription.pattern(
@@ -496,28 +471,7 @@ class GroupConsumerTest {
 
             // then
             await().atMost(Duration.ofSeconds(5)).until(() -> !consumer.subscription().isEmpty());
-            assertThat(consumer.subscription()).containsExactly("orders.created");
-        }
-
-        @Test
-        void patternSubscriptionLeavesOutTheTopicsWithACustomDeadLetterSuffix() {
-            // given
-            consumer.updatePartitions("orders.created", List.of(partitionInfo("orders.created")));
-            consumer.updatePartitions("orders.created-failed", List.of(partitionInfo("orders.created-failed")));
-            KafkaSubscribableEventSourceConfiguration configuration =
-                    KafkaSubscribableEventSourceConfiguration.create(codec,
-                                                                     TopicSubscription.pattern(
-                                                                             Pattern.compile("orders.*")
-                                                                     ),
-                                                                     "billing")
-                                                             .deadLetterTopicSuffix("-failed");
-
-            // when
-            start(configuration);
-
-            // then
-            await().atMost(Duration.ofSeconds(5)).until(() -> !consumer.subscription().isEmpty());
-            assertThat(consumer.subscription()).containsExactly("orders.created");
+            assertThat(consumer.subscription()).containsExactlyInAnyOrder("orders.created", "orders.shipped");
         }
 
         private static PartitionInfo partitionInfo(String topic) {
@@ -1186,35 +1140,6 @@ class GroupConsumerTest {
         }
 
         @Test
-        void stopDuringADeadLetterWriteCommitsNoRecordThatWasNotProcessed() {
-            // given - partition 0 processes a batch of five records, the second of which is slow, while the polling
-            // thread waits for the dead-letter topic to acknowledge the failed record of partition 1
-            MockProducer<String, byte[]> deadLetters =
-                    new MockProducer<>(false, null, new StringSerializer(), new ByteArraySerializer());
-            CompletableFuture<Void> slowRecord = new CompletableFuture<>();
-            partitionHandler = (partition, offset) -> offset == 1 ? slowRecord : FutureUtils.emptyCompletedFuture();
-            failingPartition = OTHER_PARTITION.partition();
-            consumer.wakeUpOutsideOfPoll = true;
-            assignBatchOfFiveRecordsAndOneRecordOfTheOtherPartition();
-            start(configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC)
-                                 .revocationTimeout(Duration.ofSeconds(5)), () -> consumer, () -> deadLetters);
-            await().atMost(Duration.ofSeconds(5)).until(
-                    () -> deadLetters.history().size() == 1 && processedOf(PARTITION).contains(1L)
-            );
-            addRecordsAfterTheBatch();
-
-            // when - the slow record finishes after the stop request, before the dead-letter topic acknowledges
-            testSubject.requestStop();
-            slowRecord.complete(null);
-            await().atMost(Duration.ofSeconds(5)).until(processingExecutor::idle);
-            assertThat(deadLetters.completeNext()).isTrue();
-
-            // then
-            assertOnlyTheProcessedRecordsOfTheBatchAreCommitted();
-            assertThat(consumer.commitsByPartition.get(OTHER_PARTITION)).containsExactly(1L);
-        }
-
-        @Test
         void stopWhileThePollingThreadHandlesCompletedBatchesCommitsNoRecordThatWasNotProcessed() {
             // given - partition 0 processes a batch of five records, the second of which is slow
             CompletableFuture<Void> slowRecord = new CompletableFuture<>();
@@ -1303,28 +1228,6 @@ class GroupConsumerTest {
             assertThat(testSubject.awaitStop(Duration.ofSeconds(15))).isTrue();
             assertThat(Duration.ofNanos(System.nanoTime() - stopRequested)).isLessThan(Duration.ofMillis(4500));
             assertThat(consumer.commits).isEmpty();
-        }
-
-        @Test
-        void stopEndsTheWaitForADeadLetterAcknowledgementAtTheRevocationTimeout() {
-            // given - a dead-letter topic that never acknowledges
-            MockProducer<String, byte[]> deadLetters =
-                    new MockProducer<>(false, null, new StringSerializer(), new ByteArraySerializer());
-            handler = offset -> CompletableFuture.failedFuture(new IllegalStateException("failed"));
-            assignWithRecords(eventRecord(0), eventRecord(1));
-            start(configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC)
-                                 .revocationTimeout(Duration.ofSeconds(1)), () -> consumer, () -> deadLetters);
-            await().atMost(Duration.ofSeconds(5)).until(() -> deadLetters.history().size() == 1);
-            long stopRequested = System.nanoTime();
-
-            // when
-            testSubject.requestStop();
-
-            // then - the member stops well within the 20 seconds an acknowledgement may take, and leaves the failed
-            // record for the partition's next owner
-            assertThat(testSubject.awaitStop(Duration.ofSeconds(15))).isTrue();
-            assertThat(Duration.ofNanos(System.nanoTime() - stopRequested)).isLessThan(Duration.ofSeconds(5));
-            assertThat(consumer.commits).allMatch(offset -> offset == 0L);
         }
 
         private void assignBatchOfFiveRecordsAndOneRecordOfTheOtherPartition() {
@@ -1498,7 +1401,6 @@ class GroupConsumerTest {
             await().during(Duration.ofMillis(500)).atMost(Duration.ofSeconds(2))
                    .until(() -> processed.equals(List.of(0L)) && consumer.paused().contains(PARTITION));
             assertThat(consumer.commits).allMatch(offset -> offset <= 1L);
-            assertThat(deadLetterProducer.history()).isEmpty();
         }
 
         @Test
@@ -1531,9 +1433,9 @@ class GroupConsumerTest {
             assignWithRecords(eventRecord(0), eventRecord(1), eventRecord(2), eventRecord(3));
 
             // when
-            start(configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC));
+            start(configuration().failedRecordPolicy(FailedRecordPolicy.SKIP));
 
-            // then - the progress up to the rejected record is committed, and no processed record is dead-lettered
+            // then - the progress up to the rejected record is committed
             await().atMost(Duration.ofSeconds(5)).until(() -> consumer.commits.contains(rejected));
             assertThat(processed).containsExactlyElementsOf(List.of(0L, 1L, 2L, 3L).subList(0, (int) rejected));
 
@@ -1548,7 +1450,6 @@ class GroupConsumerTest {
             await().atMost(Duration.ofSeconds(5)).until(() -> consumer.commits.contains(4L));
             assertThat(processed).containsExactly(0L, 1L, 2L, 3L);
             assertThat(consumer.commits).containsExactly(rejected, 4L);
-            assertThat(deadLetterProducer.history()).isEmpty();
         }
 
         @Test
@@ -1571,187 +1472,6 @@ class GroupConsumerTest {
             await().atMost(Duration.ofSeconds(5)).until(() -> consumer.commits.contains(1L));
             assertThat(processed).containsExactly(0L, 0L);
             assertThat(entitlementManager.claims()).hasSize(1);
-        }
-
-        @Test
-        void recordIsRetriedWhenTheDeadLetterProducerIsRefused() {
-            // given - the source refuses dead-letter producers once it is stopping
-            handler = offset -> {
-                if (attempts.get(offset).get() > 1) {
-                    return FutureUtils.emptyCompletedFuture();
-                }
-                consumer.schedulePollTask(() -> consumer.addRecord(eventRecord(offset)));
-                return CompletableFuture.failedFuture(new IllegalStateException("first attempt fails"));
-            };
-            assignWithRecords(eventRecord(0));
-            Supplier<Producer<String, byte[]>> refused = () -> {
-                throw new IllegalStateException("The Kafka event source is stopping.");
-            };
-
-            // when
-            start(configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC), () -> consumer,
-                  refused);
-
-            // then - the record is not skipped: it is processed again, and only then committed
-            await().atMost(Duration.ofSeconds(5)).until(() -> consumer.commits.contains(1L));
-            assertThat(processed).containsExactly(0L, 0L);
-            assertThat(consumer.commits).allMatch(offset -> offset <= 1L);
-        }
-
-        @Test
-        void recordIsRetriedWithoutCommittingPastItWhenSendingToTheDeadLetterTopicFails() {
-            // given - a dead-letter producer that only completes sends when told to, and a handler that fails once
-            MockProducer<String, byte[]> deadLetters =
-                    new MockProducer<>(false, null, new StringSerializer(), new ByteArraySerializer());
-            CompletableFuture<Void> retry = new CompletableFuture<>();
-            handler = offset -> {
-                if (attempts.get(offset).get() > 1) {
-                    return retry;
-                }
-                consumer.schedulePollTask(() -> consumer.addRecord(eventRecord(offset)));
-                return CompletableFuture.failedFuture(new IllegalStateException("first attempt fails"));
-            };
-            assignWithRecords(eventRecord(0));
-            start(configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC), () -> consumer,
-                  () -> deadLetters);
-            await().atMost(Duration.ofSeconds(5)).until(() -> deadLetters.history().size() == 1);
-
-            // when
-            assertThat(deadLetters.errorNext(new KafkaException("dead-letter topic unavailable"))).isTrue();
-
-            // then - the record is processed again, and nothing is committed past it in the meantime
-            await().atMost(Duration.ofSeconds(5)).until(() -> processed.equals(List.of(0L, 0L)));
-            assertThat(consumer.commits).allMatch(offset -> offset <= 0L);
-
-            // when
-            retry.complete(null);
-
-            // then
-            await().atMost(Duration.ofSeconds(5)).until(() -> consumer.commits.contains(1L));
-            assertThat(deadLetters.history()).hasSize(1);
-            assertThat(processed).containsExactly(0L, 0L);
-        }
-
-        @Test
-        void writesAtMostOneDeadLetterRecordBetweenTwoPolls() {
-            // given - the records of two partitions fail at the same time
-            List<Integer> pollsAtSend = new CopyOnWriteArrayList<>();
-            MockProducer<String, byte[]> deadLetters =
-                    new MockProducer<>(true, null, new StringSerializer(), new ByteArraySerializer()) {
-                        @Override
-                        public synchronized Future<RecordMetadata> send(ProducerRecord<String, byte[]> record,
-                                                                        Callback callback) {
-                            pollsAtSend.add(consumer.polls.get());
-                            return super.send(record, callback);
-                        }
-                    };
-            CompletableFuture<Void> failing = new CompletableFuture<>();
-            // wake-ups from other threads must not wait for the consumer's lock, which the held poll keeps
-            consumer.wakeUpOutsideOfPoll = true;
-            handler = offset -> failing.thenCompose(
-                    done -> CompletableFuture.failedFuture(new IllegalStateException("failed"))
-            );
-            consumer.schedulePollTask(() -> {
-                consumer.rebalance(List.of(PARTITION, OTHER_PARTITION));
-                consumer.addRecord(eventRecord(PARTITION, 0));
-                consumer.addRecord(eventRecord(OTHER_PARTITION, 0));
-            });
-            start(configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC), () -> consumer,
-                  () -> deadLetters);
-            await().atMost(Duration.ofSeconds(5)).until(() -> processed.size() == 2);
-
-            // when - both batches complete while the polling thread is held in poll, before it handles them
-            consumer.schedulePollTask(() -> {
-                failing.complete(null);
-                await().atMost(Duration.ofSeconds(5)).until(processingExecutor::idle);
-            });
-
-            // then
-            await().atMost(Duration.ofSeconds(5)).until(() -> pollsAtSend.size() == 2);
-            assertThat(pollsAtSend.get(1)).isGreaterThan(pollsAtSend.get(0));
-            await().atMost(Duration.ofSeconds(5)).until(
-                    () -> consumer.commitsByPartition.getOrDefault(PARTITION, List.of()).contains(1L)
-                            && consumer.commitsByPartition.getOrDefault(OTHER_PARTITION, List.of()).contains(1L)
-            );
-        }
-
-        @Test
-        void deadLetterRecordKeepsTheTimestampOfTheOriginalRecord() {
-            // given
-            handler = offset -> CompletableFuture.failedFuture(new IllegalStateException("failed"));
-            assignWithRecords(eventRecordAt(0, 1_234L));
-
-            // when
-            start(configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC));
-
-            // then
-            await().atMost(Duration.ofSeconds(5)).until(() -> consumer.commits.contains(1L));
-            assertThat(deadLetterProducer.history()).singleElement()
-                                                    .extracting(ProducerRecord::timestamp)
-                                                    .isEqualTo(1_234L);
-        }
-
-        @Test
-        void deadLetterRecordOfARecordWithoutTimestampGetsTheTimeOfWriting() {
-            // given
-            handler = offset -> CompletableFuture.failedFuture(new IllegalStateException("failed"));
-            assignWithRecords(eventRecordAt(0, ConsumerRecord.NO_TIMESTAMP));
-
-            // when
-            start(configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC));
-
-            // then - a record without timestamp leaves it to the producer to set one
-            await().atMost(Duration.ofSeconds(5)).until(() -> consumer.commits.contains(1L));
-            assertThat(deadLetterProducer.history()).singleElement()
-                                                    .extracting(ProducerRecord::timestamp)
-                                                    .isNull();
-        }
-
-        @Test
-        void deadLetterRecordCarriesTheOriginalRecordAndItsPosition() {
-            // given
-            handler = offset -> CompletableFuture.failedFuture(new IllegalStateException("failed"));
-            ConsumerRecord<String, byte[]> original = eventRecord(0);
-            ConsumerRecord<String, byte[]> keyed = new ConsumerRecord<>(
-                    TOPIC, PARTITION.partition(), 0, original.timestamp(), TimestampType.CREATE_TIME, -1, -1,
-                    "parcel-key", original.value(), original.headers(), Optional.empty()
-            );
-            assignWithRecords(keyed);
-
-            // when
-            start(configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC));
-
-            // then
-            await().atMost(Duration.ofSeconds(5)).until(() -> consumer.commits.contains(1L));
-            assertThat(deadLetterProducer.history()).singleElement().satisfies(deadLetter -> {
-                assertThat(deadLetter.key()).isEqualTo("parcel-key");
-                assertThat(deadLetter.value()).isEqualTo(original.value());
-                assertThat(header(deadLetter.headers(), DefaultKafkaEventCodec.TYPE_HEADER))
-                        .isEqualTo(header(original.headers(), DefaultKafkaEventCodec.TYPE_HEADER));
-                assertThat(header(deadLetter.headers(), DeadLetterHeaders.ORIGINAL_TOPIC)).isEqualTo(TOPIC);
-                assertThat(header(deadLetter.headers(), DeadLetterHeaders.ORIGINAL_PARTITION)).isEqualTo("0");
-                assertThat(header(deadLetter.headers(), DeadLetterHeaders.ORIGINAL_OFFSET)).isEqualTo("0");
-                assertThat(header(deadLetter.headers(), DeadLetterHeaders.EXCEPTION_MESSAGE))
-                        .isEqualTo("failed");
-            });
-        }
-
-        @Test
-        void deadLetterRecordOmitsAMissingExceptionMessage() {
-            // given
-            handler = offset -> CompletableFuture.failedFuture(new IllegalStateException());
-            assignWithRecords(eventRecord(0));
-
-            // when
-            start(configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC));
-
-            // then
-            await().atMost(Duration.ofSeconds(5)).until(() -> consumer.commits.contains(1L));
-            assertThat(deadLetterProducer.history()).singleElement().satisfies(deadLetter -> {
-                assertThat(deadLetter.topic()).isEqualTo(TOPIC + ".DLT");
-                assertThat(deadLetter.headers().lastHeader(DeadLetterHeaders.EXCEPTION_CLASS)).isNotNull();
-                assertThat(deadLetter.headers().lastHeader(DeadLetterHeaders.EXCEPTION_MESSAGE)).isNull();
-            });
         }
     }
 }

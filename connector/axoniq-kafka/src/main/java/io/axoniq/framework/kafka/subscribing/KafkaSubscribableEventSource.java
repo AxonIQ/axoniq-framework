@@ -12,7 +12,6 @@ import io.axoniq.framework.kafka.codec.KafkaEventCodec;
 import io.axoniq.framework.kafka.common.ConsumerSettings;
 import io.axoniq.framework.kafka.common.KafkaAxoniqAddon;
 import io.axoniq.framework.kafka.common.KafkaClientFactory;
-import io.axoniq.framework.kafka.common.TopicSubscription;
 import io.axoniq.license.entitlement.EntitlementManager;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.common.serialization.StringDeserializer;
@@ -40,7 +39,6 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.BiFunction;
-import java.util.regex.Pattern;
 
 /**
  * A {@link SubscribableEventSource} that consumes events from Kafka topics in a consumer group, for use by a
@@ -58,9 +56,6 @@ import java.util.regex.Pattern;
  * the source itself, according to the configured {@link FailedRecordPolicy}. Events are processed on virtual threads,
  * unless an executor is configured with
  * {@link KafkaSubscribableEventSourceConfiguration#executor(java.util.concurrent.Executor)}.
- * <p>
- * A topic pattern never matches the source's own dead-letter topics; see
- * {@link io.axoniq.framework.kafka.common.TopicSubscription#pattern(java.util.regex.Pattern)}.
  * <p>
  * A source belongs to one subscriber: messages flow only while that subscriber is subscribed, and the consumer
  * group's progress is that subscriber's progress. A second subscriber is rejected with an
@@ -153,24 +148,6 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
         ConsumerSettings.warnAboutIgnoredGroupSettings(configuration.consumerProperties(),
                                                        configuration.groupId(),
                                                        logger);
-        if (configuration.subscription() instanceof TopicSubscription.TopicPattern(Pattern pattern)
-                && endsInSuffix(pattern.pattern(), configuration.deadLetterTopicSuffix())) {
-            logger.warn("The topic pattern [{}] of the Kafka source for consumer group [{}] only matches topics whose "
-                                + "names end in the dead-letter topic suffix [{}], which the source leaves out, so it "
-                                + "consumes nothing. To consume dead-letter topics, give the source a different "
-                                + "dead-letter topic suffix.",
-                        pattern.pattern(), configuration.groupId(), configuration.deadLetterTopicSuffix());
-        }
-    }
-
-    /**
-     * Returns whether the given regular expression ends in the given literal {@code suffix}, as written plainly, with
-     * its special characters escaped, or quoted, optionally followed by an end anchor.
-     */
-    private static boolean endsInSuffix(String regex, String suffix) {
-        String expression = regex.endsWith("$") ? regex.substring(0, regex.length() - 1) : regex;
-        String escaped = suffix.replaceAll("[\\\\.\\[\\]{}()<>*+\\-=!?^$|]", "\\\\$0");
-        return expression.endsWith(escaped) || expression.endsWith(Pattern.quote(suffix));
     }
 
     /**
@@ -231,8 +208,7 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
      * finish; their offsets are committed when they do. Events that do not finish in time are delivered again to the
      * next owner of their partition.
      * <p>
-     * Stopping takes at most the revocation timeout plus 15 seconds, provided the dead-letter producer's
-     * {@code max.block.ms} (10 seconds by default) does not exceed the revocation timeout plus 10 seconds. Give the
+     * Stopping takes at most the revocation timeout plus 15 seconds. Give the
      * {@link org.axonframework.common.lifecycle.Phase#INBOUND_EVENT_CONNECTORS} phase at least that long: in Spring
      * Boot with {@code spring.lifecycle.timeout-per-shutdown-phase} (30 seconds by default), and otherwise with
      * {@link org.axonframework.common.configuration.LifecycleRegistry#registerLifecyclePhaseTimeout(long,
@@ -273,7 +249,7 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
         try {
             starting.start(Objects.requireNonNull(subscriber));
         } catch (RuntimeException | Error e) {
-            // Leaves nothing running: stops the consumers started so far, and closes the executor and writer.
+            // Leaves nothing running: stops the consumers started so far, and closes the executor.
             try {
                 stopped = CompletableFuture.allOf(stopped, starting.stop());
             } catch (RuntimeException | Error stopFailure) {
@@ -308,8 +284,8 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
     }
 
     /**
-     * The consumers started for one subscription, with the executor that processes their records and the writer of
-     * their dead-letter records. An executor the application provides is not shut down.
+     * The consumers started for one subscription, with the executor that processes their records. An executor the
+     * application provides is not shut down.
      */
     private final class Members<V> {
 
@@ -318,18 +294,13 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
         private final Executor executor;
         // The executor the source creates itself when the application provides none; the source shuts it down.
         private final @Nullable ExecutorService ownedExecutor;
-        private final DeadLetterTopicWriter<V> deadLetterTopicWriter;
 
         /**
-         * Creates the writer of the dead-letter records and, when the application provides none, the executor that
-         * processes the records. Consumers are created and started by {@link #start(BiFunction)}.
+         * Creates, when the application provides none, the executor that processes the records. Consumers are created
+         * and started by {@link #start(BiFunction)}.
          */
         private Members(KafkaEventCodec<V> codec) {
             this.codec = codec;
-            this.deadLetterTopicWriter = DeadLetterTopicWriter.create(clientFactory,
-                                                                      configuration.producerProperties(),
-                                                                      codec.valueSerde().serializer(),
-                                                                      configuration.deadLetterTopicSuffix());
             Executor configured = configuration.executor();
             this.ownedExecutor = configured == null ? Executors.newVirtualThreadPerTaskExecutor() : null;
             this.executor = configured == null ? ownedExecutor : configured;
@@ -357,7 +328,6 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
                         subscriber,
                         unitOfWorkFactory,
                         executor,
-                        deadLetterTopicWriter,
                         entitlementManager
                 );
                 member.failure().whenComplete((result, error) -> {
@@ -397,7 +367,7 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
 
         private CompletableFuture<Void> stop() {
             members.forEach(GroupConsumer::requestStop);
-            Duration timeout = ShutdownBudget.stopTimeout(configuration.revocationTimeout());
+            Duration timeout = GroupConsumer.stopTimeout(configuration.revocationTimeout());
             long deadline = System.nanoTime() + timeout.toNanos();
             return CompletableFuture.runAsync(() -> {
                 for (GroupConsumer<V> member : members) {
@@ -409,8 +379,6 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
                 if (ownedExecutor != null) {
                     ownedExecutor.shutdown();
                 }
-                // Within what is left of the members' stop timeout.
-                deadLetterTopicWriter.close(remainingUntil(deadline, ShutdownBudget.DEAD_LETTER_CLOSE_TIMEOUT));
             }, Thread.ofVirtual().name("KafkaSubscribableEventSource-stop-" + configuration.groupId())::start);
         }
 
@@ -435,7 +403,6 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
         descriptor.describeProperty("undecodableRecordPolicy", configuration.undecodableRecordPolicy());
         descriptor.describeProperty("retentionGapPolicy", configuration.retentionGapPolicy());
         descriptor.describeProperty("initialPosition", configuration.initialPosition());
-        descriptor.describeProperty("deadLetterTopicSuffix", configuration.deadLetterTopicSuffix());
         descriptor.describeProperty("pollTimeout", configuration.pollTimeout());
         descriptor.describeProperty("revocationTimeout", configuration.revocationTimeout());
         Executor executor = configuration.executor();

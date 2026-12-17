@@ -58,17 +58,6 @@ final class StopSignal {
     }
 
     /**
-     * Returns the time left until the stop deadline, at most the given {@code cap}. Before the stop is requested, this
-     * is the {@code cap} itself.
-     *
-     * @param cap the longest time to return
-     * @return the time left, between zero and the given {@code cap}
-     */
-    Duration remaining(Duration cap) {
-        return remainingUntil(0, cap);
-    }
-
-    /**
      * Returns the time left of the given {@code extension} of the stop deadline: the time until the stop deadline plus
      * the {@code extension}, at most the {@code extension}. Before the stop is requested, this is the
      * {@code extension} itself.

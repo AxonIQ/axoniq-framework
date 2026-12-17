@@ -50,8 +50,7 @@ public final class StoppedPartition {
 
         /**
          * Processing the event of the record at the offset failed, and the {@link FailedRecordPolicy#RETRY} policy
-         * retries it, for as long as it fails. Also reported under the {@link FailedRecordPolicy#DEAD_LETTER_TOPIC}
-         * policy while writing the record to its dead-letter topic fails.
+         * retries it, for as long as it fails.
          */
         RETRYING
     }

@@ -10,11 +10,9 @@ package io.axoniq.framework.kafka.subscribing;
 
 import io.axoniq.framework.kafka.codec.CodecTestFixtures;
 import io.axoniq.framework.kafka.common.TopicSubscription;
-import org.apache.kafka.clients.producer.ProducerConfig;
 import org.junit.jupiter.api.*;
 
 import java.time.Duration;
-import java.util.Map;
 
 import static org.assertj.core.api.Assertions.*;
 
@@ -45,12 +43,8 @@ class KafkaSubscribableEventSourceConfigurationTest {
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("initialPosition");
         assertThatThrownBy(() -> defaults.retentionGapPolicy(null))
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("retentionGapPolicy");
-        assertThatThrownBy(() -> defaults.deadLetterTopicSuffix(null))
-                .isInstanceOf(NullPointerException.class).hasMessageContaining("deadLetterTopicSuffix");
         assertThatThrownBy(() -> defaults.consumerProperties(null))
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("consumerProperties");
-        assertThatThrownBy(() -> defaults.producerProperties(null))
-                .isInstanceOf(NullPointerException.class).hasMessageContaining("producerProperties");
     }
 
     @Test
@@ -66,21 +60,6 @@ class KafkaSubscribableEventSourceConfigurationTest {
         // when / then
         assertThatThrownBy(() -> defaults.consumerCount(0))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("consumerCount");
-    }
-
-    @Test
-    void rejectsAnEmptyDeadLetterTopicSuffix() {
-        // when / then
-        assertThatThrownBy(() -> defaults.deadLetterTopicSuffix(""))
-                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("deadLetterTopicSuffix");
-    }
-
-    @Test
-    void rejectsATransactionalIdentifierForTheDeadLetterProducer() {
-        // when / then
-        assertThatThrownBy(() -> defaults.producerProperties(
-                Map.of(ProducerConfig.TRANSACTIONAL_ID_CONFIG, "billing-dlt")
-        )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("transactional.id");
     }
 
     @Test

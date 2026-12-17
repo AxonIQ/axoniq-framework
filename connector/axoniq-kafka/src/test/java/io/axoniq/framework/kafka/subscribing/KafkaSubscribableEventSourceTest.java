@@ -23,7 +23,6 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.MockConsumer;
 import org.apache.kafka.clients.consumer.OffsetOutOfRangeException;
 import org.apache.kafka.clients.producer.Producer;
-import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.KafkaException;
 import org.apache.kafka.common.TopicPartition;
@@ -53,7 +52,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
-import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.awaitility.Awaitility.await;
@@ -436,103 +434,6 @@ class KafkaSubscribableEventSourceTest {
     }
 
     @Nested
-    class DeadLetters {
-
-        private static final TopicPartition PARTITION = new TopicPartition("parcels", 0);
-
-        private void deliverOneEvent() {
-            DefaultKafkaEventCodec codec = CodecTestFixtures.defaultCodec();
-            ConsumerRecord<String, byte[]> record = ConsumedRecords.consumed(
-                    codec.encode(EventTestUtils.asEventMessage("parcel dispatched"), "parcels", "p-1", null), 0, 0
-            );
-            clientFactory.prepareConsumers(created -> {
-                @SuppressWarnings("unchecked")
-                MockConsumer<String, byte[]> consumer = (MockConsumer<String, byte[]>) created;
-                consumer.updateBeginningOffsets(Map.of(PARTITION, 0L));
-                consumer.schedulePollTask(() -> {
-                    consumer.rebalance(List.of(PARTITION));
-                    consumer.addRecord(record);
-                });
-            });
-        }
-
-        private void subscribeFailingAndStart() {
-            testSubject.subscribe((events, context) -> CompletableFuture.failedFuture(
-                    new IllegalStateException("handler failed")
-            ));
-            testSubject.start();
-        }
-
-        @Test
-        void deadLetterProducerBlocksTheSendingThreadForTenSecondsAtMostByDefault() {
-            // given
-            deliverOneEvent();
-            testSubject = source(configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC));
-
-            // when
-            subscribeFailingAndStart();
-
-            // then
-            await().atMost(Duration.ofSeconds(5)).until(() -> !clientFactory.producerProperties().isEmpty());
-            assertThat(clientFactory.producerProperties().getFirst())
-                    .containsEntry(ProducerConfig.MAX_BLOCK_MS_CONFIG, 10_000);
-        }
-
-        @Test
-        void deadLetterProducerIsCreatedForAClientNameOfItsOwn() {
-            // given
-            deliverOneEvent();
-            testSubject = source(configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC));
-
-            // when
-            subscribeFailingAndStart();
-
-            // then
-            await().atMost(Duration.ofSeconds(5)).until(() -> !clientFactory.producerProperties().isEmpty());
-            assertThat(clientFactory.producerClientNames()).containsExactly("dlt");
-        }
-
-        @Test
-        void deadLetterProducerUsesTheConfiguredSettingsAndSuffix() {
-            // given
-            deliverOneEvent();
-            testSubject = source(configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC)
-                                              .deadLetterTopicSuffix(".failed")
-                                              .producerProperties(Map.of(ProducerConfig.MAX_BLOCK_MS_CONFIG, 500,
-                                                                             ProducerConfig.ACKS_CONFIG, "all")));
-
-            // when
-            subscribeFailingAndStart();
-
-            // then
-            await().atMost(Duration.ofSeconds(5)).until(
-                    () -> !clientFactory.producers().isEmpty()
-                            && !clientFactory.producers().getFirst().history().isEmpty()
-            );
-            assertThat(clientFactory.producerProperties().getFirst())
-                    .containsEntry(ProducerConfig.MAX_BLOCK_MS_CONFIG, 500)
-                    .containsEntry(ProducerConfig.ACKS_CONFIG, "all");
-            assertThat(clientFactory.producers().getFirst().history())
-                    .first().extracting(ProducerRecord::topic).isEqualTo("parcels.failed");
-        }
-
-        @Test
-        void deadLetterProducerIsClosedAtShutdown() {
-            // given
-            deliverOneEvent();
-            testSubject = source(configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC));
-            subscribeFailingAndStart();
-            await().atMost(Duration.ofSeconds(5)).until(() -> !clientFactory.producers().isEmpty());
-
-            // when
-            testSubject.shutdown().orTimeout(30, TimeUnit.SECONDS).join();
-
-            // then
-            assertThat(clientFactory.producers().getFirst().closed()).isTrue();
-        }
-    }
-
-    @Nested
     class Processing {
 
         @Test
@@ -613,31 +514,6 @@ class KafkaSubscribableEventSourceTest {
             // then
             assertThat(warnings()).anyMatch(message -> message.contains("group.id [other]"))
                                   .anyMatch(message -> message.contains("enable.auto.commit=true"));
-        }
-
-        @Test
-        void warnsAboutAPatternThatOnlyMatchesDeadLetterTopics() {
-            // when
-            source(KafkaSubscribableEventSourceConfiguration.create(
-                    CodecTestFixtures.defaultCodec(),
-                    TopicSubscription.pattern(Pattern.compile("orders\\..*\\.DLT")),
-                    "reprocessing"
-            ));
-
-            // then
-            assertThat(warnings()).anyMatch(message -> message.contains("dead-letter topic suffix [.DLT]"));
-        }
-
-        @Test
-        void doesNotWarnAboutAPatternThatAlsoMatchesOtherTopics() {
-            // when
-            source(KafkaSubscribableEventSourceConfiguration.create(
-                    CodecTestFixtures.defaultCodec(), TopicSubscription.pattern(Pattern.compile("orders\\..*")),
-                    "billing"
-            ));
-
-            // then
-            assertThat(warnings()).isEmpty();
         }
     }
 

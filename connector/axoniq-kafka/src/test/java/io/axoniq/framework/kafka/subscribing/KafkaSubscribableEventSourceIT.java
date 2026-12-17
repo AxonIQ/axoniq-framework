@@ -17,7 +17,6 @@ import io.axoniq.framework.kafka.common.TopicSubscription;
 import io.axoniq.framework.kafka.utils.KafkaTestBroker;
 import org.apache.kafka.clients.CommonClientConfigs;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
-import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerConfig;
@@ -47,7 +46,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
-import static io.axoniq.framework.kafka.codec.CodecTestFixtures.header;
 import static org.assertj.core.api.Assertions.*;
 import static org.awaitility.Awaitility.await;
 
@@ -313,36 +311,6 @@ class KafkaSubscribableEventSourceIT {
             // then
             await().atMost(Duration.ofSeconds(30)).until(() -> recorder.handled.size() == 2);
             assertThat(recorder.handled).containsExactly("skip-0", "skip-2");
-            await().atMost(Duration.ofSeconds(30)).until(() -> totalCommitted() == 3);
-        }
-
-        @Test
-        void deadLetterTopicPolicyMovesTheRecordAndContinues() {
-            // given
-            String deadLetterTopic = KafkaTestBroker.createTopic(topic + ".DLT", 1);
-            Recorder recorder = new Recorder();
-            recorder.action = event -> {
-                if (event.sequence() == 1) {
-                    throw new IllegalStateException("poison");
-                }
-            };
-            start(recorder, configuration().failedRecordPolicy(FailedRecordPolicy.DEAD_LETTER_TOPIC));
-
-            // when
-            publish("dlt", 3);
-
-            // then
-            await().atMost(Duration.ofSeconds(30)).until(() -> recorder.handled.size() == 2);
-            assertThat(recorder.handled).containsExactly("dlt-0", "dlt-2");
-            List<ConsumerRecord<String, byte[]>> deadLetters =
-                    KafkaTestBroker.readAll(deadLetterTopic, "read_uncommitted", Duration.ofSeconds(2));
-            assertThat(deadLetters).singleElement().satisfies(record -> {
-                assertThat(header(record.headers(), DeadLetterHeaders.EXCEPTION_MESSAGE)).isEqualTo("poison");
-                assertThat(header(record.headers(), DeadLetterHeaders.ORIGINAL_TOPIC)).isEqualTo(topic);
-                assertThat(header(record.headers(), DeadLetterHeaders.ORIGINAL_OFFSET)).isEqualTo("1");
-                assertThat(codec.decode(record).orElseThrow().event().payloadAs(ParcelDispatched.class))
-                        .isEqualTo(new ParcelDispatched("dlt", 1));
-            });
             await().atMost(Duration.ofSeconds(30)).until(() -> totalCommitted() == 3);
         }
 

@@ -47,7 +47,7 @@ public class KafkaConfig {
                                                   (config, source) -> source
                                                           .consumerCount(4)
                                                           .failedRecordPolicy(
-                                                                  FailedRecordPolicy.DEAD_LETTER_TOPIC
+                                                                  FailedRecordPolicy.SKIP
                                                           ));
         // end::connector[]
 

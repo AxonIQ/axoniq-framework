@@ -46,7 +46,7 @@ import java.util.function.Function;
  * record and the resources the codec decoded. Processing a batch stops at the first record that fails, that the
  * undecodable-record policy rejects, or whose task the executor rejects, and after the record in progress when the
  * member is asked to stop or the batch is {@link Batch#cancel() cancelled}. Dealing with the outcome, such as
- * committing, retrying or writing to a dead-letter topic, is left to the polling thread of the {@link GroupConsumer}.
+ * committing, retrying or skipping, is left to the polling thread of the {@link GroupConsumer}.
  * <p>
  * Thread confinement: processing never runs on the polling thread, nor on the thread that completed the previous
  * record. The polling thread only submits the first record of a batch to the executor. The records of a batch are

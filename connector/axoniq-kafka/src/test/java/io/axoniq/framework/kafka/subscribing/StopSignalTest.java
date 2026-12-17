@@ -22,59 +22,6 @@ class StopSignalTest {
     private final StopSignal testSubject = new StopSignal();
 
     @Nested
-    class Remaining {
-
-        @Test
-        void isTheCapUntilTheStopIsRequested() {
-            // when / then
-            assertThat(testSubject.remaining(Duration.ofSeconds(7))).isEqualTo(Duration.ofSeconds(7));
-        }
-
-        @Test
-        void isTheTimeUntilTheDeadlineOnceTheStopIsRequested() {
-            // given
-            testSubject.request(Duration.ofMinutes(1));
-
-            // when
-            Duration remaining = testSubject.remaining(Duration.ofHours(1));
-
-            // then
-            assertThat(remaining).isLessThanOrEqualTo(Duration.ofMinutes(1))
-                                 .isGreaterThan(Duration.ofSeconds(50));
-        }
-
-        @Test
-        void isAtMostTheCap() {
-            // given
-            testSubject.request(Duration.ofHours(1));
-
-            // when / then
-            assertThat(testSubject.remaining(Duration.ofSeconds(7))).isEqualTo(Duration.ofSeconds(7));
-        }
-
-        @Test
-        void isZeroOncePastTheDeadline() {
-            // given
-            testSubject.request(Duration.ZERO);
-
-            // when / then
-            assertThat(testSubject.remaining(Duration.ofSeconds(7))).isZero();
-        }
-
-        @Test
-        void onlyTheFirstRequestSetsTheDeadline() {
-            // given
-            testSubject.request(Duration.ZERO);
-
-            // when
-            testSubject.request(Duration.ofHours(1));
-
-            // then
-            assertThat(testSubject.remaining(Duration.ofSeconds(7))).isZero();
-        }
-    }
-
-    @Nested
     class RemainingBeyondDeadline {
 
         @Test

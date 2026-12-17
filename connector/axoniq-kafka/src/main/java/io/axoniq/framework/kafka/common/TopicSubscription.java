@@ -42,11 +42,6 @@ public sealed interface TopicSubscription {
 
     /**
      * Returns a subscription to every topic whose name matches the given {@code pattern}.
-     * <p>
-     * A {@link io.axoniq.framework.kafka.subscribing.KafkaSubscribableEventSource} leaves out the topics whose names
-     * end in its dead-letter topic suffix, so that it never consumes its own dead-letter records. A
-     * {@link io.axoniq.framework.kafka.streaming.KafkaStreamableEventSource} reads every matching topic, dead-letter
-     * topics included; write the pattern so that it excludes them, for example {@code orders\.(?!.*\.DLT$).*}.
      *
      * @param pattern the pattern that the names of the topics to consume match
      * @return a subscription to every topic whose name matches the given {@code pattern}

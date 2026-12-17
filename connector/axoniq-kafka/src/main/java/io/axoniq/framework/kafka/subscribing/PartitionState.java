@@ -22,9 +22,9 @@ import java.util.concurrent.CompletableFuture;
  * claimed against the entitlement.
  * <p>
  * Its transitions keep one invariant for the offset to commit: <b>it never passes a record that was not processed
- * successfully, skipped or written to a dead-letter topic</b>. Every transition that moves it says why the records
- * before the new offset are done: {@link #processedBefore(long)} and {@link #movedTo(long)} take the offset after the
- * records that were processed, skipped or dead-lettered, {@link #startsAt(long)} the position a partition without a
+ * successfully or skipped</b>. Every transition that moves it says why the records before the new offset are done:
+ * {@link #processedBefore(long)} and {@link #movedTo(long)} take the offset after the records that were processed or
+ * skipped, {@link #startsAt(long)} the position a partition without a
  * committed offset starts consuming from, and {@link #retrying} and {@link #rejectedAt} the offset of the record the
  * partition is held at, never one past it.
  * <p>
@@ -189,8 +189,8 @@ final class PartitionState {
     }
 
     /**
-     * Records that every record before the given {@code nextOffset} was processed successfully, skipped or written to a
-     * dead-letter topic, without resolving the reason the partition did not progress, if any.
+     * Records that every record before the given {@code nextOffset} was processed successfully or skipped, without
+     * resolving the reason the partition did not progress, if any.
      *
      * @param nextOffset the offset of the first record that was not processed yet
      */
@@ -200,7 +200,7 @@ final class PartitionState {
 
     /**
      * Records that the partition moved past the record it was held at, if any: every record before the given
-     * {@code nextOffset} was processed successfully, skipped or written to a dead-letter topic. Retry attempts start
+     * {@code nextOffset} was processed successfully or skipped. Retry attempts start
      * afresh, and the partition is no longer reported as stopped.
      *
      * @param nextOffset the offset of the first record that was not processed yet

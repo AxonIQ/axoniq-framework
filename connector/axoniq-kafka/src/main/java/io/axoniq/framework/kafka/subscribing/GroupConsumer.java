@@ -16,7 +16,6 @@ import io.axoniq.framework.kafka.common.KafkaResources;
 import io.axoniq.framework.kafka.common.RetentionGapPolicy;
 import io.axoniq.framework.kafka.common.TopicSubscription;
 import io.axoniq.framework.kafka.subscribing.BatchProcessor.BatchResult;
-import io.axoniq.framework.kafka.subscribing.BatchProcessor.Outcome;
 import io.axoniq.framework.kafka.subscribing.PartitionState.Batch;
 import io.axoniq.license.entitlement.EntitlementManager;
 import org.apache.kafka.clients.consumer.CommitFailedException;
@@ -43,7 +42,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -96,10 +94,8 @@ import java.util.regex.Pattern;
  * configured otherwise.
  * <p>
  * The polling thread must call {@code poll} at least every {@code max.poll.interval.ms} (5 minutes by default), or the
- * consumer leaves the group. Besides waiting for records, it may block while it writes a record to a dead-letter
- * topic, one record between two polls, for at most the dead-letter producer's {@code max.block.ms} plus
- * {@link ShutdownBudget#DEAD_LETTER_ACK_TIMEOUT} for the acknowledgement, and, inside {@code poll}, while Kafka takes
- * partitions away, for at most the revocation timeout plus the time to commit. Keep these well below
+ * consumer leaves the group. Besides waiting for records, it blocks inside {@code poll} while Kafka takes partitions
+ * away, for at most the revocation timeout plus the time to commit. Keep this well below
  * {@code max.poll.interval.ms}.
  * <p>
  * Internal, because it is created by and only reachable through {@link KafkaSubscribableEventSource}.
@@ -112,10 +108,19 @@ import java.util.regex.Pattern;
 class GroupConsumer<V> implements Runnable {
 
     private static final Logger logger = LoggerFactory.getLogger(GroupConsumer.class);
+    /**
+     * The longest time a commit may take. Together with {@link #CONSUMER_CLOSE_TIMEOUT} and the default revocation
+     * timeout, it keeps a stopping member within the 30 seconds that Spring Boot gives a lifecycle phase by default.
+     */
+    static final Duration COMMIT_TIMEOUT = Duration.ofSeconds(10);
+    /**
+     * The longest time closing a consumer, and leaving the consumer group, may take.
+     */
+    static final Duration CONSUMER_CLOSE_TIMEOUT = Duration.ofSeconds(5);
+
     private final Supplier<Consumer<String, V>> consumerFactory;
     private final KafkaSubscribableEventSourceConfiguration configuration;
     private final BatchProcessor<V> batchProcessor;
-    private final DeadLetterTopicWriter<V> deadLetterTopicWriter;
 
     // Changed on the polling thread only; concurrent, as other threads read the stopped partitions.
     private final Map<TopicPartition, PartitionState> partitionStates = new ConcurrentHashMap<>();
@@ -137,7 +142,6 @@ class GroupConsumer<V> implements Runnable {
      * @param subscriber            the subscriber that processes the events
      * @param unitOfWorkFactory     the factory of the unit of work each event is processed in
      * @param executor              the executor that processes records, off the polling thread
-     * @param deadLetterTopicWriter writes failed records to dead-letter topics
      * @param entitlementManager    the entitlement manager processed events are claimed against
      */
     GroupConsumer(Supplier<Consumer<String, V>> consumerFactory,
@@ -147,14 +151,12 @@ class GroupConsumer<V> implements Runnable {
                           subscriber,
                   UnitOfWorkFactory unitOfWorkFactory,
                   Executor executor,
-                  DeadLetterTopicWriter<V> deadLetterTopicWriter,
                   EntitlementManager entitlementManager) {
         this.consumerFactory = consumerFactory;
         this.configuration = configuration;
         this.batchProcessor = new BatchProcessor<>(
                 configuration, codec, subscriber, unitOfWorkFactory, executor, entitlementManager, () -> running
         );
-        this.deadLetterTopicWriter = deadLetterTopicWriter;
     }
 
     /**
@@ -170,8 +172,7 @@ class GroupConsumer<V> implements Runnable {
      * Asks the polling thread to stop, without waiting for it. The thread finishes the events in progress, waiting at
      * most the configured revocation timeout from now, also when it was already waiting for them because Kafka takes
      * partitions away, commits their offsets and leaves the consumer group. Events that did not finish in time are
-     * left for the partitions' next owners, and so are failed records that were not written to a dead-letter topic
-     * yet. Stopping takes at most {@link ShutdownBudget#stopTimeout(Duration)}.
+     * left for the partitions' next owners. Stopping takes at most {@link #stopTimeout(Duration)}.
      */
     void requestStop() {
         stop.request(configuration.revocationTimeout());
@@ -184,6 +185,17 @@ class GroupConsumer<V> implements Runnable {
         if (pollingThread != null) {
             LockSupport.unpark(pollingThread);
         }
+    }
+
+    /**
+     * Returns how long a member may take to stop once asked to: the given {@code revocationTimeout} for the events in
+     * progress, plus the time to commit their progress and to close the consumer.
+     *
+     * @param revocationTimeout the longest time a member waits for the events in progress
+     * @return the longest time a member takes to stop
+     */
+    static Duration stopTimeout(Duration revocationTimeout) {
+        return revocationTimeout.plus(COMMIT_TIMEOUT).plus(CONSUMER_CLOSE_TIMEOUT);
     }
 
     /**
@@ -258,7 +270,7 @@ class GroupConsumer<V> implements Runnable {
                 try {
                     consume(session);
                 } finally {
-                    KafkaConnectorUtils.closeQuietly(session, ShutdownBudget.CONSUMER_CLOSE_TIMEOUT);
+                    KafkaConnectorUtils.closeQuietly(session, CONSUMER_CLOSE_TIMEOUT);
                 }
             } catch (Exception e) {
                 error = e;
@@ -301,11 +313,9 @@ class GroupConsumer<V> implements Runnable {
     }
 
     private void consume(Consumer<String, V> session) {
-        subscribe(session,
-                  excludingDeadLetterTopics(configuration.subscription(), configuration.deadLetterTopicSuffix()),
-                  new RebalanceListener());
+        subscribe(session, configuration.subscription(), new RebalanceListener());
         while (running) {
-            processCompletions(1);
+            processCompletions();
             resumeDuePartitions();
             if (!running) {
                 // A stop request whose wake-up a commit consumed would otherwise leave the poll waiting its full
@@ -349,7 +359,7 @@ class GroupConsumer<V> implements Runnable {
             }
         }
         awaitInFlight(partitionsInFlight());
-        processCompletions(0);
+        processCompletions();
         // Events that did not finish in time are redelivered to the partitions' next owners. Cancelling their batches
         // keeps the revocation that closing the consumer triggers from waiting for them a second time.
         forget(partitionsInFlight());
@@ -367,10 +377,10 @@ class GroupConsumer<V> implements Runnable {
             for (TopicPartition partition : partitions) {
                 long position;
                 try {
-                    position = session.position(partition, ShutdownBudget.COMMIT_TIMEOUT);
+                    position = session.position(partition, COMMIT_TIMEOUT);
                 } catch (WakeupException e) {
                     // A stop request, or a batch that completed during poll, left a wake-up pending.
-                    position = session.position(partition, ShutdownBudget.COMMIT_TIMEOUT);
+                    position = session.position(partition, COMMIT_TIMEOUT);
                 }
                 state(partition).startsAt(position);
             }
@@ -396,20 +406,6 @@ class GroupConsumer<V> implements Runnable {
             case TopicSubscription.Topics(Set<String> names) -> session.subscribe(names, listener);
             case TopicSubscription.TopicPattern(Pattern pattern) -> session.subscribe(pattern, listener);
         }
-    }
-
-    /**
-     * Returns the given {@code subscription}, without the topics whose names end in the given dead-letter
-     * {@code suffix} when it is a pattern. Otherwise, the source would consume its own dead-letter topics, handling
-     * failed events again, and dead-letter them in turn to ever longer-named topics.
-     */
-    static TopicSubscription excludingDeadLetterTopics(TopicSubscription subscription, String suffix) {
-        if (subscription instanceof TopicSubscription.TopicPattern(Pattern pattern)) {
-            return TopicSubscription.pattern(Pattern.compile(
-                    "(?!.*" + Pattern.quote(suffix) + "$)(?:" + pattern.pattern() + ")", pattern.flags()
-            ));
-        }
-        return subscription;
     }
 
     private void pause(long millis) {
@@ -477,36 +473,18 @@ class GroupConsumer<V> implements Runnable {
      * Handles the batches that completed since the last call: commits their progress, resumes their partitions, and
      * applies the policies to their failed records.
      * <p>
-     * Writing a record to a dead-letter topic blocks the polling thread, so at most {@code deadLetterSends} records are
-     * written per call, and none once the member is asked to stop. The progress before the other failed records is
-     * committed, and they stay queued for the next calls; while completions are queued, the polling thread polls
-     * without waiting.
-     * <p>
      * Every offset committed here, and in the methods it calls, keeps one invariant, which the transitions of
      * {@link PartitionState} express: <b>a committed offset never passes a record that was not processed
-     * successfully, skipped or written to a dead-letter topic</b>, and a partition is resumed only at such an offset,
-     * so that no later poll and commit can pass such a record either.
-     *
-     * @param deadLetterSends the number of records this call may write to dead-letter topics
+     * successfully or skipped</b>, and a partition is resumed only at such an offset, so that no later poll and commit
+     * can pass such a record either.
      */
-    private void processCompletions(int deadLetterSends) {
-        List<BatchResult> deferred = new ArrayList<>();
-        int sendsLeft = deadLetterSends;
+    private void processCompletions() {
         BatchResult result;
         while ((result = completions.poll()) != null) {
             PartitionState state = partitionStates.get(result.partition());
             if (state == null || !state.isInFlight(result.batch())) {
                 // The partition was revoked in the meantime; its new owner processes these records again.
                 continue;
-            }
-            if (needsDeadLetterTopic(result)) {
-                if (sendsLeft == 0 || !running) {
-                    // Keeps the progress of the records before the failed one, should the partition move elsewhere.
-                    state.processedBefore(result.nextOffset());
-                    deferred.add(result);
-                    continue;
-                }
-                sendsLeft--;
             }
             state.completed();
             switch (result.outcome()) {
@@ -518,13 +496,7 @@ class GroupConsumer<V> implements Runnable {
                                           "could not start, for example because the executor rejected it");
             }
         }
-        completions.addAll(deferred);
         flushCommits();
-    }
-
-    private boolean needsDeadLetterTopic(BatchResult result) {
-        return result.outcome() == Outcome.FAILED
-                && configuration.failedRecordPolicy() == FailedRecordPolicy.DEAD_LETTER_TOPIC;
     }
 
     private void handleProcessed(BatchResult result) {
@@ -545,10 +517,7 @@ class GroupConsumer<V> implements Runnable {
         TopicPartition partition = result.partition();
         ConsumerRecord<String, ?> record = result.record();
         Throwable failure = FutureUtils.unwrap(Objects.requireNonNull(result.failure()));
-        FailedRecordPolicy policy = configuration.failedRecordPolicy();
-        if (policy == FailedRecordPolicy.DEAD_LETTER_TOPIC && deadLetterTopicWriter.write(record, failure, stop)) {
-            continueAfter(partition, record.offset());
-        } else if (policy == FailedRecordPolicy.SKIP) {
+        if (configuration.failedRecordPolicy() == FailedRecordPolicy.SKIP) {
             logger.warn("Skipping the record at offset [{}] of partition [{}]: processing its event failed.",
                         record.offset(), partition, failure);
             continueAfter(partition, record.offset());
@@ -722,7 +691,7 @@ class GroupConsumer<V> implements Runnable {
      * member's stop timeout. A commit that runs out of time is not fatal: the records it covers are delivered again.
      */
     private Duration commitTimeout() {
-        return stop.remainingBeyondDeadline(ShutdownBudget.COMMIT_TIMEOUT);
+        return stop.remainingBeyondDeadline(COMMIT_TIMEOUT);
     }
 
     private void awaitInFlight(Collection<TopicPartition> partitions) {
@@ -768,8 +737,7 @@ class GroupConsumer<V> implements Runnable {
                 }
             });
             awaitInFlight(partitions);
-            // Writing to dead-letter topics would extend the rebalance; the next owner deals with those records.
-            processCompletions(0);
+            processCompletions();
             forget(partitions);
         }
 

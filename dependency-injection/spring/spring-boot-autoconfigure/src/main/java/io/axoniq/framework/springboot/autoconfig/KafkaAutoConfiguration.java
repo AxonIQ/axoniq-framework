@@ -323,10 +323,8 @@ public class KafkaAutoConfiguration {
                                  .initialPosition(source.getInitialPosition())
                                  .pollTimeout(source.getPollTimeout())
                                  .retryBackoff(source.getRetryInitialBackoff(), source.getRetryMaxBackoff())
-                                 .deadLetterTopicSuffix(source.getDeadLetterTopicSuffix())
                                  .revocationTimeout(source.getRevocationTimeout())
-                                 .consumerProperties(Map.copyOf(source.getProperties()))
-                                 .producerProperties(Map.copyOf(source.getProducerProperties()));
+                                 .consumerProperties(Map.copyOf(source.getProperties()));
             return executorBean == null
                     ? result
                     : result.executor(beanFactory.getBean(executorBean, Executor.class));

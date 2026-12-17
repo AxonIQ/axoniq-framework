@@ -86,7 +86,7 @@ public interface KafkaClientFactory {
      * than numbering them as {@link #forComponent(String)} does; without a component name, it is
      * {@code <client.id>-<clientName>}. Calling this method on the returned factory replaces the client name. A
      * {@link io.axoniq.framework.kafka.subscribing.KafkaSubscribableEventSource} asks its factory for one per
-     * consumer, named after the consumer's index, and for one for its dead-letter producer, named {@code dlt}.
+     * consumer, named after the consumer's index.
      * <p>
      * Clients that exist at the same time must not share a client name.
      * <p>
