@@ -18,6 +18,7 @@ import org.apache.kafka.common.Metric;
 import org.apache.kafka.common.MetricName;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
+import org.axonframework.common.AxonConfigurationException;
 import org.junit.jupiter.api.*;
 
 import java.time.Duration;
@@ -49,7 +50,7 @@ class KafkaClientFactoryTest {
         assertThatThrownBy(() -> KafkaClientFactory.create(Map.of(
                 CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG, "localhost:1",
                 ProducerConfig.TRANSACTIONAL_ID_CONFIG, "shared"
-        ))).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("transactional.id");
+        ))).isInstanceOf(AxonConfigurationException.class).hasMessageContaining("transactional.id");
     }
 
     @Test
@@ -58,7 +59,7 @@ class KafkaClientFactoryTest {
         assertThatThrownBy(() -> KafkaClientFactory.create(Map.of(
                 CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG, "localhost:1",
                 ConsumerConfig.GROUP_INSTANCE_ID_CONFIG, "shared"
-        ))).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("group.instance.id");
+        ))).isInstanceOf(AxonConfigurationException.class).hasMessageContaining("group.instance.id");
     }
 
     @Test

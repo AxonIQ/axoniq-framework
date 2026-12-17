@@ -49,8 +49,8 @@ public interface KafkaClientFactory {
      * @param configuration the client configuration that every client of this factory shares, using the property
      *                      names of the {@code kafka-clients} library
      * @return a factory that creates clients from the given {@code configuration}
-     * @throws IllegalArgumentException if the {@code configuration} sets {@code transactional.id} or
-     *                                  {@code group.instance.id}
+     * @throws org.axonframework.common.AxonConfigurationException if the {@code configuration} sets
+     *                                                             {@code transactional.id} or {@code group.instance.id}
      */
     static KafkaClientFactory create(Map<String, Object> configuration) {
         return new DefaultKafkaClientFactory(configuration);

@@ -59,6 +59,8 @@ import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
+import static org.axonframework.common.BuilderUtils.assertThat;
+
 /**
  * Configures the connection between an application and Kafka: the sinks that publish events to topics, and the
  * sources that event processors read topics from.
@@ -332,8 +334,8 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      * @param clientConfiguration the client configuration shared by all Kafka clients of this connector, using the
      *                            property names of the {@code kafka-clients} library
      * @return a connector without sinks and sources
-     * @throws IllegalArgumentException if the {@code clientConfiguration} sets {@code transactional.id} or
-     *                                  {@code group.instance.id}
+     * @throws AxonConfigurationException if the {@code clientConfiguration} sets {@code transactional.id} or
+     *                                    {@code group.instance.id}
      */
     public static KafkaConnector create(Map<String, Object> clientConfiguration) {
         return new KafkaConnector(KafkaClientFactory.create(
@@ -393,7 +395,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      * @param name          the name of the sink component
      * @param topicResolver the resolver of the topic to publish each event to
      * @return this connector, for chaining
-     * @throws IllegalArgumentException if a sink or source with the given {@code name} is already configured
+     * @throws AxonConfigurationException if a sink or source with the given {@code name} is already configured
      */
     public KafkaConnector sink(String name, TopicResolver topicResolver) {
         return sink(name, topicResolver, (config, sink) -> sink);
@@ -407,7 +409,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      * @param topicResolver the resolver of the topic to publish each event to
      * @param customization adjusts the sink's settings, given the application's configuration
      * @return this connector, for chaining
-     * @throws IllegalArgumentException if a sink or source with the given {@code name} is already configured
+     * @throws AxonConfigurationException if a sink or source with the given {@code name} is already configured
      */
     public KafkaConnector sink(
             String name,
@@ -429,7 +431,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      *                             configuration
      * @param customization        adjusts the sink's settings, given the application's configuration
      * @return this connector, for chaining
-     * @throws IllegalArgumentException if a sink or source with the given {@code name} is already configured
+     * @throws AxonConfigurationException if a sink or source with the given {@code name} is already configured
      */
     public KafkaConnector sink(
             String name,
@@ -452,7 +454,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      * @param name         the name of the source component
      * @param subscription the topics to read
      * @return this connector, for chaining
-     * @throws IllegalArgumentException if a sink or source with the given {@code name} is already configured
+     * @throws AxonConfigurationException if a sink or source with the given {@code name} is already configured
      */
     public KafkaConnector streamableSource(String name, TopicSubscription subscription) {
         return streamableSource(name, subscription, (config, source) -> source);
@@ -466,7 +468,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      * @param subscription  the topics to read
      * @param customization adjusts the source's settings, given the application's configuration
      * @return this connector, for chaining
-     * @throws IllegalArgumentException if a sink or source with the given {@code name} is already configured
+     * @throws AxonConfigurationException if a sink or source with the given {@code name} is already configured
      */
     public KafkaConnector streamableSource(
             String name,
@@ -492,7 +494,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      * @param subscription the topics to consume
      * @param groupId      the consumer group to join
      * @return this connector, for chaining
-     * @throws IllegalArgumentException if a sink or source with the given {@code name} is already configured
+     * @throws AxonConfigurationException if a sink or source with the given {@code name} is already configured
      */
     public KafkaConnector subscribableSource(String name, TopicSubscription subscription, String groupId) {
         return subscribableSource(name, subscription, groupId, (config, source) -> source);
@@ -508,7 +510,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      * @param groupId       the consumer group to join
      * @param customization adjusts the source's settings, given the application's configuration
      * @return this connector, for chaining
-     * @throws IllegalArgumentException if a sink or source with the given {@code name} is already configured
+     * @throws AxonConfigurationException if a sink or source with the given {@code name} is already configured
      */
     public KafkaConnector subscribableSource(
             String name,
@@ -540,7 +542,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      * @param sinkName      the name of the sink to publish through, configured with {@link #sink}
      * @param eventTypes    the payload types of the events to publish
      * @return this connector, for chaining
-     * @throws IllegalArgumentException if no event types are given
+     * @throws AxonConfigurationException if no event types are given
      */
     public KafkaConnector exposeEvents(String processorName, String sinkName, Class<?>... eventTypes) {
         return exposeEvents(processorName,
@@ -583,7 +585,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      * @param eventTypes    the payload types of the events to publish
      * @param customization adjusts the processor's configuration, such as its initial token or segment count
      * @return this connector, for chaining
-     * @throws IllegalArgumentException if no event types are given
+     * @throws AxonConfigurationException if no event types are given
      */
     public KafkaConnector exposeEvents(
             String processorName,
@@ -592,9 +594,9 @@ public final class KafkaConnector implements ConfigurationEnhancer {
             BiFunction<Configuration, PooledStreamingEventProcessorConfiguration,
                     PooledStreamingEventProcessorConfiguration> customization
     ) {
-        if (Objects.requireNonNull(eventTypes, "The eventTypes must not be null.").isEmpty()) {
-            throw new IllegalArgumentException("At least one event type is required.");
-        }
+        assertThat(Objects.requireNonNull(eventTypes, "The eventTypes must not be null."),
+                   types -> !types.isEmpty(),
+                   "At least one event type is required.");
         List<Class<?>> types = List.copyOf(eventTypes);
         return expose(processorName, sinkName, customization, config -> {
             MessageTypeResolver resolver = config.getComponent(MessageTypeResolver.class);
@@ -615,7 +617,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      * @param sinkName      the name of the sink to publish through, configured with {@link #sink}
      * @param eventNames    the names of the events to publish
      * @return this connector, for chaining
-     * @throws IllegalArgumentException if no event names are given
+     * @throws AxonConfigurationException if no event names are given
      */
     public KafkaConnector exposeEvents(String processorName, String sinkName, Set<QualifiedName> eventNames) {
         return exposeEvents(processorName, sinkName, eventNames, (config, processor) -> processor);
@@ -633,7 +635,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      * @param eventNames    the names of the events to publish
      * @param customization adjusts the processor's configuration, such as its initial token or segment count
      * @return this connector, for chaining
-     * @throws IllegalArgumentException if no event names are given
+     * @throws AxonConfigurationException if no event names are given
      */
     public KafkaConnector exposeEvents(
             String processorName,
@@ -642,9 +644,9 @@ public final class KafkaConnector implements ConfigurationEnhancer {
             BiFunction<Configuration, PooledStreamingEventProcessorConfiguration,
                     PooledStreamingEventProcessorConfiguration> customization
     ) {
-        if (Objects.requireNonNull(eventNames, "The eventNames must not be null.").isEmpty()) {
-            throw new IllegalArgumentException("At least one event name is required.");
-        }
+        assertThat(Objects.requireNonNull(eventNames, "The eventNames must not be null."),
+                   names -> !names.isEmpty(),
+                   "At least one event name is required.");
         Set<QualifiedName> names = Set.copyOf(eventNames);
         return expose(processorName, sinkName, customization, config -> names);
     }

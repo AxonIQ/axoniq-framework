@@ -18,6 +18,7 @@ import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.common.serialization.Deserializer;
 import org.apache.kafka.common.serialization.Serializer;
+import org.axonframework.common.AxonConfigurationException;
 import org.jspecify.annotations.Nullable;
 
 import java.util.HashMap;
@@ -56,7 +57,7 @@ class DefaultKafkaClientFactory implements KafkaClientFactory {
         this.clientName = clientName;
         this.configuration = Map.copyOf(Objects.requireNonNull(configuration, "The configuration must not be null."));
         if (this.configuration.containsKey(ProducerConfig.TRANSACTIONAL_ID_CONFIG)) {
-            throw new IllegalArgumentException(
+            throw new AxonConfigurationException(
                     "The shared client configuration must not set " + ProducerConfig.TRANSACTIONAL_ID_CONFIG + ": "
                             + "producers that share a transactional identifier fence each other off, and producers "
                             + "that are not transactional fail with one. Configure a transactional identifier prefix "
@@ -64,7 +65,7 @@ class DefaultKafkaClientFactory implements KafkaClientFactory {
             );
         }
         if (this.configuration.containsKey(ConsumerConfig.GROUP_INSTANCE_ID_CONFIG)) {
-            throw new IllegalArgumentException(
+            throw new AxonConfigurationException(
                     "The shared client configuration must not set " + ConsumerConfig.GROUP_INSTANCE_ID_CONFIG + ": "
                             + "consumers that share a group instance identifier fence each other off. Set it in the "
                             + "consumer properties of a subscribable source instead."

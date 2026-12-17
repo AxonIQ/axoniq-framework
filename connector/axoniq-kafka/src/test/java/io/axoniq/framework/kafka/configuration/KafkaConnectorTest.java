@@ -616,15 +616,15 @@ class KafkaConnectorTest {
         void rejectsExposingNoEvents() {
             // when / then
             assertThatThrownBy(() -> connector().exposeEvents("parcel-exposure", "outbound", Set.of()))
-                    .isInstanceOf(IllegalArgumentException.class);
+                    .isInstanceOf(AxonConfigurationException.class);
             assertThatThrownBy(() -> connector().exposeEvents("parcel-exposure", "outbound",
                                                               Set.<QualifiedName>of(), (c, processor) -> processor))
-                    .isInstanceOf(IllegalArgumentException.class);
+                    .isInstanceOf(AxonConfigurationException.class);
             assertThatThrownBy(() -> connector().exposeEvents("parcel-exposure", "outbound"))
-                    .isInstanceOf(IllegalArgumentException.class);
+                    .isInstanceOf(AxonConfigurationException.class);
             assertThatThrownBy(() -> connector().exposeEvents("parcel-exposure", "outbound",
                                                               List.<Class<?>>of(), (c, processor) -> processor))
-                    .isInstanceOf(IllegalArgumentException.class);
+                    .isInstanceOf(AxonConfigurationException.class);
         }
     }
 
