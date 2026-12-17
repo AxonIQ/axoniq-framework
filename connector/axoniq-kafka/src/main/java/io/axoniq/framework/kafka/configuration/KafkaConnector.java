@@ -24,6 +24,7 @@ import io.axoniq.framework.kafka.subscribing.KafkaSubscribableEventSourceConfigu
 import org.axonframework.common.AxonConfigurationException;
 import org.axonframework.common.FutureUtils;
 import org.axonframework.common.annotation.RegistrationScope;
+import org.axonframework.common.configuration.ApplicationConfigurer;
 import org.axonframework.common.configuration.ComponentDefinition;
 import org.axonframework.common.configuration.ComponentRegistry;
 import org.axonframework.common.configuration.Configuration;
@@ -69,17 +70,15 @@ import java.util.stream.Collectors;
  * a source by name. Nothing is published to Kafka unless a sink is configured and events are published to it, by a
  * handler or through {@link #exposeEvents(String, String, Class[]) exposeEvents}.
  * <pre>{@code
- * MessagingConfigurer.create()
- *     .componentRegistry(cr -> cr.registerEnhancer(
- *             KafkaConnector.create(Map.of(CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG, "localhost:9092"))
- *                           .sink("outbound", TopicResolver.fixed("parcels"),
- *                                 (config, sink) -> sink.confirmationMode(ConfirmationMode.TRANSACTIONAL)
- *                                                       .transactionalIdPrefix("parcel-service-1-"))
- *                           .streamableSource("parcelStream", TopicSubscription.topics("parcels"))
- *                           .subscribableSource("parcelGroup", TopicSubscription.topics("parcels"), "billing",
- *                                               (config, source) -> source.consumerCount(4))
- *     ))
- *     .eventProcessing(ep -> ep.pooledStreaming(ps -> ps.processor(
+ * KafkaConnector.create(Map.of(CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG, "localhost:9092"))
+ *               .sink("outbound", TopicResolver.fixed("parcels"),
+ *                     (config, sink) -> sink.confirmationMode(ConfirmationMode.TRANSACTIONAL)
+ *                                           .transactionalIdPrefix("parcel-service-1-"))
+ *               .streamableSource("parcelStream", TopicSubscription.topics("parcels"))
+ *               .subscribableSource("parcelGroup", TopicSubscription.topics("parcels"), "billing",
+ *                                   (config, source) -> source.consumerCount(4))
+ *               .registerWith(MessagingConfigurer.create())
+ *               .eventProcessing(ep -> ep.pooledStreaming(ps -> ps.processor(
  *             EventProcessorModule.pooledStreaming("tracking")
  *                                 .eventHandlingComponents(c -> c.autodetected("parcels",
  *                                                                               cfg -> new ParcelProjection()))
@@ -88,21 +87,28 @@ import java.util.stream.Collectors;
  *     )));
  * }</pre>
  * Beside the named sinks and sources, the connector registers a {@link KafkaConnectorStatus}, reporting the status of
- * the subscribable sources, and, unless already present:
- * <ul>
- *     <li>a {@link KafkaClientFactory} for the given client configuration;</li>
- *     <li>a {@link KafkaEventCodec}: the {@link DefaultKafkaEventCodec}, converting payloads with the application's
- *     {@link EventConverter} and writing tags with its {@link TagResolver}, when it has one, wrapped in a
- *     {@link LegacyKafkaEventCodec} when the {@link #enableLegacyFormat() legacy format} is enabled.</li>
- * </ul>
+ * the subscribable sources of all connectors.
+ * <p>
+ * Each connector creates its own Kafka clients and codec, so that an application can define several connectors, for
+ * example one per Kafka cluster. A connector {@link #create(Map) created with client settings} creates its clients
+ * from those settings, and one {@link #create(KafkaClientFactory) created with a client factory} with that factory;
+ * one {@link #usingRegisteredClientFactory() created without either} uses the {@link KafkaClientFactory} component
+ * the application registers. Sinks and sources encode and decode records with
+ * the codec {@link #codec(Function) given to the connector}, otherwise with the {@link KafkaEventCodec} component the
+ * application registers, and otherwise with the {@link DefaultKafkaEventCodec}, converting payloads with the
+ * application's {@link EventConverter} and writing tags with its {@link TagResolver}, when it has one, wrapped in a
+ * {@link LegacyKafkaEventCodec} when the {@link #enableLegacyFormat() legacy format} is enabled.
  * Sources are registered as a {@link StreamableEventSource} or {@link SubscribableEventSource}, so that the decorators
  * of those types apply to them. With the {@code axoniq-message-transformation} module, that includes the application's
  * event transformations, which then apply to the events read from Kafka just as they do to those read from the event
  * store.
  * <p>
- * A configuration takes one connector, with all sinks and sources; registering a second one fails with an
- * {@link AxonConfigurationException}. Each sink and source creates its clients through
- * {@link KafkaClientFactory#forComponent(String)}, with its name, so that their client identifiers differ.
+ * Names are unique across the sinks and sources of all connectors: a name that is taken fails with an
+ * {@link AxonConfigurationException}. Register each connector with {@link #registerWith(ApplicationConfigurer)}: a
+ * component registry keeps one {@link ConfigurationEnhancer} per class, so registering several connectors through
+ * {@link ComponentRegistry#registerEnhancer(ConfigurationEnhancer)} keeps only the last one. Each sink and source
+ * creates its clients through {@link KafkaClientFactory#forComponent(String)}, with its name, so that their client
+ * identifiers differ.
  * <p>
  * Sinks close their producers in the {@link Phase#OUTBOUND_EVENT_CONNECTORS} phase. Subscribable sources start and
  * stop consuming in the {@link Phase#INBOUND_EVENT_CONNECTORS} phase. Streamable sources close their clients in the
@@ -114,7 +120,8 @@ import java.util.stream.Collectors;
 @RegistrationScope(scope = RegistrationScope.Scope.CURRENT)
 public final class KafkaConnector implements ConfigurationEnhancer {
 
-    private final @Nullable Map<String, Object> clientConfiguration;
+    private final @Nullable KafkaClientFactory clientFactory;
+    private @Nullable Function<Configuration, KafkaEventCodec<?>> codec;
     private boolean legacyFormat;
     private final Map<String, SinkDefinition> sinks = new LinkedHashMap<>();
     private final List<StreamableSourceDefinition> streamableSources = new ArrayList<>();
@@ -140,16 +147,17 @@ public final class KafkaConnector implements ConfigurationEnhancer {
          * apply. The given {@code adjustment} applies after the customization.
          */
         private void register(ComponentRegistry registry,
+                              Clients clients,
                               ShutdownModule shutdown,
                               UnaryOperator<KafkaEventSinkConfiguration> adjustment) {
             Created<KafkaEventSink> created = new Created<>();
             registry.registerComponent(
                     ComponentDefinition.ofTypeAndName(EventSink.class, name)
                                        .withBuilder(config -> created.remember(new KafkaEventSink(
-                                               clientFactory(config, name),
+                                               clients.forComponent(config, name),
                                                adjustment.apply(customization.apply(
                                                        config,
-                                                       KafkaEventSinkConfiguration.create(codec(config),
+                                                       KafkaEventSinkConfiguration.create(clients.codec(config),
                                                                                           topicResolver.apply(config))
                                                ))
                                        )))
@@ -169,15 +177,16 @@ public final class KafkaConnector implements ConfigurationEnhancer {
          * Registers the source as a {@link StreamableEventSource}, so that event source decorators, such as the one
          * applying configured event transformations, apply.
          */
-        private void register(ComponentRegistry registry, ShutdownModule shutdown) {
+        private void register(ComponentRegistry registry, Clients clients, ShutdownModule shutdown) {
             Created<KafkaStreamableEventSource> created = new Created<>();
             registry.registerComponent(
                     ComponentDefinition.ofTypeAndName(StreamableEventSource.class, name)
                                        .withBuilder(config -> created.remember(new KafkaStreamableEventSource(
-                                               clientFactory(config, name),
+                                               clients.forComponent(config, name),
                                                customization.apply(config,
                                                                    KafkaStreamableEventSourceConfiguration
-                                                                           .create(codec(config), subscription))
+                                                                           .create(clients.codec(config),
+                                                                                   subscription))
                                        )))
             );
             shutdown.onShutdown(Phase.EXTERNAL_CONNECTIONS, created, KafkaStreamableEventSource::shutdown);
@@ -197,15 +206,17 @@ public final class KafkaConnector implements ConfigurationEnhancer {
          * applying configured event transformations, apply, returning a supplier of its status, which reports the
          * Kafka source itself.
          */
-        private Supplier<KafkaSourceStatus> register(ComponentRegistry registry, ShutdownModule shutdown) {
+        private Supplier<KafkaSourceStatus> register(ComponentRegistry registry,
+                                                     Clients clients,
+                                                     ShutdownModule shutdown) {
             Created<KafkaSubscribableEventSource> created = new Created<>();
             registry.registerComponent(
                     ComponentDefinition.ofTypeAndName(SubscribableEventSource.class, name)
                                        .withBuilder(config -> created.remember(new KafkaSubscribableEventSource(
-                                               clientFactory(config, name),
+                                               clients.forComponent(config, name),
                                                customization.apply(config,
                                                                    KafkaSubscribableEventSourceConfiguration
-                                                                           .create(codec(config),
+                                                                           .create(clients.codec(config),
                                                                                    subscription,
                                                                                    groupId)),
                                                config.getComponent(UnitOfWorkFactory.class)
@@ -220,6 +231,38 @@ public final class KafkaConnector implements ConfigurationEnhancer {
                 KafkaSubscribableEventSource kafkaSource = created.component;
                 return kafkaSource == null ? KafkaSourceStatus.Stopped.INSTANCE : kafkaSource.status();
             };
+        }
+    }
+
+    /**
+     * Creates the Kafka clients and codec of a connector's sinks and sources: from the connector's own client factory
+     * and codec, when it has them, and otherwise from the application's components.
+     */
+    private record Clients(@Nullable KafkaClientFactory clientFactory,
+                           @Nullable Function<Configuration, KafkaEventCodec<?>> codec,
+                           boolean legacyFormat) {
+
+        private KafkaClientFactory forComponent(Configuration config, String componentName) {
+            KafkaClientFactory factory = clientFactory != null
+                    ? clientFactory
+                    : config.getComponent(KafkaClientFactory.class);
+            return factory.forComponent(componentName);
+        }
+
+        private KafkaEventCodec<?> codec(Configuration config) {
+            if (codec != null) {
+                return codec.apply(config);
+            }
+            return config.getOptionalComponent(KafkaEventCodec.class)
+                         .orElseGet(() -> defaultCodec(config, legacyFormat));
+        }
+
+        private static KafkaEventCodec<?> defaultCodec(Configuration config, boolean legacy) {
+            EventConverter converter = config.getComponent(EventConverter.class);
+            DefaultKafkaEventCodec codec = new DefaultKafkaEventCodec(converter);
+            DefaultKafkaEventCodec tagging =
+                    config.getOptionalComponent(TagResolver.class).map(codec::withTagResolver).orElse(codec);
+            return legacy ? new LegacyKafkaEventCodec(tagging, converter) : tagging;
         }
     }
 
@@ -247,7 +290,12 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      */
     private static final class ShutdownModule implements Module {
 
+        private final String name;
         private final List<Consumer<LifecycleRegistry>> registrations = new ArrayList<>();
+
+        private ShutdownModule(String name) {
+            this.name = name;
+        }
 
         /**
          * Applies the given {@code action} to the component in {@code created} in the given shutdown {@code phase},
@@ -262,7 +310,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
 
         @Override
         public String name() {
-            return "KafkaConnector";
+            return name;
         }
 
         @Override
@@ -272,21 +320,36 @@ public final class KafkaConnector implements ConfigurationEnhancer {
         }
     }
 
-    private KafkaConnector(@Nullable Map<String, Object> clientConfiguration) {
-        this.clientConfiguration = clientConfiguration == null ? null : Map.copyOf(clientConfiguration);
+    private KafkaConnector(@Nullable KafkaClientFactory clientFactory) {
+        this.clientFactory = clientFactory;
     }
 
     /**
      * Creates a connector whose Kafka clients share the given {@code clientConfiguration}, such as the bootstrap
-     * servers and security settings.
+     * servers and security settings. The connector creates its clients from this configuration only, also when the
+     * application registers a {@link KafkaClientFactory} component.
      *
-     * @param clientConfiguration the client configuration shared by all Kafka clients, using the property names of
-     *                            the {@code kafka-clients} library
+     * @param clientConfiguration the client configuration shared by all Kafka clients of this connector, using the
+     *                            property names of the {@code kafka-clients} library
      * @return a connector without sinks and sources
+     * @throws IllegalArgumentException if the {@code clientConfiguration} sets {@code transactional.id} or
+     *                                  {@code group.instance.id}
      */
     public static KafkaConnector create(Map<String, Object> clientConfiguration) {
-        return new KafkaConnector(Objects.requireNonNull(clientConfiguration,
-                                                         "The clientConfiguration must not be null."));
+        return new KafkaConnector(KafkaClientFactory.create(
+                Objects.requireNonNull(clientConfiguration, "The clientConfiguration must not be null.")
+        ));
+    }
+
+    /**
+     * Creates a connector whose Kafka clients the given {@code clientFactory} creates, also when the application
+     * registers a {@link KafkaClientFactory} component.
+     *
+     * @param clientFactory the factory of all Kafka clients of this connector
+     * @return a connector without sinks and sources
+     */
+    public static KafkaConnector create(KafkaClientFactory clientFactory) {
+        return new KafkaConnector(Objects.requireNonNull(clientFactory, "The clientFactory must not be null."));
     }
 
     /**
@@ -306,6 +369,20 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      */
     public KafkaConnector enableLegacyFormat() {
         this.legacyFormat = true;
+        return this;
+    }
+
+    /**
+     * Makes the sinks and sources of this connector encode and decode records with the codec the given
+     * {@code codecBuilder} builds, instead of the application's {@link KafkaEventCodec} component or the default
+     * codec. The builder runs for each sink and source, when it is created. The
+     * {@link #enableLegacyFormat() legacy format} setting does not apply to this codec.
+     *
+     * @param codecBuilder builds the codec, given the application's configuration
+     * @return this connector, for chaining
+     */
+    public KafkaConnector codec(Function<Configuration, KafkaEventCodec<?>> codecBuilder) {
+        this.codec = Objects.requireNonNull(codecBuilder, "The codecBuilder must not be null.");
         return this;
     }
 
@@ -588,43 +665,77 @@ public final class KafkaConnector implements ConfigurationEnhancer {
 
     private void requireUnique(String name) {
         Objects.requireNonNull(name, "The name must not be null.");
-        boolean taken = sinks.containsKey(name)
-                || streamableSources.stream().anyMatch(s -> s.name().equals(name))
-                || subscribableSources.stream().anyMatch(s -> s.name().equals(name));
-        if (taken) {
-            throw new IllegalArgumentException("A Kafka sink or source named [" + name + "] is already configured.");
+        if (names().contains(name)) {
+            throw nameTaken(name);
         }
     }
 
+    private List<String> names() {
+        List<String> names = new ArrayList<>(sinks.keySet());
+        streamableSources.forEach(source -> names.add(source.name()));
+        subscribableSources.forEach(source -> names.add(source.name()));
+        return names;
+    }
+
+    private static AxonConfigurationException nameTaken(String name) {
+        return new AxonConfigurationException("A Kafka sink or source named [" + name + "] is already configured.");
+    }
+
+    /**
+     * Registers the sinks and sources of this connector with the given {@code configurer}, as
+     * {@link #enhance(ComponentRegistry)} does. Use this method rather than registering the connector as a
+     * {@link ConfigurationEnhancer}, so that each connector of an application is registered.
+     *
+     * @param configurer the configurer of the application
+     * @param <C>        the type of configurer
+     * @return the given {@code configurer}, for chaining
+     * @throws AxonConfigurationException if a sink or source of another connector has the name of one of this
+     *                                    connector's sinks and sources
+     */
+    public <C extends ApplicationConfigurer> C registerWith(C configurer) {
+        Objects.requireNonNull(configurer, "The configurer must not be null.")
+               .componentRegistry(this::enhance);
+        return configurer;
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * @throws AxonConfigurationException if a sink or source of another connector has the name of one of this
+     *                                    connector's sinks and sources
+     */
     @Override
     public void enhance(ComponentRegistry registry) {
-        if (registry.hasComponent(KafkaConnectorStatus.class)) {
-            throw new AxonConfigurationException(
-                    "A KafkaConnector is registered already. Register one KafkaConnector per configuration, with all "
-                            + "sinks and sources: the sinks and sources of a second connector would silently use the "
-                            + "client factory and codec of the first, as connecting to several Kafka clusters is not "
-                            + "supported."
-            );
+        List<String> names = names();
+        for (String name : names) {
+            if (registry.hasComponent(EventSink.class, name)
+                    || registry.hasComponent(StreamableEventSource.class, name)
+                    || registry.hasComponent(SubscribableEventSource.class, name)) {
+                throw nameTaken(name);
+            }
         }
-        if (clientConfiguration != null) {
-            registry.registerIfNotPresent(KafkaClientFactory.class,
-                                          config -> KafkaClientFactory.create(clientConfiguration));
-        }
-        boolean legacy = legacyFormat;
-        registry.registerIfNotPresent(KafkaEventCodec.class, config -> defaultCodec(config, legacy));
+        Clients clients = new Clients(clientFactory, codec, legacyFormat);
         Set<String> exposingSinks = exposures.stream().map(ExposureDefinition::sinkName).collect(Collectors.toSet());
-        ShutdownModule shutdown = new ShutdownModule();
+        ShutdownModule shutdown = new ShutdownModule("KafkaConnector" + names);
         sinks.values().forEach(definition -> definition.register(
                 registry,
+                clients,
                 shutdown,
                 exposingSinks.contains(definition.name()) ? KafkaConnector::keyingByAggregate : UnaryOperator.identity()
         ));
-        streamableSources.forEach(definition -> definition.register(registry, shutdown));
+        streamableSources.forEach(definition -> definition.register(registry, clients, shutdown));
         Map<String, Supplier<KafkaSourceStatus>> statuses = new LinkedHashMap<>();
         subscribableSources.forEach(definition -> statuses.put(definition.name(),
-                                                               definition.register(registry, shutdown)));
-        registry.registerModule(shutdown);
-        registry.registerComponent(KafkaConnectorStatus.class, config -> new KafkaConnectorStatus(statuses));
+                                                               definition.register(registry, clients, shutdown)));
+        if (!names.isEmpty()) {
+            registry.registerModule(shutdown);
+        }
+        // Every connector adds the status of its own subscribable sources to the one status component.
+        registry.registerIfNotPresent(KafkaConnectorStatus.class, config -> new KafkaConnectorStatus(Map.of()));
+        if (!statuses.isEmpty()) {
+            registry.registerDecorator(KafkaConnectorStatus.class, 0,
+                                       (config, name, status) -> status.including(statuses));
+        }
         exposures.forEach(exposure -> registerExposure(registry, exposure));
     }
 
@@ -660,21 +771,5 @@ public final class KafkaConnector implements ConfigurationEnhancer {
                                     ))
                                     .build()
         );
-    }
-
-    private static KafkaClientFactory clientFactory(Configuration config, String componentName) {
-        return config.getComponent(KafkaClientFactory.class).forComponent(componentName);
-    }
-
-    private static KafkaEventCodec<?> codec(Configuration config) {
-        return config.getComponent(KafkaEventCodec.class);
-    }
-
-    private static KafkaEventCodec<?> defaultCodec(Configuration config, boolean legacy) {
-        EventConverter converter = config.getComponent(EventConverter.class);
-        DefaultKafkaEventCodec codec = new DefaultKafkaEventCodec(converter);
-        DefaultKafkaEventCodec tagging =
-                config.getOptionalComponent(TagResolver.class).map(codec::withTagResolver).orElse(codec);
-        return legacy ? new LegacyKafkaEventCodec(tagging, converter) : tagging;
     }
 }

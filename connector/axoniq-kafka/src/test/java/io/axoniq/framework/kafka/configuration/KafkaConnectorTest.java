@@ -103,22 +103,21 @@ class KafkaConnectorTest {
             // when / then
             assertThatThrownBy(() -> connector().sink("parcels", TopicResolver.fixed(TOPIC))
                                                 .streamableSource("parcels", TopicSubscription.topics(TOPIC)))
-                    .isInstanceOf(IllegalArgumentException.class);
+                    .isInstanceOf(AxonConfigurationException.class)
+                    .hasMessageContaining("[parcels]");
         }
 
         @Test
-        void secondConnectorIsRejected() {
-            // given - a second connector that reaches the registry, as a second connector bean does in Spring
-            KafkaConnector second = connector().sink("b", TopicResolver.fixed(TOPIC));
+        void namesAreUniqueAcrossConnectors() {
+            // given
+            MessagingConfigurer configurer = connector().sink("parcels", TopicResolver.fixed(TOPIC))
+                                                        .registerWith(MessagingConfigurer.create());
+            KafkaConnector second = connector().streamableSource("parcels", TopicSubscription.topics(TOPIC));
 
-            // when / then - the second connector's sinks and sources would use the first one's client factory
-            assertThatThrownBy(() -> MessagingConfigurer.create()
-                                                        .componentRegistry(cr -> cr.registerEnhancer(
-                                                                connector().sink("a", TopicResolver.fixed(TOPIC))
-                                                        ).registerEnhancer(second::enhance))
-                                                        .build())
+            // when / then
+            assertThatThrownBy(() -> second.registerWith(configurer))
                     .isInstanceOf(AxonConfigurationException.class)
-                    .hasMessageContaining("KafkaConnector");
+                    .hasMessageContaining("[parcels]");
         }
 
         @Test
@@ -297,6 +296,70 @@ class KafkaConnectorTest {
     }
 
     @Nested
+    class SeveralConnectors {
+
+        @Test
+        void eachConnectorPublishesThroughItsOwnClients() {
+            // given - two connectors, as for two Kafka clusters
+            RecordingKafkaClientFactory otherCluster = new RecordingKafkaClientFactory(true);
+            MessagingConfigurer configurer = MessagingConfigurer.create();
+            KafkaConnector.create(clientFactory).sink("first", TopicResolver.fixed(TOPIC)).registerWith(configurer);
+            KafkaConnector.create(otherCluster).sink("second", TopicResolver.fixed(TOPIC)).registerWith(configurer);
+            configuration = configurer.start();
+
+            // when
+            publish(configuration.getComponent(EventSink.class, "first"), new ParcelDispatched("p-1"));
+            publish(configuration.getComponent(EventSink.class, "second"), new ParcelDispatched("p-2"));
+
+            // then
+            assertThat(clientFactory.componentNames()).containsExactly("first");
+            assertThat(otherCluster.componentNames()).containsExactly("second");
+            assertThat(clientFactory.<byte[]>producers().getFirst().history()).hasSize(1);
+            assertThat(otherCluster.<byte[]>producers().getFirst().history()).hasSize(1);
+        }
+
+        @Test
+        void connectorWithClientSettingsIgnoresTheRegisteredClientFactory() {
+            // given
+            KafkaConnector connector = KafkaConnector.create(Map.of("bootstrap.servers", "localhost:9092"))
+                                                     .sink("outbound", TopicResolver.fixed(TOPIC));
+
+            // when
+            AxonConfiguration config = configure(connector, cr -> {
+            });
+            config.getComponent(EventSink.class, "outbound");
+
+            // then
+            assertThat(clientFactory.componentNames()).isEmpty();
+        }
+
+        @Test
+        void reportsTheSubscribableSourcesOfAllConnectors() {
+            // given
+            MessagingConfigurer configurer = MessagingConfigurer.create().componentRegistry(
+                    cr -> cr.registerComponent(KafkaClientFactory.class, c -> clientFactory)
+            );
+            connector().subscribableSource("first", TopicSubscription.topics(TOPIC), "billing")
+                       .registerWith(configurer);
+            connector().subscribableSource("second", TopicSubscription.topics(TOPIC), "auditing")
+                       .registerWith(configurer);
+
+            // when
+            configuration = configurer.build();
+
+            // then
+            assertThat(configuration.getComponent(KafkaConnectorStatus.class).sources())
+                    .containsOnlyKeys("first", "second");
+        }
+
+        private void publish(EventSink sink, Object payload) {
+            new DefaultEventGateway(sink, new AnnotationMessageTypeResolver())
+                    .publish(null, payload)
+                    .orTimeout(10, TimeUnit.SECONDS).join();
+        }
+    }
+
+    @Nested
     class Codecs {
 
         @Test
@@ -305,11 +368,11 @@ class KafkaConnectorTest {
             TagResolver tagResolver = event -> Set.of(Tag.of("parcelId", "p-1"));
 
             // when
-            AxonConfiguration config = configure(connector(),
+            AxonConfiguration config = configure(connector().sink("outbound", TopicResolver.fixed(TOPIC)),
                                                  cr -> cr.registerComponent(TagResolver.class, c -> tagResolver));
 
             // then
-            KafkaEventCodec<?> codec = config.getComponent(KafkaEventCodec.class);
+            Object codec = sinkCodec(config);
             assertThat(codec).isInstanceOf(DefaultKafkaEventCodec.class);
             assertThat(describedProperties(codec)).containsEntry("tagResolver", tagResolver);
         }
@@ -317,11 +380,33 @@ class KafkaConnectorTest {
         @Test
         void legacyFormatWrapsTheDefaultCodec() {
             // when
-            AxonConfiguration config = configure(connector().enableLegacyFormat(), cr -> {
-            });
+            AxonConfiguration config = configure(
+                    connector().enableLegacyFormat().sink("outbound", TopicResolver.fixed(TOPIC)), cr -> {
+                    }
+            );
 
             // then
-            assertThat(config.getComponent(KafkaEventCodec.class)).isInstanceOf(LegacyKafkaEventCodec.class);
+            assertThat(sinkCodec(config)).isInstanceOf(LegacyKafkaEventCodec.class);
+        }
+
+        @Test
+        void connectorCodecWinsOverTheApplicationRegisteredCodec() {
+            // given
+            KafkaEventCodec<byte[]> own = CodecTestFixtures.defaultCodec();
+            KafkaEventCodec<byte[]> registered = CodecTestFixtures.defaultCodec();
+
+            // when
+            AxonConfiguration config = configure(
+                    connector().codec(c -> own).sink("outbound", TopicResolver.fixed(TOPIC)),
+                    cr -> cr.registerComponent(KafkaEventCodec.class, c -> registered)
+            );
+
+            // then
+            assertThat(sinkCodec(config)).isSameAs(own);
+        }
+
+        private static Object sinkCodec(AxonConfiguration config) {
+            return describedProperties(config.getComponent(EventSink.class, "outbound")).get("codec");
         }
 
         @Test
@@ -336,9 +421,7 @@ class KafkaConnectorTest {
             );
 
             // then
-            assertThat(config.getComponent(KafkaEventCodec.class)).isSameAs(own);
-            assertThat(describedProperties(config.getComponent(EventSink.class, "outbound")))
-                    .containsEntry("codec", own);
+            assertThat(sinkCodec(config)).isSameAs(own);
         }
     }
 

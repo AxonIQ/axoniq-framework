@@ -229,12 +229,14 @@ class KafkaAutoConfigurationTest {
         @Test
         void legacyCodecSettingWrapsTheDefaultCodec() {
             // given
-            ApplicationContextRunner legacy = testContext.withPropertyValues("axon.kafka.codec=legacy");
+            ApplicationContextRunner legacy = testContext.withPropertyValues("axon.kafka.codec=legacy",
+                                                                             "axon.kafka.sinks.outbound.topic=parcels");
 
             // when
             legacy.run(context -> {
                 // then
-                assertThat(configurationFrom(context).getComponent(KafkaEventCodec.class))
+                assertThat(describedProperties(configurationFrom(context).getComponent(EventSink.class, "outbound")))
+                        .extractingByKey("codec")
                         .isInstanceOf(LegacyKafkaEventCodec.class);
             });
         }
@@ -612,13 +614,12 @@ class KafkaAutoConfigurationTest {
                 assertThat(context).hasFailed()
                                    .getFailure()
                                    .rootCause()
-                                   .hasMessageContaining("axon.kafka.streamable-sources.parcels")
-                                   .hasMessageContaining("axon.kafka.subscribable-sources.parcels");
+                                   .hasMessageContaining("[parcels]");
             });
         }
 
         @Test
-        void sourceNamedLikeASinkFailsTheContextWithTheProperties() {
+        void sourceNamedLikeASinkFailsTheContext() {
             // given
             ApplicationContextRunner duplicate =
                     testContext.withPropertyValues("axon.kafka.sinks.parcels.topic=parcels",
@@ -630,8 +631,7 @@ class KafkaAutoConfigurationTest {
                 assertThat(context).hasFailed()
                                    .getFailure()
                                    .rootCause()
-                                   .hasMessageContaining("axon.kafka.sinks.parcels")
-                                   .hasMessageContaining("axon.kafka.streamable-sources.parcels");
+                                   .hasMessageContaining("[parcels]");
             });
         }
 

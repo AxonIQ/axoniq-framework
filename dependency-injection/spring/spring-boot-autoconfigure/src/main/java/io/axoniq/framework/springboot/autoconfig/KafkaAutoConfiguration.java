@@ -41,7 +41,6 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
 import java.util.concurrent.Executor;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -95,7 +94,6 @@ import java.util.stream.Collectors;
 public class KafkaAutoConfiguration {
 
     private static final Logger logger = LoggerFactory.getLogger(KafkaAutoConfiguration.class);
-    private static final String SINKS = "axon.kafka.sinks.";
     private static final String STREAMABLE_SOURCES = "axon.kafka.streamable-sources.";
     private static final String SUBSCRIBABLE_SOURCES = "axon.kafka.subscribable-sources.";
 
@@ -121,7 +119,6 @@ public class KafkaAutoConfiguration {
                 connector.enableLegacyFormat();
             }
         }
-        rejectDuplicateNames(properties);
         properties.getSinks().forEach((name, sink) -> registerSink(connector, beanFactory, name, sink));
         properties.getStreamableSources().forEach((name, source) -> registerStreamableSource(connector, name, source));
         properties.getSubscribableSources()
@@ -257,33 +254,6 @@ public class KafkaAutoConfiguration {
                                                          + qualifier + "]: " + matches + ". Qualify one of them only.");
         }
         return matches.isEmpty() ? null : matches.getFirst();
-    }
-
-    /**
-     * Rejects a name used for more than one sink or source, naming the properties that use it. The connector registers
-     * every sink and source as a component under its name, and processors select their source by name.
-     * <p>
-     * The {@link KafkaConnector} rejects a duplicate name itself as well, but only by name, once the second sink or
-     * source is added; checking the properties first names every property that uses the name.
-     */
-    private static void rejectDuplicateNames(KafkaProperties properties) {
-        Map<String, List<String>> propertiesByName = new TreeMap<>();
-        properties.getSinks().keySet().forEach(
-                name -> propertiesByName.computeIfAbsent(name, n -> new ArrayList<>()).add(SINKS + name));
-        properties.getStreamableSources().keySet().forEach(
-                name -> propertiesByName.computeIfAbsent(name, n -> new ArrayList<>()).add(STREAMABLE_SOURCES + name));
-        properties.getSubscribableSources().keySet().forEach(
-                name -> propertiesByName.computeIfAbsent(name, n -> new ArrayList<>())
-                                        .add(SUBSCRIBABLE_SOURCES + name));
-        propertiesByName.forEach((name, configured) -> {
-            if (configured.size() > 1) {
-                throw new AxonConfigurationException(
-                        "The name [" + name + "] is used by more than one Kafka sink or source: "
-                                + String.join(" and ", configured) + ". Sinks and sources are registered by name, "
-                                + "and processors select their source by name, so give each a name of its own."
-                );
-            }
-        });
     }
 
     private static void registerStreamableSource(KafkaConnector connector,

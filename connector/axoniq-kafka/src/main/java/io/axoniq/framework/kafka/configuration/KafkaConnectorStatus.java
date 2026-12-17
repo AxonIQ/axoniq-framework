@@ -18,7 +18,7 @@ import java.util.Optional;
 import java.util.function.Supplier;
 
 /**
- * Reports the status of the subscribable sources that a {@link KafkaConnector} configures, by name, so that the
+ * Reports the status of the subscribable sources that the {@link KafkaConnector KafkaConnectors} configure, by name, so that the
  * application can notice a source whose consumers stopped because of a failure that retrying cannot resolve, such as
  * invalid settings or failed authentication or authorization.
  * <p>
@@ -58,6 +58,19 @@ public final class KafkaConnectorStatus {
      */
     KafkaConnectorStatus(Map<String, Supplier<KafkaSourceStatus>> sources) {
         this.sources = Collections.unmodifiableMap(new LinkedHashMap<>(sources));
+    }
+
+    /**
+     * Returns a status that reports the given {@code moreSources} beside the sources of this status. Package-private,
+     * as every {@link KafkaConnector} adds the status of its own subscribable sources.
+     *
+     * @param moreSources the status of each further subscribable source, by source name
+     * @return a status reporting the sources of this status and the given {@code moreSources}
+     */
+    KafkaConnectorStatus including(Map<String, Supplier<KafkaSourceStatus>> moreSources) {
+        Map<String, Supplier<KafkaSourceStatus>> combined = new LinkedHashMap<>(sources);
+        combined.putAll(moreSources);
+        return new KafkaConnectorStatus(combined);
     }
 
     /**

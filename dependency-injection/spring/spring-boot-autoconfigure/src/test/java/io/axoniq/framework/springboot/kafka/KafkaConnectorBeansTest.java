@@ -25,9 +25,8 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Validates how a Spring Boot application treats {@link KafkaConnector} beans: one replaces the autoconfigured
- * connector, and a second one fails the application at startup, as its sinks and sources would otherwise silently use
- * the first connector's client factory.
+ * Validates how a Spring Boot application treats {@link KafkaConnector} beans: they replace the autoconfigured
+ * connector, and each registers its own sinks and sources, under names unique across all connectors.
  *
  * @author Allard Buijze
  */
@@ -67,6 +66,20 @@ class KafkaConnectorBeansTest {
         }
     }
 
+    @Configuration
+    static class ClashingConnectors {
+
+        @Bean
+        KafkaConnector firstConnector() {
+            return KafkaConnector.create(Map.of()).sink("parcels", TopicResolver.fixed("parcels"));
+        }
+
+        @Bean
+        KafkaConnector secondConnector() {
+            return KafkaConnector.create(Map.of()).sink("parcels", TopicResolver.fixed("parcels"));
+        }
+    }
+
     @Test
     void oneConnectorBeanStartsTheApplicationWithItsSinks() {
         // when
@@ -78,12 +91,23 @@ class KafkaConnectorBeansTest {
     }
 
     @Test
-    void secondConnectorBeanFailsTheApplicationAtStartup() {
+    void everyConnectorBeanRegistersItsSinks() {
         // when
         testContext.withUserConfiguration(TwoConnectors.class).run(context -> {
             // then
+            assertThat(context).hasNotFailed();
+            assertThat(context).getBean("first", EventSink.class).isNotNull();
+            assertThat(context).getBean("second", EventSink.class).isNotNull();
+        });
+    }
+
+    @Test
+    void connectorBeansWithTheSameSinkNameFailTheApplicationAtStartup() {
+        // when
+        testContext.withUserConfiguration(ClashingConnectors.class).run(context -> {
+            // then
             assertThat(context).hasFailed();
-            assertThat(context.getStartupFailure()).rootCause().hasMessageContaining("KafkaConnector");
+            assertThat(context.getStartupFailure()).rootCause().hasMessageContaining("[parcels]");
         });
     }
 }
