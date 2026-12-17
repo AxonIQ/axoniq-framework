@@ -245,6 +245,13 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
     }
 
     private void startMembers() {
+        CompletableFuture<Void> previousStop = stopped;
+        if (!previousStop.isDone()) {
+            // Consumers that join while the previous ones still leave the group would, with static membership, use
+            // the same group.instance.id and fence each other off. They start once the previous ones have stopped.
+            previousStop.whenComplete((result, exception) -> startMembersIfStillWanted());
+            return;
+        }
         failure = null;
         Members<?> starting = new Members<>(configuration.codec());
         try {
@@ -259,6 +266,22 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
             throw e;
         }
         members = starting;
+    }
+
+    /**
+     * Starts the consumers that waited for the previous ones to stop, unless the source was shut down, the subscriber
+     * unsubscribed or consumers were started in the meantime.
+     */
+    private synchronized void startMembersIfStillWanted() {
+        if (!started || subscriber == null || members != null) {
+            return;
+        }
+        try {
+            startMembers();
+        } catch (RuntimeException | Error exception) {
+            failure = exception;
+            logger.error("Starting the consumers of consumer group [{}] failed.", configuration.groupId(), exception);
+        }
     }
 
     /**

@@ -405,6 +405,43 @@ class KafkaSubscribableEventSourceTest {
         }
 
         @Test
+        void subscribingAgainStartsNewConsumersOnlyOnceThePreviousOnesHaveStopped() {
+            // given - a consumer whose event never finishes, so that stopping takes the revocation timeout
+            TopicPartition partition = new TopicPartition("parcels", 0);
+            ProducerRecord<String, byte[]> produced = CodecTestFixtures.defaultCodec().encode(
+                    EventTestUtils.asEventMessage("parcel-1"), "parcels", null, null
+            );
+            clientFactory.prepareConsumers(consumer -> {
+                if (clientFactory.consumers().isEmpty()) {
+                    consumer.schedulePollTask(() -> {
+                        MockConsumer<String, byte[]> typed = Processing.cast(consumer);
+                        typed.updateBeginningOffsets(Map.of(partition, 0L));
+                        typed.rebalance(List.of(partition));
+                        typed.addRecord(ConsumedRecords.consumed(produced, 0, 0));
+                    });
+                }
+            });
+            testSubject = source(configuration().revocationTimeout(Duration.ofSeconds(1)));
+            AtomicInteger handled = new AtomicInteger();
+            BiFunction<List<? extends EventMessage>, ProcessingContext, CompletableFuture<?>> subscriber =
+                    (events, context) -> {
+                        handled.incrementAndGet();
+                        return new CompletableFuture<>();
+                    };
+            Registration registration = testSubject.subscribe(subscriber);
+            testSubject.start();
+            await().atMost(Duration.ofSeconds(5)).until(() -> handled.get() == 1);
+
+            // when
+            registration.cancel();
+            testSubject.subscribe(subscriber);
+
+            // then - the new consumer is created only after the previous one has closed
+            await().atMost(Duration.ofSeconds(10)).until(() -> clientFactory.consumers().size() == 2);
+            assertThat(clientFactory.consumers().getFirst().closed()).isTrue();
+        }
+
+        @Test
         void rejectsASecondSubscriber() {
             // given
             testSubject.subscribe((events, context) -> FutureUtils.emptyCompletedFuture());
