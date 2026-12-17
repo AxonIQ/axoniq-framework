@@ -76,8 +76,9 @@ import java.util.concurrent.TimeoutException;
  * <p>
  * The {@link io.axoniq.framework.kafka.configuration.KafkaConnector} registers each sink as an {@link EventSink}
  * component under the sink's name, separate from the application's own event sink. The registered component may be
- * decorated: depend on {@link EventSink}, not on {@code KafkaEventSink}. Call {@link #shutdown()} to close the sink's
- * producers when the application stops.
+ * decorated: depend on {@link EventSink}, not on {@code KafkaEventSink}. Call {@link #start()} when the application
+ * starts, so that the first publication does not wait for a transactional producer, and {@link #shutdown()} to close
+ * the sink's producers when the application stops.
  *
  * @author Allard Buijze
  * @since 5.5.0
@@ -132,6 +133,21 @@ public class KafkaEventSink implements EventSink {
         this.publisher = new Publisher<>(clientFactory, configuration, configuration.codec());
     }
 
+    /**
+     * Publishes the given {@code events} to Kafka, as the configured {@link ConfirmationMode} describes.
+     * <p>
+     * The events are claimed against the entitlement, encoded and handed to a Kafka producer on the calling thread.
+     * Handing a record to a producer may block that thread for up to the producer's {@code max.block.ms}, while the
+     * producer fetches topic metadata or waits for room in its buffer, in every confirmation mode. In the
+     * {@link ConfirmationMode#TRANSACTIONAL} mode, the calling thread also begins the processing context's Kafka
+     * transaction. Outside a processing context, a configured
+     * {@link KafkaEventSinkConfiguration#commitExecutor(java.util.concurrent.Executor) commit executor} runs the
+     * transaction instead, so that the calling thread does not wait for Kafka.
+     *
+     * @param context the processing context the events are published in, or {@code null} to publish them right away
+     * @param events  the events to publish
+     * @return a future that completes when the events are published, as the confirmation mode describes
+     */
     @Override
     public CompletableFuture<Void> publish(@Nullable ProcessingContext context,
                                            List<? extends EventMessage> events) {
@@ -141,6 +157,18 @@ public class KafkaEventSink implements EventSink {
         } catch (RuntimeException e) {
             return CompletableFuture.failedFuture(e);
         }
+    }
+
+    /**
+     * Prepares this sink for publishing. In the {@link ConfirmationMode#TRANSACTIONAL} mode, it creates the first
+     * transactional producer and initializes its transactions, so that the first publication does not wait for that.
+     * Failing to create the producer is logged, and leaves creating it to the first publication. The other modes
+     * create their producer when they first publish.
+     *
+     * @return a future that completes when this sink is prepared
+     */
+    public CompletableFuture<Void> start() {
+        return publisher.start();
     }
 
     /**
@@ -321,6 +349,15 @@ public class KafkaEventSink implements EventSink {
                 }
             }
             return producer;
+        }
+
+        private CompletableFuture<Void> start() {
+            TransactionalPublisher<V> transactionalPublisher = transactional;
+            if (transactionalPublisher == null) {
+                return FutureUtils.emptyCompletedFuture();
+            }
+            return CompletableFuture.runAsync(transactionalPublisher::createFirstProducer,
+                                              Thread.ofVirtual().name("KafkaEventSink-start")::start);
         }
 
         /**

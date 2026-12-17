@@ -255,15 +255,48 @@ class TransactionalPublisherTest {
          */
         private void assertTwoOpenTransactionsUseSeparateProducers() {
             int before = clientFactory.producers().size();
-            CompletableFuture<Void> first = testSubject.publishOutsideContext(records("open-1"));
-            CompletableFuture<Void> second = testSubject.publishOutsideContext(records("open-2"));
+            CompletableFuture<Void> first = publishInContext(testSubject, "open-1");
+            CompletableFuture<Void> second = publishInContext(testSubject, "open-2");
             assertThat(clientFactory.producers()).hasSize(before + 1);
             runCommits();
             assertThat(List.of(first, second)).allSatisfy(f -> assertThat(f).succeedsWithin(Duration.ofSeconds(5)));
         }
 
+        private static CompletableFuture<Void> publishInContext(TransactionalPublisher<byte[]> publisher,
+                                                                String value) {
+            return UnitOfWorkTestUtils.aUnitOfWork().executeWithResult(ctx -> {
+                publisher.send(ctx, records(value));
+                return FutureUtils.emptyCompletedFuture();
+            });
+        }
+
+        private static void assertRejectedByTheExecutor(CompletableFuture<Void> result) {
+            assertThat(result).failsWithin(Duration.ofSeconds(5))
+                              .withThrowableThat()
+                              .havingRootCause()
+                              .isInstanceOf(RejectedExecutionException.class);
+        }
+
         @Test
-        void rejectedCommitAbortsTheTransactionAndReturnsTheProducer() {
+        void publicationOutsideAContextRunsTheWholeTransactionOnTheExecutor() {
+            // when
+            CompletableFuture<Void> result = testSubject.publishOutsideContext(records("p-1"));
+
+            // then - not even a producer is created before the executor runs the transaction
+            assertThat(result).isNotDone();
+            assertThat(clientFactory.producers()).isEmpty();
+
+            // when
+            runCommits();
+
+            // then
+            assertThat(result).succeedsWithin(Duration.ofSeconds(5));
+            assertThat(producer(0).transactionCommitted()).isTrue();
+            assertThat(producer(0).history()).hasSize(1);
+        }
+
+        @Test
+        void rejectedPublicationOutsideAContextFailsWithoutCreatingAProducer() {
             // given
             TransactionalPublisher<byte[]> rejecting = publisher(task -> {
                 throw new RejectedExecutionException("executor shut down");
@@ -274,6 +307,21 @@ class TransactionalPublisherTest {
 
             // then
             assertPublicationFailure(result, RejectedExecutionException.class);
+            assertThat(clientFactory.producers()).isEmpty();
+        }
+
+        @Test
+        void rejectedCommitAbortsTheTransactionAndReturnsTheProducer() {
+            // given
+            TransactionalPublisher<byte[]> rejecting = publisher(task -> {
+                throw new RejectedExecutionException("executor shut down");
+            });
+
+            // when
+            CompletableFuture<Void> result = publishInContext(rejecting, "p-1");
+
+            // then
+            assertRejectedByTheExecutor(result);
             MockProducer<String, byte[]> producer = producer(0);
             assertThat(producer.transactionAborted()).isTrue();
             assertThat(producer.closed()).isFalse();
@@ -288,10 +336,10 @@ class TransactionalPublisherTest {
             clientFactory.prepareProducers(p -> p.abortTransactionException = new KafkaException("abort failed"));
 
             // when
-            CompletableFuture<Void> result = rejecting.publishOutsideContext(records("p-1"));
+            CompletableFuture<Void> result = publishInContext(rejecting, "p-1");
 
             // then
-            assertPublicationFailure(result, RejectedExecutionException.class);
+            assertRejectedByTheExecutor(result);
             assertThat(producer(0).closed()).isTrue();
         }
 
@@ -429,6 +477,45 @@ class TransactionalPublisherTest {
             // then - the context itself commits, without a Kafka transaction
             assertThat(result).succeedsWithin(Duration.ofSeconds(5));
             assertThat(clientFactory.producers()).hasSize(1);
+        }
+    }
+
+    @Nested
+    class CreatingTheFirstProducer {
+
+        private final TransactionalPublisher<byte[]> testSubject = publisher(null);
+
+        @Test
+        void createsAnInitializedProducerThatTheFirstPublicationUses() {
+            // when
+            testSubject.createFirstProducer();
+
+            // then
+            assertThat(clientFactory.producers()).hasSize(1);
+            assertThat(producer(0).transactionInitialized()).isTrue();
+
+            // when
+            testSubject.publishOutsideContext(records("p-1")).orTimeout(5, TimeUnit.SECONDS).join();
+
+            // then
+            assertThat(clientFactory.producers()).hasSize(1);
+            assertThat(producer(0).history()).hasSize(1);
+        }
+
+        @Test
+        void failingToCreateTheProducerLeavesItToTheFirstPublication() {
+            // given
+            clientFactory.failCreationWith(new KafkaException("broker unavailable"));
+
+            // when
+            testSubject.createFirstProducer();
+            clientFactory.failCreationWith(null);
+            testSubject.publishOutsideContext(records("p-1")).orTimeout(5, TimeUnit.SECONDS).join();
+
+            // then
+            assertThat(clientFactory.producers()).hasSize(1);
+            assertThat(clientFactory.producerProperties().getFirst())
+                    .containsEntry(ProducerConfig.TRANSACTIONAL_ID_CONFIG, PREFIX + "0");
         }
     }
 

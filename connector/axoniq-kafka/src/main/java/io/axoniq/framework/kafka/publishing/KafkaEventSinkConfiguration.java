@@ -183,8 +183,9 @@ public final class KafkaEventSinkConfiguration {
      * <p>
      * By default, the commit runs on, and blocks, the thread that commits the processing context, for at most the
      * producer's {@code max.block.ms}. With a commit executor, that thread is released, and the processing context
-     * completes its commit once the Kafka transaction has committed. The other confirmation modes ignore this
-     * setting.
+     * completes its commit once the Kafka transaction has committed. Events published outside a processing context
+     * get a transaction of their own, which then runs entirely on the commit executor: beginning it, sending the
+     * records and committing it. The other confirmation modes ignore this setting.
      *
      * @param commitExecutor the executor on which to commit Kafka transactions
      * @return the current instance, for fluent interfacing

@@ -91,7 +91,7 @@ class TransactionalPublisher<V> {
         ContextTransaction transaction = context.computeResourceIfAbsent(transactionKey, () -> {
             ContextTransaction created = new ContextTransaction();
             // Registered before a producer is borrowed, so that a publish too late in the context leaks nothing.
-            PublishingSupport.onPrepareCommit(context, created::commit);
+            PublishingSupport.onPrepareCommit(context, () -> created.commit(commitExecutor));
             context.onError((c, phase, error) -> created.abort());
             return created;
         });
@@ -99,13 +99,30 @@ class TransactionalPublisher<V> {
     }
 
     /**
-     * Sends the given {@code records} in a Kafka transaction of their own, and commits it.
+     * Sends the given {@code records} in a Kafka transaction of their own, and commits it. With a commit executor, the
+     * whole transaction runs on that executor, so the caller does not wait for Kafka. Without one, it runs on the
+     * calling thread.
      *
      * @param records the records to send
      * @return a future that completes when the transaction committed
-     * @throws KafkaPublicationException if beginning the transaction or sending a record failed
+     * @throws KafkaPublicationException if beginning the transaction or sending a record failed on the calling thread
      */
     CompletableFuture<Void> publishOutsideContext(List<ProducerRecord<String, V>> records) {
+        Executor executor = commitExecutor;
+        if (executor == null) {
+            return sendAndCommit(records);
+        }
+        try {
+            return CompletableFuture.supplyAsync(() -> sendAndCommit(records), executor)
+                                    .thenCompose(Function.identity());
+        } catch (RejectedExecutionException e) {
+            return CompletableFuture.failedFuture(
+                    new KafkaPublicationException("Publishing the events to Kafka could not be scheduled.", e)
+            );
+        }
+    }
+
+    private CompletableFuture<Void> sendAndCommit(List<ProducerRecord<String, V>> records) {
         ContextTransaction transaction = new ContextTransaction();
         try {
             transaction.send(records);
@@ -113,7 +130,20 @@ class TransactionalPublisher<V> {
             transaction.abort();
             throw e;
         }
-        return transaction.commit();
+        // Already on the commit executor, if there is one.
+        return transaction.commit(null);
+    }
+
+    /**
+     * Creates the first transactional producer and initializes its transactions, so that the first publication does
+     * not wait for that. A failure is logged; the first publication then creates the producer instead.
+     */
+    void createFirstProducer() {
+        try {
+            pool.release(pool.borrow());
+        } catch (RuntimeException e) {
+            logger.warn("Creating a transactional Kafka producer failed. The first publication tries again.", e);
+        }
     }
 
     /**
@@ -201,10 +231,11 @@ class TransactionalPublisher<V> {
         }
 
         /**
-         * Commits the transaction. Only the first call to commit or abort takes the producer: it alone returns the
-         * producer to the pool or discards it, and every later send is rejected.
+         * Commits the transaction, on the given {@code executor} if there is one. Only the first call to commit or
+         * abort takes the producer: it alone returns the producer to the pool or discards it, and every later send is
+         * rejected.
          */
-        private CompletableFuture<Void> commit() {
+        private CompletableFuture<Void> commit(@Nullable Executor executor) {
             Producer<String, V> current;
             synchronized (this) {
                 if (finished) {
@@ -216,15 +247,14 @@ class TransactionalPublisher<V> {
             if (current == null) {
                 return FutureUtils.emptyCompletedFuture();
             }
-            Executor executor = commitExecutor;
             if (executor == null) {
                 // Blocks the thread that commits the processing context, for at most the producer's max.block.ms.
                 // Acceptable as the default: the context cannot complete its commit before Kafka has answered anyway,
                 // and the processor's thread waits for that context. A commit executor frees the thread.
-                return commit(current);
+                return commitWith(current);
             }
             try {
-                return CompletableFuture.supplyAsync(() -> commit(current), executor)
+                return CompletableFuture.supplyAsync(() -> commitWith(current), executor)
                                         .thenCompose(Function.identity());
             } catch (RejectedExecutionException e) {
                 abortAndReturn(current);
@@ -234,7 +264,7 @@ class TransactionalPublisher<V> {
             }
         }
 
-        private CompletableFuture<Void> commit(Producer<String, V> current) {
+        private CompletableFuture<Void> commitWith(Producer<String, V> current) {
             try {
                 Throwable failed = failure;
                 if (failed != null) {
