@@ -282,6 +282,69 @@ class WorkflowConfigurerHibernationTest {
         }
 
         @Test
+        void failsACancellationAskedAgainBeforeTheRetryOfAFailedHandOver() throws InterruptedException {
+            // given: a hibernated workflow with as many payments queued as its queue holds, the load of the wake of the
+            // first payment held, and a cancellation whose wake failed to hand its request over
+            var configuration = start(true);
+            var engine = engine(configuration);
+            var manager = find(configuration, WorkflowManager.class).orElseThrow();
+            var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
+            awaitHibernated(configuration, workflowId);
+            storageEngine.holdSourcingOf(workflowId);
+            IntStream.range(0, WorkflowEngineHibernationAccess.maxQueuedEvents())
+                     .forEach(i -> WorkflowEngineHibernationAccess.deliver(
+                             engine,
+                             workflowId,
+                             new GenericEventMessage(new MessageType("paid"), Map.of("orderId", "order-1"))
+                     ));
+            assertThat(storageEngine.awaitHeldSourcing()).isTrue();
+            assertThatThrownBy(() -> manager.findOne(WorkflowStateQuery.byWorkflowId(workflowId))
+                                            .requestWorkflowCancellation(null)
+                                            .orTimeout(10, TimeUnit.SECONDS)
+                                            .join())
+                    .hasMessageContaining("could not be woken from hibernation");
+
+            // when: the cancellation is asked again while the workflow is still hibernated
+            var again = manager.findOne(WorkflowStateQuery.byWorkflowId(workflowId))
+                               .requestWorkflowCancellation(null)
+                               .orTimeout(10, TimeUnit.SECONDS);
+
+            // then: it fails as well, instead of reporting a cancellation that never happened
+            assertThat(WorkflowEngineHibernationAccess.isHibernated(engine, workflowId)).isTrue();
+            assertThatThrownBy(again::join).hasMessageContaining("could not be woken from hibernation");
+            storageEngine.releaseHeldSourcing();
+            awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED);
+        }
+
+        @Test
+        void isForgottenByAnEngineShutdownWhileItHibernates() throws InterruptedException {
+            // given: a workflow that is hibernating, with the timer of its hibernation held by the scheduler
+            scheduler = new GatedScheduler();
+            scheduler.holdHibernation();
+            var configuration = start(true);
+            var engine = engine(configuration);
+            var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
+            await().atMost(5, TimeUnit.SECONDS).pollInterval(Duration.ofMillis(50)).until(() -> {
+                WorkflowEngineHibernationAccess.runIdleScan(engine);
+                return scheduler.holdsHibernation();
+            });
+
+            // when: the engine shuts down before the hibernation is recorded
+            var shutDown = new CountDownLatch(1);
+            Thread.ofPlatform().start(() -> {
+                engine.shutdown();
+                shutDown.countDown();
+            });
+            // The hibernation holds the segment lock, so the shutdown cannot finish before the hibernation does.
+            assertThat(shutDown.await(500, TimeUnit.MILLISECONDS)).isFalse();
+            scheduler.releaseHeldHibernation();
+            assertThat(shutDown.await(5, TimeUnit.SECONDS)).isTrue();
+
+            // then: an engine that shut down keeps no hibernated workflow, which would wake in it later
+            assertThat(WorkflowEngineHibernationAccess.isHibernated(engine, workflowId)).isFalse();
+        }
+
+        @Test
         void isForgottenByASegmentReleaseWhileItsFailedWakeIsRetried() throws InterruptedException {
             // given: a sleep of 2 seconds, and an event store that cannot be read when the deadline expires, so the
             // wake fails and schedules its retry, which the scheduler holds
@@ -929,11 +992,12 @@ class WorkflowConfigurerHibernationTest {
                                    .contextFactory(c -> HibernationContext::new);
         if (hibernation) {
             // left out otherwise, so the disabled case runs on the default
-            var settings = WorkflowHibernationConfiguration.defaults();
-            module.withHibernation(hibernationInterval > 0
-                                           ? settings.withIdleScanInterval(Duration.ofMillis(hibernationInterval))
-                                                     .withAwakenRetryInterval(Duration.ofMillis(hibernationInterval))
-                                           : settings);
+            var settings = WorkflowHibernationConfiguration.builder();
+            if (hibernationInterval > 0) {
+                settings.idleScanInterval(Duration.ofMillis(hibernationInterval))
+                        .awakenRetryInterval(Duration.ofMillis(hibernationInterval));
+            }
+            module.withHibernation(settings.build());
         }
         if (!history) {
             module.withoutHistory();
@@ -1252,7 +1316,8 @@ class WorkflowConfigurerHibernationTest {
 
     /**
      * Delegates to a {@link DefaultWorkflowScheduler}. While told to, it holds the next timer that the retry of a
-     * failed wake schedules until released, so the retry keeps the lock of its workflow meanwhile.
+     * failed wake schedules until released, so the retry keeps the lock of its workflow meanwhile. It holds the next
+     * timer that a hibernation schedules the same way, so the hibernation keeps the segment lock meanwhile.
      */
     private static final class GatedScheduler implements WorkflowScheduler {
 
@@ -1261,6 +1326,21 @@ class WorkflowConfigurerHibernationTest {
         private final CountDownLatch retryWakeHeld = new CountDownLatch(1);
         private final CountDownLatch retryWakeReleased = new CountDownLatch(1);
         private volatile boolean holdRetryWake;
+        private final CountDownLatch hibernationHeld = new CountDownLatch(1);
+        private final CountDownLatch hibernationReleased = new CountDownLatch(1);
+        private volatile boolean holdHibernation;
+
+        private void holdHibernation() {
+            holdHibernation = true;
+        }
+
+        private boolean holdsHibernation() {
+            return hibernationHeld.getCount() == 0;
+        }
+
+        private void releaseHeldHibernation() {
+            hibernationReleased.countDown();
+        }
 
         private void holdRetryWake() {
             holdRetryWake = true;
@@ -1276,6 +1356,7 @@ class WorkflowConfigurerHibernationTest {
 
         private void shutdown() {
             releaseHeldRetryWake();
+            releaseHeldHibernation();
             timerExecutor.shutdownNow();
         }
 
@@ -1287,6 +1368,16 @@ class WorkflowConfigurerHibernationTest {
                 retryWakeHeld.countDown();
                 try {
                     retryWakeReleased.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            if (holdHibernation && StackWalker.getInstance().walk(
+                    frames -> frames.anyMatch(frame -> frame.getMethodName().equals("recordHibernation")))) {
+                holdHibernation = false;
+                hibernationHeld.countDown();
+                try {
+                    hibernationReleased.await(10, TimeUnit.SECONDS);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }

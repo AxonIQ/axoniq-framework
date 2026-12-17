@@ -21,38 +21,39 @@ import static org.axonframework.common.BuilderUtils.assertThat;
  * unreachable, is tried again after 1 second, and then after twice as long each time, up to the
  * {@link #awakenRetryInterval() awaken retry interval}.
  * <p>
- * Start from the {@link #defaults() defaults} and change what you need:
+ * Create the settings with a {@link #builder() builder}, which starts from the {@link #defaults() defaults}:
  * <pre>{@code
  * WorkflowModule.configure("order-workflows", SimpleWorkflowContext.class)
  *               .definition(d -> d.autodetected(c -> new OrderFulfillmentWorkflow()))
- *               .withHibernation(WorkflowHibernationConfiguration.defaults()
- *                                                                .withIdleScanInterval(Duration.ofSeconds(10))
- *                                                                .withAwakenRetryInterval(Duration.ofSeconds(5)));
+ *               .withHibernation(WorkflowHibernationConfiguration.builder()
+ *                                                                .idleScanInterval(Duration.ofSeconds(10))
+ *                                                                .awakenRetryInterval(Duration.ofSeconds(5))
+ *                                                                .build());
  * }</pre>
  *
- * @param idleScanInterval    the time between 2 idle scans
- * @param awakenRetryInterval the longest wait before a failed wake is tried again
  * @author Stefan Dragisic
  * @since 5.5.0
  */
-public record WorkflowHibernationConfiguration(Duration idleScanInterval, Duration awakenRetryInterval) {
+public final class WorkflowHibernationConfiguration {
 
     private static final Duration DEFAULT_IDLE_SCAN_INTERVAL = Duration.ofSeconds(30);
     private static final Duration DEFAULT_AWAKEN_RETRY_INTERVAL = Duration.ofSeconds(30);
 
+    private final Duration idleScanInterval;
+    private final Duration awakenRetryInterval;
+
+    private WorkflowHibernationConfiguration(Builder builder) {
+        this.idleScanInterval = builder.idleScanInterval;
+        this.awakenRetryInterval = builder.awakenRetryInterval;
+    }
+
     /**
-     * Creates hibernation settings with the given intervals.
+     * Returns a builder of hibernation settings, which starts from the {@link #defaults() default settings}.
      *
-     * @param idleScanInterval    the time between 2 idle scans
-     * @param awakenRetryInterval the longest wait before a failed wake is tried again
-     * @throws org.axonframework.common.AxonConfigurationException if {@code idleScanInterval} or
-     *                                                             {@code awakenRetryInterval} is not positive
+     * @return a builder of hibernation settings
      */
-    public WorkflowHibernationConfiguration {
-        requireNonNull(idleScanInterval, "The idle scan interval must not be null.");
-        assertThat(idleScanInterval, Duration::isPositive, "The idle scan interval must be positive.");
-        requireNonNull(awakenRetryInterval, "The awaken retry interval must not be null.");
-        assertThat(awakenRetryInterval, Duration::isPositive, "The awaken retry interval must be positive.");
+    public static Builder builder() {
+        return new Builder();
     }
 
     /**
@@ -62,28 +63,75 @@ public record WorkflowHibernationConfiguration(Duration idleScanInterval, Durati
      * @return the default hibernation settings
      */
     public static WorkflowHibernationConfiguration defaults() {
-        return new WorkflowHibernationConfiguration(DEFAULT_IDLE_SCAN_INTERVAL, DEFAULT_AWAKEN_RETRY_INTERVAL);
+        return builder().build();
     }
 
     /**
-     * Returns a copy of these settings with the given {@code idleScanInterval}.
+     * Returns the time between 2 idle scans.
      *
-     * @param idleScanInterval the time between 2 idle scans
-     * @return a copy of these settings with the given idle scan interval
-     * @throws org.axonframework.common.AxonConfigurationException if {@code idleScanInterval} is not positive
+     * @return the time between 2 idle scans
      */
-    public WorkflowHibernationConfiguration withIdleScanInterval(Duration idleScanInterval) {
-        return new WorkflowHibernationConfiguration(idleScanInterval, awakenRetryInterval);
+    public Duration idleScanInterval() {
+        return idleScanInterval;
     }
 
     /**
-     * Returns a copy of these settings with the given {@code awakenRetryInterval}.
+     * Returns the longest wait before a failed wake is tried again.
      *
-     * @param awakenRetryInterval the longest wait before a failed wake is tried again
-     * @return a copy of these settings with the given awaken retry interval
-     * @throws org.axonframework.common.AxonConfigurationException if {@code awakenRetryInterval} is not positive
+     * @return the longest wait before a failed wake is tried again
      */
-    public WorkflowHibernationConfiguration withAwakenRetryInterval(Duration awakenRetryInterval) {
-        return new WorkflowHibernationConfiguration(idleScanInterval, awakenRetryInterval);
+    public Duration awakenRetryInterval() {
+        return awakenRetryInterval;
+    }
+
+    /**
+     * Builder of a {@link WorkflowHibernationConfiguration}, created by
+     * {@link WorkflowHibernationConfiguration#builder()}. A setting that is not given keeps its default: an idle scan
+     * every 30 seconds, and at most 30 seconds between 2 tries of a failed wake.
+     */
+    public static final class Builder {
+
+        private Duration idleScanInterval = DEFAULT_IDLE_SCAN_INTERVAL;
+        private Duration awakenRetryInterval = DEFAULT_AWAKEN_RETRY_INTERVAL;
+
+        private Builder() {
+        }
+
+        /**
+         * Sets the time between 2 idle scans. Defaults to 30 seconds.
+         *
+         * @param idleScanInterval the time between 2 idle scans
+         * @return this builder, for method chaining
+         * @throws org.axonframework.common.AxonConfigurationException if {@code idleScanInterval} is not positive
+         */
+        public Builder idleScanInterval(Duration idleScanInterval) {
+            requireNonNull(idleScanInterval, "The idle scan interval must not be null.");
+            assertThat(idleScanInterval, Duration::isPositive, "The idle scan interval must be positive.");
+            this.idleScanInterval = idleScanInterval;
+            return this;
+        }
+
+        /**
+         * Sets the longest wait before a failed wake is tried again. Defaults to 30 seconds.
+         *
+         * @param awakenRetryInterval the longest wait before a failed wake is tried again
+         * @return this builder, for method chaining
+         * @throws org.axonframework.common.AxonConfigurationException if {@code awakenRetryInterval} is not positive
+         */
+        public Builder awakenRetryInterval(Duration awakenRetryInterval) {
+            requireNonNull(awakenRetryInterval, "The awaken retry interval must not be null.");
+            assertThat(awakenRetryInterval, Duration::isPositive, "The awaken retry interval must be positive.");
+            this.awakenRetryInterval = awakenRetryInterval;
+            return this;
+        }
+
+        /**
+         * Builds the hibernation settings.
+         *
+         * @return the hibernation settings
+         */
+        public WorkflowHibernationConfiguration build() {
+            return new WorkflowHibernationConfiguration(this);
+        }
     }
 }

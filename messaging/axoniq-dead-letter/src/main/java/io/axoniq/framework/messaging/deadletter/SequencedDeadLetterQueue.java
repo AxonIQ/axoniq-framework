@@ -8,16 +8,16 @@
 
 package io.axoniq.framework.messaging.deadletter;
 
-import org.jspecify.annotations.Nullable;
+import org.axonframework.common.infra.DescribableComponent;
 import org.axonframework.messaging.core.Message;
+import org.axonframework.messaging.core.unitofwork.ProcessingContext;
+import org.jspecify.annotations.Nullable;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
-
-import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 
 /**
  * Interface describing the required functionality for a dead letter queue. Contains several FIFO-ordered sequences of
@@ -41,7 +41,7 @@ import org.axonframework.messaging.core.unitofwork.ProcessingContext;
  * @see DeadLetter
  * @since 4.6.0
  */
-public interface SequencedDeadLetterQueue<M extends Message> {
+public interface SequencedDeadLetterQueue<M extends Message> extends DescribableComponent {
 
     /**
      * Enqueues a {@link DeadLetter dead letter} containing an implementation of {@code M} to this queue.

@@ -48,28 +48,26 @@ class WorkflowHibernationConfigurationTest {
     class IdleScanInterval {
 
         @Test
-        void isReplacedInACopy() {
-            // given
-            var defaults = WorkflowHibernationConfiguration.defaults();
-
+        void isSetByTheBuilder() {
             // when
-            var configuration = defaults.withIdleScanInterval(Duration.ofSeconds(10));
+            var configuration = WorkflowHibernationConfiguration.builder()
+                                                                .idleScanInterval(Duration.ofSeconds(10))
+                                                                .build();
 
             // then
             assertThat(configuration.idleScanInterval()).isEqualTo(Duration.ofSeconds(10));
             assertThat(configuration.awakenRetryInterval()).isEqualTo(Duration.ofSeconds(30));
-            assertThat(defaults.idleScanInterval()).isEqualTo(Duration.ofSeconds(30));
         }
 
         @Test
         void mustBePositive() {
             // given
-            var defaults = WorkflowHibernationConfiguration.defaults();
+            var builder = WorkflowHibernationConfiguration.builder();
 
             // when / then
-            assertThatThrownBy(() -> defaults.withIdleScanInterval(Duration.ZERO))
+            assertThatThrownBy(() -> builder.idleScanInterval(Duration.ZERO))
                     .isInstanceOf(AxonConfigurationException.class);
-            assertThatThrownBy(() -> defaults.withIdleScanInterval(Duration.ofSeconds(-1)))
+            assertThatThrownBy(() -> builder.idleScanInterval(Duration.ofSeconds(-1)))
                     .isInstanceOf(AxonConfigurationException.class);
         }
     }
@@ -78,28 +76,26 @@ class WorkflowHibernationConfigurationTest {
     class AwakenRetryInterval {
 
         @Test
-        void isReplacedInACopy() {
-            // given
-            var defaults = WorkflowHibernationConfiguration.defaults();
-
+        void isSetByTheBuilder() {
             // when
-            var configuration = defaults.withAwakenRetryInterval(Duration.ofSeconds(5));
+            var configuration = WorkflowHibernationConfiguration.builder()
+                                                                .awakenRetryInterval(Duration.ofSeconds(5))
+                                                                .build();
 
             // then
             assertThat(configuration.awakenRetryInterval()).isEqualTo(Duration.ofSeconds(5));
             assertThat(configuration.idleScanInterval()).isEqualTo(Duration.ofSeconds(30));
-            assertThat(defaults.awakenRetryInterval()).isEqualTo(Duration.ofSeconds(30));
         }
 
         @Test
         void mustBePositive() {
             // given
-            var defaults = WorkflowHibernationConfiguration.defaults();
+            var builder = WorkflowHibernationConfiguration.builder();
 
             // when / then
-            assertThatThrownBy(() -> defaults.withAwakenRetryInterval(Duration.ZERO))
+            assertThatThrownBy(() -> builder.awakenRetryInterval(Duration.ZERO))
                     .isInstanceOf(AxonConfigurationException.class);
-            assertThatThrownBy(() -> defaults.withAwakenRetryInterval(Duration.ofSeconds(-1)))
+            assertThatThrownBy(() -> builder.awakenRetryInterval(Duration.ofSeconds(-1)))
                     .isInstanceOf(AxonConfigurationException.class);
         }
     }

@@ -302,9 +302,10 @@ public class ConfigurationExamples {
         // tag::hibernation-interval[]
         WorkflowModule.configure("order-workflows", SimpleWorkflowContext.class)
                       .definition(d -> d.autodetected(c -> new OrderFulfillmentWorkflow()))
-                      .withHibernation(WorkflowHibernationConfiguration.defaults()
-                                                                       .withIdleScanInterval(Duration.ofSeconds(10))
-                                                                       .withAwakenRetryInterval(Duration.ofSeconds(5)));
+                      .withHibernation(WorkflowHibernationConfiguration.builder()
+                                                                       .idleScanInterval(Duration.ofSeconds(10))
+                                                                       .awakenRetryInterval(Duration.ofSeconds(5))
+                                                                       .build());
         // end::hibernation-interval[]
     }
 

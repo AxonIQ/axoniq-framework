@@ -15,6 +15,7 @@ import io.axoniq.framework.messaging.multitenancy.api.TenantDescriptor;
 import io.axoniq.framework.messaging.multitenancy.api.TenantNotResolvedException;
 import org.axonframework.common.annotation.Internal;
 import org.axonframework.common.configuration.Configuration;
+import org.axonframework.common.infra.ComponentDescriptor;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.eventhandling.EventMessage;
 import org.jspecify.annotations.Nullable;
@@ -143,5 +144,13 @@ public class TenantRoutingSequencedDeadLetterQueue implements SequencedDeadLette
         } catch (TenantNotResolvedException exception) {
             return CompletableFuture.failedFuture(exception);
         }
+    }
+
+    @Override
+    public void describeTo(ComponentDescriptor descriptor) {
+        descriptor.describeProperty("processorName", processorName);
+        descriptor.describeProperty("configuration", configuration);
+        descriptor.describeProperty("factory", factory);
+        descriptor.describeProperty("registry", registry);
     }
 }

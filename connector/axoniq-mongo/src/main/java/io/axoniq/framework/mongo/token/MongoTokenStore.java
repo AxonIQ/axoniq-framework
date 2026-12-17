@@ -26,6 +26,7 @@ import io.axoniq.framework.mongo.transaction.ClientSessionTransactionManager;
 import io.axoniq.license.entitlement.EntitlementManager;
 import org.axonframework.common.ClockUtils;
 import org.axonframework.common.function.ThrowingFunction;
+import org.axonframework.common.infra.ComponentDescriptor;
 import org.axonframework.common.tx.TransactionalExecutor;
 import org.axonframework.conversion.Converter;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
@@ -550,5 +551,14 @@ public class MongoTokenStore implements TokenStore {
             return null;
         }
         return LegacyTokenTypes.deserialize(converter, data.getData(), type);
+    }
+
+    @Override
+    public void describeTo(ComponentDescriptor descriptor) {
+        descriptor.describeProperty("transactionalExecutorProvider", transactionalExecutorProvider);
+        descriptor.describeProperty("converter", converter);
+        descriptor.describeProperty("collection", collection);
+        descriptor.describeProperty("claimTimeout", claimTimeout);
+        descriptor.describeProperty("nodeId", nodeId);
     }
 }

@@ -853,7 +853,8 @@ public class WorkflowEngine implements
             beforeStart.accept(execution);
         } catch (Throwable e) {
             // The wake is tried again and loads the workflow anew, so this execution must not stay behind unstarted.
-            removeExecution(workflowId);
+            workflowExecutionRepository.remove(workflowId);
+            checkpointWorkIndex.unregister(workflowId);
             throw e;
         }
         // A workflow adopted by a claim can wake while its segment catches up. It then starts with the other restored
