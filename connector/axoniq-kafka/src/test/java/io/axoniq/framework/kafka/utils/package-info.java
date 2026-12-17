@@ -7,7 +7,7 @@
  */
 
 /**
- * Test utilities of the Kafka connector: a shared test broker, a recording client factory and entitlement manager, and
+ * Test utilities of the Kafka connector: a recording client factory and entitlement manager, and
  * builders of consumed records.
  */
 @NullMarked
