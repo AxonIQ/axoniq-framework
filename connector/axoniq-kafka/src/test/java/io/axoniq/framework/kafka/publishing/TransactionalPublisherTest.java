@@ -46,7 +46,7 @@ class TransactionalPublisherTest {
 
     private TransactionalPublisher<byte[]> publisher(@Nullable Executor commitExecutor) {
         return new TransactionalPublisher<>(clientFactory, Map.of(), new ByteArraySerializer(), PREFIX,
-                                            commitExecutor);
+                                            KafkaEventSinkConfiguration.DEFAULT_MAX_IDLE_PRODUCERS, commitExecutor);
     }
 
     private static List<ProducerRecord<String, byte[]>> records(String... values) {
@@ -169,7 +169,8 @@ class TransactionalPublisherTest {
 
         private final RecordingKafkaClientFactory unacknowledging = new RecordingKafkaClientFactory(false);
         private final TransactionalPublisher<byte[]> testSubject = new TransactionalPublisher<>(
-                unacknowledging, Map.of(), new ByteArraySerializer(), PREFIX, null
+                unacknowledging, Map.of(), new ByteArraySerializer(), PREFIX,
+                KafkaEventSinkConfiguration.DEFAULT_MAX_IDLE_PRODUCERS, null
         );
 
         @Test

@@ -66,6 +66,7 @@ class TransactionalPublisher<V> {
      * @param producerProperties    the settings of the producers
      * @param valueSerializer       the serializer of the record values
      * @param transactionalIdPrefix the prefix of the producers' transactional identifiers
+     * @param maxIdleProducers      the most producers the pool keeps idle
      * @param commitExecutor        the executor committing transactions, or {@code null} to commit on the thread that
      *                              commits the processing context
      */
@@ -73,8 +74,10 @@ class TransactionalPublisher<V> {
                            Map<String, Object> producerProperties,
                            Serializer<V> valueSerializer,
                            String transactionalIdPrefix,
+                           int maxIdleProducers,
                            @Nullable Executor commitExecutor) {
-        this.pool = new ProducerPool<>(clientFactory, producerProperties, valueSerializer, transactionalIdPrefix);
+        this.pool = new ProducerPool<>(clientFactory, producerProperties, valueSerializer, transactionalIdPrefix,
+                                       maxIdleProducers);
         this.commitExecutor = commitExecutor;
     }
 

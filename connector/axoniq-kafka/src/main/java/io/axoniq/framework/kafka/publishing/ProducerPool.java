@@ -18,23 +18,27 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.TreeSet;
 
 /**
  * A pool of transactional {@link Producer Producers}, so that each processing context publishes in a Kafka transaction
  * of its own.
  * <p>
- * A Kafka producer runs one transaction at a time, while processing contexts run concurrently. The pool hands out an
- * idle producer, or creates a new one when none is idle. A new producer gets the lowest transactional identifier that
- * no live producer of the pool uses: {@code <prefix>0}, {@code <prefix>1}, and so on. The identifiers of discarded
- * producers are reused first.
+ * A Kafka producer runs one transaction at a time, while processing contexts run concurrently. The pool hands out the
+ * idle producer with the lowest transactional identifier, or creates a new one when none is idle. A new producer gets
+ * the lowest transactional identifier that no live producer of the pool uses: {@code <prefix>0}, {@code <prefix>1},
+ * and so on. The identifiers of discarded producers are reused first.
+ * <p>
+ * The pool has no upper bound on the producers in use: it creates one for every transaction that runs while all others
+ * are in use, so the number of producers follows the number of processing contexts that publish at the same time. It
+ * keeps at most a configured number of producers idle, and closes a producer that is released while that many are
+ * idle already, keeping the ones with the lowest identifiers.
  * <p>
  * Kafka fences off an older producer when a new one initializes with the same transactional identifier, and aborts
  * the older producer's open transaction. That protects against producers a crashed instance left behind only for the
@@ -59,7 +63,9 @@ class ProducerPool<V> {
     private final Map<String, Object> producerProperties;
     private final Serializer<V> valueSerializer;
     private final String transactionalIdPrefix;
-    private final Deque<Producer<String, V>> idle = new ArrayDeque<>();
+    private final int maxIdleProducers;
+    // The idle producers by their identifier, so that the lowest identifiers are handed out first and kept longest.
+    private final TreeMap<Integer, Producer<String, V>> idle = new TreeMap<>();
     private final Map<Producer<String, V>, Integer> identifiers = new IdentityHashMap<>();
     private final TreeSet<Integer> freeIdentifiers = new TreeSet<>();
     private int nextIdentifier;
@@ -73,20 +79,23 @@ class ProducerPool<V> {
      * @param producerProperties    the producer settings specific to the owning sink
      * @param valueSerializer       the serializer for record values
      * @param transactionalIdPrefix the prefix of the transactional identifiers of the producers
+     * @param maxIdleProducers      the most producers the pool keeps idle, closing those released beyond it
      */
     ProducerPool(KafkaClientFactory clientFactory,
                  Map<String, Object> producerProperties,
                  Serializer<V> valueSerializer,
-                 String transactionalIdPrefix) {
+                 String transactionalIdPrefix,
+                 int maxIdleProducers) {
         this.clientFactory = clientFactory;
         this.producerProperties = producerProperties;
         this.valueSerializer = valueSerializer;
         this.transactionalIdPrefix = transactionalIdPrefix;
+        this.maxIdleProducers = maxIdleProducers;
     }
 
     /**
-     * Hands out an idle producer, or creates one when none is idle. The caller owns the producer until it
-     * {@link #release(Producer) releases} or {@link #discard(Producer) discards} it.
+     * Hands out the idle producer with the lowest identifier, or creates one when none is idle. The caller owns the
+     * producer until it {@link #release(Producer) releases} or {@link #discard(Producer) discards} it.
      *
      * @return a transactional producer that is not running a transaction
      * @throws IllegalStateException if the pool is closed
@@ -95,11 +104,11 @@ class ProducerPool<V> {
         int identifier;
         synchronized (this) {
             if (closed) {
-                throw new IllegalStateException("The Kafka sink is shut down and no longer publishes events.");
+                throw PublishingSupport.sinkShutDown();
             }
-            Producer<String, V> producer = idle.poll();
-            if (producer != null) {
-                return producer;
+            Map.Entry<Integer, Producer<String, V>> lowestIdle = idle.pollFirstEntry();
+            if (lowestIdle != null) {
+                return lowestIdle.getValue();
             }
             identifier = freeIdentifiers.isEmpty() ? nextIdentifier++ : freeIdentifiers.pollFirst();
         }
@@ -136,20 +145,34 @@ class ProducerPool<V> {
     }
 
     /**
-     * Returns the given {@code producer} to the pool, to run another transaction. Closes the producer instead when the
-     * pool is closed.
+     * Returns the given {@code producer} to the pool, to run another transaction. When the pool already keeps the most
+     * idle producers it may, it closes the idle producer with the highest identifier, which may be the given one, and
+     * frees that identifier. Closes the producer instead when the pool is closed.
      *
      * @param producer the producer to return, which is not running a transaction
      */
     void release(Producer<String, V> producer) {
+        Producer<String, V> surplus;
+        Duration timeout;
         synchronized (this) {
-            if (!closed) {
-                idle.push(producer);
-                return;
+            if (closed) {
+                identifiers.remove(producer);
+                surplus = producer;
+                timeout = closeTimeout;
+            } else {
+                idle.put(identifiers.get(producer), producer);
+                if (idle.size() <= maxIdleProducers) {
+                    return;
+                }
+                Map.Entry<Integer, Producer<String, V>> highestIdle = idle.pollLastEntry();
+                identifiers.remove(highestIdle.getValue());
+                freeIdentifiers.add(highestIdle.getKey());
+                surplus = highestIdle.getValue();
+                // An idle producer has nothing left to send: its transaction committed or aborted.
+                timeout = Duration.ZERO;
             }
-            identifiers.remove(producer);
         }
-        closeQuietly(producer, closeTimeout);
+        closeQuietly(surplus, timeout);
     }
 
     /**
@@ -176,11 +199,11 @@ class ProducerPool<V> {
      * @param timeout the longest time to wait for the producers to close
      */
     void close(Duration timeout) {
-        Deque<Producer<String, V>> toClose;
+        List<Producer<String, V>> toClose;
         synchronized (this) {
             closed = true;
             closeTimeout = timeout;
-            toClose = new ArrayDeque<>(idle);
+            toClose = List.copyOf(idle.values());
             idle.clear();
             toClose.forEach(identifiers::remove);
         }

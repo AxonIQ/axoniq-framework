@@ -64,6 +64,13 @@ class KafkaEventSinkConfigurationTest {
         }
 
         @Test
+        void rejectsANonPositiveNumberOfIdleProducers() {
+            // when / then
+            assertThatThrownBy(() -> defaults.maxIdleProducers(0))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("maxIdleProducers");
+        }
+
+        @Test
         void rejectsATransactionalIdentifierInTheProducerProperties() {
             // when / then - the sink sets the transactional identifiers of its producers itself
             assertThatThrownBy(() -> defaults.producerProperties(
@@ -84,6 +91,7 @@ class KafkaEventSinkConfigurationTest {
             KafkaEventSinkConfiguration changed = defaults.confirmationMode(ConfirmationMode.TRANSACTIONAL)
                                                           .transactionalIdPrefix("parcels-1-")
                                                           .commitExecutor(executor)
+                                                          .maxIdleProducers(3)
                                                           .producerProperties(Map.of("linger.ms", 5));
 
             // then
@@ -91,6 +99,7 @@ class KafkaEventSinkConfigurationTest {
             assertThat(changed.confirmationMode()).isEqualTo(ConfirmationMode.TRANSACTIONAL);
             assertThat(changed.transactionalIdPrefix()).isEqualTo("parcels-1-");
             assertThat(changed.commitExecutor()).isSameAs(executor);
+            assertThat(changed.maxIdleProducers()).isEqualTo(3);
             assertThat(changed.producerProperties()).containsEntry("linger.ms", 5);
         }
 
@@ -101,6 +110,7 @@ class KafkaEventSinkConfigurationTest {
             assertThat(defaults.ackTimeout()).isEqualTo(KafkaEventSinkConfiguration.DEFAULT_ACK_TIMEOUT);
             assertThat(defaults.transactionalIdPrefix()).isNull();
             assertThat(defaults.commitExecutor()).isNull();
+            assertThat(defaults.maxIdleProducers()).isEqualTo(KafkaEventSinkConfiguration.DEFAULT_MAX_IDLE_PRODUCERS);
             assertThat(defaults.producerProperties()).isEmpty();
         }
     }

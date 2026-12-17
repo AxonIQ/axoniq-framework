@@ -28,8 +28,11 @@ import static org.awaitility.Awaitility.await;
 class ProducerPoolTest {
 
     private final RecordingKafkaClientFactory clientFactory = new RecordingKafkaClientFactory(true);
-    private final ProducerPool<byte[]> testSubject =
-            new ProducerPool<>(clientFactory, Map.of(), new ByteArraySerializer(), "parcels-");
+    private final ProducerPool<byte[]> testSubject = pool(KafkaEventSinkConfiguration.DEFAULT_MAX_IDLE_PRODUCERS);
+
+    private ProducerPool<byte[]> pool(int maxIdleProducers) {
+        return new ProducerPool<>(clientFactory, Map.of(), new ByteArraySerializer(), "parcels-", maxIdleProducers);
+    }
 
     private List<Object> transactionalIdentifiers() {
         return clientFactory.producerProperties().stream()
@@ -93,6 +96,60 @@ class ProducerPoolTest {
             assertThat(again).isSameAs(producer);
             assertThat(clientFactory.producers()).hasSize(1);
         }
+
+        @Test
+        void handsOutTheIdleProducerWithTheLowestIdentifierFirst() {
+            // given - released in the order of their identifiers
+            Producer<String, byte[]> first = testSubject.borrow();
+            Producer<String, byte[]> second = testSubject.borrow();
+            testSubject.release(first);
+            testSubject.release(second);
+
+            // when
+            Producer<String, byte[]> borrowed = testSubject.borrow();
+
+            // then
+            assertThat(borrowed).isSameAs(first);
+        }
+    }
+
+    @Nested
+    class IdleCeiling {
+
+        private final ProducerPool<byte[]> testSubject = pool(2);
+
+        @Test
+        void closesTheProducerWithTheHighestIdentifierWhenTooManyAreIdle() {
+            // given - three producers in use, of which the lowest is released last
+            List<Producer<String, byte[]>> inUse =
+                    List.of(testSubject.borrow(), testSubject.borrow(), testSubject.borrow());
+            testSubject.release(inUse.get(2));
+            testSubject.release(inUse.get(1));
+
+            // when
+            testSubject.release(inUse.get(0));
+
+            // then
+            List<MockProducer<String, byte[]>> producers = clientFactory.producers();
+            assertThat(producers).extracting(MockProducer::closed).containsExactly(false, false, true);
+        }
+
+        @Test
+        void reusesTheIdentifierOfAClosedSurplusProducer() {
+            // given
+            List<Producer<String, byte[]>> inUse =
+                    List.of(testSubject.borrow(), testSubject.borrow(), testSubject.borrow());
+            inUse.forEach(testSubject::release);
+
+            // when - three transactions run at once again
+            testSubject.borrow();
+            testSubject.borrow();
+            testSubject.borrow();
+
+            // then - the third gets a new producer under the identifier of the closed one
+            assertThat(transactionalIdentifiers()).containsExactly("parcels-0", "parcels-1", "parcels-2",
+                                                                   "parcels-2");
+        }
     }
 
     @Nested
@@ -153,7 +210,8 @@ class ProducerPoolTest {
             testSubject.close(Duration.ZERO);
 
             // when / then
-            assertThatThrownBy(testSubject::borrow).isInstanceOf(IllegalStateException.class);
+            assertThatThrownBy(testSubject::borrow).isInstanceOf(IllegalStateException.class)
+                                                   .hasMessageContaining("shut down");
         }
     }
 }

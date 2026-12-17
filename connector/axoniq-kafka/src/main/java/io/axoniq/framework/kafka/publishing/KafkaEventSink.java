@@ -191,6 +191,7 @@ public class KafkaEventSink implements EventSink {
         descriptor.describeProperty("recordKeyResolver", configuration.recordKeyResolver());
         descriptor.describeProperty("confirmationMode", configuration.confirmationMode());
         descriptor.describeProperty("ackTimeout", configuration.ackTimeout());
+        descriptor.describeProperty("maxIdleProducers", configuration.maxIdleProducers());
     }
 
     /**
@@ -217,6 +218,7 @@ public class KafkaEventSink implements EventSink {
                                                    configuration.producerProperties(),
                                                    codec.valueSerde().serializer(),
                                                    prefix,
+                                                   configuration.maxIdleProducers(),
                                                    configuration.commitExecutor())
                     : null;
         }

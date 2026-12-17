@@ -30,6 +30,7 @@ import static io.axoniq.framework.kafka.common.KafkaConnectorUtils.requirePositi
  *     <li>the {@link ConfirmationMode#WAIT_FOR_ACK} confirmation mode, with an acknowledgement timeout of
  *     {@link #DEFAULT_ACK_TIMEOUT};</li>
  *     <li>no producer settings besides those of the {@link io.axoniq.framework.kafka.common.KafkaClientFactory};</li>
+ *     <li>at most {@link #DEFAULT_MAX_IDLE_PRODUCERS} idle transactional producers;</li>
  *     <li>no commit executor: a Kafka transaction commits on the thread that commits the processing context.</li>
  * </ul>
  * <pre>{@code
@@ -55,6 +56,11 @@ public final class KafkaEventSinkConfiguration {
      * The default confirmation mode: {@link ConfirmationMode#WAIT_FOR_ACK}.
      */
     public static final ConfirmationMode DEFAULT_CONFIRMATION_MODE = ConfirmationMode.WAIT_FOR_ACK;
+    /**
+     * The default number of transactional producers a sink keeps idle in the {@link ConfirmationMode#TRANSACTIONAL}
+     * mode: 10.
+     */
+    public static final int DEFAULT_MAX_IDLE_PRODUCERS = 10;
 
     private final KafkaEventCodec<?> codec;
     private TopicResolver topicResolver;
@@ -62,6 +68,7 @@ public final class KafkaEventSinkConfiguration {
     private ConfirmationMode confirmationMode = DEFAULT_CONFIRMATION_MODE;
     private Duration ackTimeout = DEFAULT_ACK_TIMEOUT;
     private @Nullable String transactionalIdPrefix;
+    private int maxIdleProducers = DEFAULT_MAX_IDLE_PRODUCERS;
     private Map<String, Object> producerProperties = Map.of();
     private @Nullable Executor commitExecutor;
 
@@ -149,6 +156,28 @@ public final class KafkaEventSinkConfiguration {
             throw new IllegalArgumentException("The transactionalIdPrefix must not be blank.");
         }
         this.transactionalIdPrefix = transactionalIdPrefix;
+        return this;
+    }
+
+    /**
+     * Sets how many transactional producers the {@link ConfirmationMode#TRANSACTIONAL} mode keeps idle, ready for the
+     * next transaction.
+     * <p>
+     * The sink runs every Kafka transaction on a producer of its own, and creates a producer whenever a transaction
+     * begins while all others are in use. The number of producers therefore follows the number of processing contexts
+     * that publish at the same time, which this setting does not limit. A producer released while this many are idle
+     * already is closed, keeping the producers with the lowest transactional identifiers. Defaults to
+     * {@link #DEFAULT_MAX_IDLE_PRODUCERS}. The other confirmation modes ignore this setting.
+     *
+     * @param maxIdleProducers the most transactional producers to keep idle, which must be positive
+     * @return the current instance, for fluent interfacing
+     * @throws IllegalArgumentException if the {@code maxIdleProducers} is zero or negative
+     */
+    public KafkaEventSinkConfiguration maxIdleProducers(int maxIdleProducers) {
+        if (maxIdleProducers <= 0) {
+            throw new IllegalArgumentException("The maxIdleProducers must be positive.");
+        }
+        this.maxIdleProducers = maxIdleProducers;
         return this;
     }
 
@@ -251,6 +280,15 @@ public final class KafkaEventSinkConfiguration {
     }
 
     /**
+     * Returns how many transactional producers the {@link ConfirmationMode#TRANSACTIONAL} mode keeps idle.
+     *
+     * @return the most idle transactional producers
+     */
+    public int maxIdleProducers() {
+        return maxIdleProducers;
+    }
+
+    /**
      * Returns the producer settings specific to this sink, which take precedence over those of the client factory.
      *
      * @return the producer settings, as an unmodifiable map
@@ -276,6 +314,7 @@ public final class KafkaEventSinkConfiguration {
                 + ", confirmationMode=" + confirmationMode
                 + ", ackTimeout=" + ackTimeout
                 + ", transactionalIdPrefix=" + transactionalIdPrefix
+                + ", maxIdleProducers=" + maxIdleProducers
                 + ", producerProperties=" + producerProperties.keySet()
                 + ", commitExecutor=" + commitExecutor + "}";
     }
