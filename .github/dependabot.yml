@@ -22,6 +22,7 @@ updates:
     directory: "/"
     exclude-paths:
       - "legacy-support/axoniq-legacy/**"
+      - "examples/**"
     schedule:
       interval: weekly
       day: "sunday"
@@ -81,6 +82,28 @@ updates:
         versions: [ "[3.0.0,)" ]
       - dependency-name: "com.github.kagkarlsson:db-scheduler"
         versions: [ "[17.0.0,)" ]
+
+  # The examples pin their own versions, in line with build/parent/pom.xml, so Spring Boot stays on the same major
+  # version.
+  - package-ecosystem: maven
+    directory: "/examples"
+    schedule:
+      interval: weekly
+      day: "sunday"
+    open-pull-requests-limit: 5
+    labels:
+      - "Type: Dependency Upgrade"
+      - "Priority 1: Must"
+    milestone: 6
+    groups:
+      example-dependencies:
+        update-types:
+          - "patch"
+          - "minor"
+          - "major"
+    ignore:
+      - dependency-name: "org.springframework.boot:*"
+        versions: [ "[4.0.0,)" ]
 
   - package-ecosystem: npm
     directory: "/docs/_playbook"

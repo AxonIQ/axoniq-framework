@@ -75,6 +75,7 @@
         <findbugs-jsr305.version>3.0.2</findbugs-jsr305.version>
         <javassist.version>3.33.0-GA</javassist.version>
         <eaio-uuid.version>3.2</eaio-uuid.version>
+        <!-- Kafka -->
         <kafka-clients.version>4.3.1</kafka-clients.version>
         <cloudevents.version>5.0.0</cloudevents.version>
         <!-- kafka-clients brings lz4-java 1.10.2, which has known vulnerabilities (CVE-2026-59949 and others). -->
@@ -420,6 +421,7 @@
                 <version>${eaio-uuid.version}</version>
             </dependency>
 
+            <!-- Kafka -->
             <dependency>
                 <groupId>org.apache.kafka</groupId>
                 <artifactId>kafka-clients</artifactId>
