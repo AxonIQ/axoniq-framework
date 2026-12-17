@@ -10,6 +10,7 @@ package io.axoniq.framework.springboot.actuator.kafka;
 import io.axoniq.framework.kafka.configuration.KafkaConnectorStatus;
 import io.axoniq.framework.kafka.subscribing.KafkaSourceStatus;
 import io.axoniq.framework.kafka.subscribing.StoppedPartition;
+import org.axonframework.common.annotation.Internal;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.actuate.health.AbstractHealthIndicator;
 import org.springframework.boot.actuate.health.Health;
@@ -33,10 +34,14 @@ import java.util.Objects;
  * <p>
  * The {@link io.axoniq.framework.springboot.autoconfig.KafkaActuatorAutoConfiguration} registers this indicator when
  * Spring Boot Actuator is on the classpath. Disable it with {@code management.health.kafka-connector.enabled=false}.
+ * <p>
+ * Internal, because Spring Boot Actuator reports the health it describes; applications do not interact with the
+ * indicator itself.
  *
  * @author Allard Buijze
  * @since 5.5.0
  */
+@Internal
 public class KafkaConnectorHealthIndicator extends AbstractHealthIndicator {
 
     private final ObjectProvider<KafkaConnectorStatus> status;

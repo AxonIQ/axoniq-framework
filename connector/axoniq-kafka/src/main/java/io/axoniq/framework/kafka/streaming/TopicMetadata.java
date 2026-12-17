@@ -20,7 +20,6 @@ import org.apache.kafka.common.IsolationLevel;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.UnknownTopicOrPartitionException;
 import org.axonframework.common.FutureUtils;
-import org.axonframework.common.annotation.Internal;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Duration;
@@ -44,13 +43,10 @@ import java.util.stream.Stream;
  * <p>
  * The metadata client is created when first needed, with the connection settings among the source's consumer
  * properties, and closed when the source shuts down.
- * <p>
- * Internal, because it is created by and only reachable through {@link KafkaStreamableEventSource}.
  *
  * @author Allard Buijze
  * @since 5.5.0
  */
-@Internal
 final class TopicMetadata {
 
     private static final Duration ADMIN_CLOSE_TIMEOUT = Duration.ofSeconds(5);

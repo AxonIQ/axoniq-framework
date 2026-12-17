@@ -33,7 +33,6 @@ import org.apache.kafka.common.errors.RecordDeserializationException;
 import org.apache.kafka.common.errors.RetriableException;
 import org.apache.kafka.common.errors.WakeupException;
 import org.axonframework.common.FutureUtils;
-import org.axonframework.common.annotation.Internal;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory;
 import org.axonframework.messaging.eventhandling.EventMessage;
@@ -100,14 +99,11 @@ import java.util.regex.Pattern;
  * consumer leaves the group. Besides waiting for records, it blocks inside {@code poll} while Kafka takes partitions
  * away, for at most the revocation timeout plus the time to commit. Keep this well below
  * {@code max.poll.interval.ms}.
- * <p>
- * Internal, because it is created by and only reachable through {@link KafkaSubscribableEventSource}.
  *
  * @param <V> the type of record value
  * @author Allard Buijze
  * @since 5.5.0
  */
-@Internal
 class GroupConsumer<V> implements Runnable {
 
     private static final Logger logger = LoggerFactory.getLogger(GroupConsumer.class);

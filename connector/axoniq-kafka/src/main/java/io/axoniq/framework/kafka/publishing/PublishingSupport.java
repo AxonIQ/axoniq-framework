@@ -11,7 +11,6 @@ package io.axoniq.framework.kafka.publishing;
 import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.axonframework.common.FutureUtils;
-import org.axonframework.common.annotation.Internal;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 
 import java.util.concurrent.CompletableFuture;
@@ -20,13 +19,10 @@ import java.util.function.Supplier;
 /**
  * Sending records and reporting the rejections and failures of publishing, shared by the {@link KafkaEventSink} and
  * the {@link TransactionalPublisher} of its {@link ConfirmationMode#TRANSACTIONAL} mode.
- * <p>
- * Internal, because it only serves the publishing of {@link KafkaEventSink}.
  *
  * @author Allard Buijze
  * @since 5.5.0
  */
-@Internal
 final class PublishingSupport {
 
     private PublishingSupport() {

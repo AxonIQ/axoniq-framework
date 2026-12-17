@@ -17,20 +17,16 @@ import org.apache.kafka.common.errors.InvalidGroupIdException;
 import org.apache.kafka.common.errors.InvalidTopicException;
 import org.apache.kafka.common.errors.SecurityDisabledException;
 import org.apache.kafka.common.errors.UnsupportedVersionException;
-import org.axonframework.common.annotation.Internal;
 
 import java.util.List;
 
 /**
  * Classifies the failures that end a consumer of a {@link KafkaSubscribableEventSource}: whether retrying can resolve
  * them, and which ones need a log message of their own.
- * <p>
- * Internal, because it only serves the failure handling of the {@link GroupConsumer}.
  *
  * @author Allard Buijze
  * @since 5.5.0
  */
-@Internal
 final class ConsumerFailures {
 
     // In kafka-clients 4, the authentication, authorization, unsupported-version and invalid-topic exceptions extend

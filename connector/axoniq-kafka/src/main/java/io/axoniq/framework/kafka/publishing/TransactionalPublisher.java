@@ -16,7 +16,6 @@ import org.apache.kafka.common.errors.ProducerFencedException;
 import org.apache.kafka.common.errors.TimeoutException;
 import org.apache.kafka.common.serialization.Serializer;
 import org.axonframework.common.FutureUtils;
-import org.axonframework.common.annotation.Internal;
 import org.axonframework.messaging.core.Context.ResourceKey;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.jspecify.annotations.Nullable;
@@ -40,14 +39,11 @@ import java.util.function.Function;
  * get a transaction of their own, which commits right away. Each transaction runs on a producer borrowed from a
  * {@link ProducerPool} that this publisher owns; the producer goes back to the pool, or is discarded, exactly once,
  * when the transaction commits or aborts.
- * <p>
- * Internal, because it is created by and only reachable through {@link KafkaEventSink}.
  *
  * @param <V> the type of record value
  * @author Allard Buijze
  * @since 5.5.0
  */
-@Internal
 class TransactionalPublisher<V> {
 
     private static final Logger logger = LoggerFactory.getLogger(TransactionalPublisher.class);

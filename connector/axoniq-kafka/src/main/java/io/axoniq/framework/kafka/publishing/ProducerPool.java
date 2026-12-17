@@ -13,7 +13,6 @@ import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.common.serialization.Serializer;
 import org.apache.kafka.common.serialization.StringSerializer;
-import org.axonframework.common.annotation.Internal;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -46,14 +45,11 @@ import java.util.TreeSet;
  * transactions of its higher identifiers to expire after {@code transaction.timeout.ms}, which holds back consumers
  * reading with {@code isolation.level=read_committed} until then. Instances that share a prefix fence each other's
  * producers continually, so every application instance needs a prefix of its own.
- * <p>
- * Internal, because the {@link TransactionalPublisher} of a {@link KafkaEventSink} owns its pool.
  *
  * @param <V> the type of record value the producers send
  * @author Allard Buijze
  * @since 5.5.0
  */
-@Internal
 class ProducerPool<V> {
 
     private static final Logger logger = LoggerFactory.getLogger(ProducerPool.class);

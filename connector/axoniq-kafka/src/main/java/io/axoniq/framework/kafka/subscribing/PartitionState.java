@@ -10,7 +10,6 @@ package io.axoniq.framework.kafka.subscribing;
 
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.common.TopicPartition;
-import org.axonframework.common.annotation.Internal;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
@@ -34,13 +33,10 @@ import java.util.concurrent.CompletableFuture;
  * the source. {@link #isClaimed(long)} and {@link #claimed(long)} are called by the threads that process the
  * partition's records, one record at a time. And {@link Batch#cancelled()} is read by those threads, to stop
  * processing a batch after the record in progress.
- * <p>
- * Internal, because it is an implementation detail of {@link GroupConsumer}.
  *
  * @author Allard Buijze
  * @since 5.5.0
  */
-@Internal
 final class PartitionState {
 
     private static final long NONE = -1;
@@ -55,10 +51,7 @@ final class PartitionState {
 
     /**
      * The records of one partition that were fetched together, while they are processed.
-     * <p>
-     * Internal, because it only tracks the processing of a {@link GroupConsumer}.
      */
-    @Internal
     static final class Batch {
 
         private final PartitionState state;

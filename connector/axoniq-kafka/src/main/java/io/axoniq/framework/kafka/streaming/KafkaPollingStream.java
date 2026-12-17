@@ -26,7 +26,6 @@ import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.RecordDeserializationException;
 import org.apache.kafka.common.errors.WakeupException;
 import org.axonframework.common.ClockUtils;
-import org.axonframework.common.annotation.Internal;
 import org.axonframework.messaging.core.Context;
 import org.axonframework.messaging.core.MessageStream;
 import org.axonframework.messaging.core.QueueMessageStream;
@@ -67,14 +66,11 @@ import java.util.concurrent.locks.LockSupport;
  * Every event carries the cumulative {@link KafkaTrackingToken} in its context: the position after the event in its
  * own partition, and the latest position in all other partitions. Records that are skipped, because they carry no
  * event or do not match the stream's criteria, advance the token of the next event that is delivered.
- * <p>
- * Internal, because it is created by and only reachable through {@link KafkaStreamableEventSource}.
  *
  * @param <V> the type of record value
  * @author Allard Buijze
  * @since 5.5.0
  */
-@Internal
 class KafkaPollingStream<V> implements Runnable {
 
     private static final Logger logger = LoggerFactory.getLogger(KafkaPollingStream.class);

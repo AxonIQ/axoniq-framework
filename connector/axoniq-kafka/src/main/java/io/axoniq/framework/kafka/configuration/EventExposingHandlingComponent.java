@@ -9,7 +9,6 @@
 package io.axoniq.framework.kafka.configuration;
 
 import io.axoniq.framework.kafka.publishing.RecordKeyResolver;
-import org.axonframework.common.annotation.Internal;
 import org.axonframework.messaging.core.Context.ResourceKey;
 import org.axonframework.messaging.core.LegacyResources;
 import org.axonframework.messaging.core.Message;
@@ -29,13 +28,10 @@ import java.util.Set;
  * <p>
  * It marks the context it publishes in, so that the sink's {@link #keyingByAggregate(RecordKeyResolver) record key
  * resolver} can key exposed events by the identifier of the aggregate they belong to.
- * <p>
- * Internal, because {@link KafkaConnector#exposeEvents} builds it for the processor it configures.
  *
  * @author Allard Buijze
  * @since 5.5.0
  */
-@Internal
 final class EventExposingHandlingComponent extends DelegatingEventHandlingComponent {
 
     private static final ResourceKey<Boolean> EXPOSED = ResourceKey.withLabel("kafkaExposedEvent");

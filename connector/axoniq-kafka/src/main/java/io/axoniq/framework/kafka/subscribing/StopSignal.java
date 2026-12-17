@@ -8,7 +8,6 @@
 
 package io.axoniq.framework.kafka.subscribing;
 
-import org.axonframework.common.annotation.Internal;
 
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
@@ -22,13 +21,10 @@ import java.util.concurrent.TimeoutException;
  * Until the stop is {@link #request(Duration) requested}, waits that use this signal run to their own deadline. Once it
  * is requested, every wait ends at the stop deadline at the latest, also a wait that began before the request, so that
  * all waits while stopping together stay within the time given to stop.
- * <p>
- * Internal, because it only coordinates the shutdown of the components of the subscribable Kafka event source.
  *
  * @author Allard Buijze
  * @since 5.5.0
  */
-@Internal
 final class StopSignal {
 
     private final CompletableFuture<Void> requested = new CompletableFuture<>();

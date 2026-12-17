@@ -20,7 +20,6 @@ import io.axoniq.license.entitlement.EntitlementMessageType;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.TopicPartition;
 import org.axonframework.common.FutureUtils;
-import org.axonframework.common.annotation.Internal;
 import org.axonframework.messaging.core.Context;
 import org.axonframework.messaging.core.Context.ResourceKey;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
@@ -58,14 +57,11 @@ import java.util.function.Function;
  * Thread confinement: processing never runs on the polling thread, nor on the thread that completed the previous unit
  * of work. The polling thread only submits the first unit of work of a batch to the executor. The units of work of a
  * batch are processed one at a time, so each batch is touched by one thread at a time.
- * <p>
- * Internal, because it is an implementation detail of {@link GroupConsumer}.
  *
  * @param <V> the type of record value
  * @author Allard Buijze
  * @since 5.5.0
  */
-@Internal
 final class BatchProcessor<V> {
 
     private final KafkaSubscribableEventSourceConfiguration configuration;
