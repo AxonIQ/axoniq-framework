@@ -40,6 +40,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -655,8 +656,13 @@ public class WorkflowEngine implements
 
     private void logFailedRestore(Segment segment, @Nullable Throwable failure) {
         if (failure != null) {
-            logger.error("Restoring the workflow executions of segment {} did not complete within {}; failing the "
-                                 + "claim so the coordinator can hand the segment out again.",
+            if (failure.getCause() instanceof RejectedExecutionException) {
+                logger.info("Restoring the workflow executions of segment {} was rejected because this node is "
+                                    + "stopping; failing the claim.", segment.getSegmentId());
+                return;
+            }
+            logger.error("Restoring the workflow executions of segment {} did not complete (restore timeout {}); "
+                                 + "failing the claim so the coordinator can hand the segment out again.",
                          segment.getSegmentId(), restoreTimeout, failure);
         }
     }

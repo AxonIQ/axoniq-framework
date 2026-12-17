@@ -8,6 +8,10 @@
 package io.axoniq.framework.workflow.runtime.execution;
 
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowExecution;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.test.appender.ListAppender;
 import org.axonframework.common.configuration.ComponentNotFoundException;
 import org.axonframework.messaging.core.ApplicationContext;
 import org.axonframework.messaging.core.unitofwork.SimpleUnitOfWorkFactory;
@@ -18,6 +22,7 @@ import org.junit.jupiter.api.*;
 
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeoutException;
 
 import static io.axoniq.framework.workflow.runtime.execution.SegmentTestFixtures.*;
@@ -95,6 +100,35 @@ class WorkflowEngineSegmentCallbackTest {
                             segment as claimed while none of its instances is running; never completing it holds the segment \
                             on this node with no diagnostics.""")
                 .hasCauseInstanceOf(TimeoutException.class);
+    }
+
+    @Test
+    void aClaimRejectedByAStoppingNodeFailsWithoutLoggingAnError() {
+        // given
+        var workflowStore = mock(WorkflowStore.class);
+        // A load rejected by an executor that is already shut down, which is what a stopping node looks like from here.
+        when(workflowStore.loadRunningWorkflows(any()))
+                .thenReturn(CompletableFuture.failedFuture(new RejectedExecutionException("executor shut down")));
+        var engine = engine(new InMemoryWorkflowExecutionRepository(), workflowStore);
+        var logger = (Logger) LogManager.getLogger(WorkflowEngine.class);
+        var appender = new ListAppender("WorkflowEngineSegmentCallbackTest");
+        appender.start();
+        logger.addAppender(appender);
+
+        try {
+            // when
+            var claim = engine.restoreWorkflowsFor(SEGMENT,
+                                                   null,
+                                                   new StubProcessingContext(),
+                                                   new StubProcessingContext());
+
+            // then
+            assertThatThrownBy(claim::join).hasCauseInstanceOf(RejectedExecutionException.class);
+            assertThat(appender.getEvents()).noneMatch(event -> event.getLevel() == Level.ERROR);
+        } finally {
+            logger.removeAppender(appender);
+            appender.stop();
+        }
     }
 
     @Test
