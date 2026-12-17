@@ -19,6 +19,7 @@ import org.axonframework.common.configuration.ComponentRegistry;
 import org.axonframework.common.configuration.ConfigurationEnhancer;
 import org.axonframework.eventsourcing.configuration.EventSourcingConfigurer;
 import org.axonframework.eventsourcing.eventstore.EventStore;
+import org.axonframework.eventsourcing.eventstore.inmemory.InMemoryEventStorageEngine;
 import org.axonframework.messaging.core.MessageStream;
 import org.axonframework.messaging.core.MessageType;
 import org.axonframework.messaging.core.SubscribableEventSource;
@@ -173,13 +174,10 @@ final class EventTransformationConfigurationEnhancerTest {
 
         @Test
         void doesNotTransformTheEventStoreTwiceWhenItIsAlsoRegisteredAsStreamableEventSource() {
-            // given
-            EventStore delegate = Mockito.mock(EventStore.class);
-
-            // when
+            // given / when
             AxonConfiguration config =
                     EventSourcingConfigurer.create()
-                                           .registerEventStore(c -> delegate)
+                                           .registerEventStorageEngine(c -> new InMemoryEventStorageEngine())
                                            .componentRegistry(cr -> cr.registerComponent(
                                                    StreamableEventSource.class, "store",
                                                    c -> c.getComponent(EventStore.class)
