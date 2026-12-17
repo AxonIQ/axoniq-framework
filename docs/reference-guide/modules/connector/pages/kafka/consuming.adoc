@@ -125,7 +125,9 @@ To process events on threads of your choice instead, give the source an executor
 The application owns that executor: the source does not shut it down when it stops.
 An executor with fewer threads than the partitions a consumer processes at once makes partitions wait for each other.
 A record whose task the executor rejects, for example because its queue is full, is retried after the retry backoff, without applying the failed-record policy, as its event never ran.
-The executor must run every task it is given, or reject it by throwing a `RejectedExecutionException`: one that discards tasks silently, such as a `ThreadPoolExecutor` with `DiscardPolicy` or `DiscardOldestPolicy`, leaves the record's partition paused, without reporting it as stopped, until Kafka assigns the partition anew.
+The executor must run every task it is given on a thread of its own, or reject it by throwing a `RejectedExecutionException`.
+An executor that discards tasks silently would leave partitions paused without notice, and one that runs rejected tasks on the submitting thread would process events on a polling thread.
+The source therefore refuses a `ThreadPoolExecutor` with `DiscardPolicy`, `DiscardOldestPolicy` or `CallerRunsPolicy`, failing the configuration.
 
 The source reads with `isolation.level=read_committed`: records of aborted Kafka transactions are skipped, and consumption stops before the records of open ones.
 To read uncommitted records, set `isolation.level` in the source's own consumer properties, with `consumerProperties` or the source's `properties.isolation.level` property in Spring Boot.

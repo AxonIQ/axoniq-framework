@@ -20,6 +20,7 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionHandler;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 
@@ -359,11 +360,14 @@ public final class KafkaSubscribableEventSourceConfiguration {
      * consumer processes at once makes partitions wait for each other. A record whose task the executor rejects is
      * retried after the retry backoff, without applying the {@link FailedRecordPolicy}: the offsets of the records
      * before it are committed, and processing continues at that record. The executor must run every task it is given,
-     * or reject it by throwing a {@link java.util.concurrent.RejectedExecutionException}: an executor that discards
-     * tasks silently would leave the record's partition paused, without reporting it as stopped, until Kafka assigns
-     * the partition anew. A {@link ThreadPoolExecutor} with a {@link ThreadPoolExecutor.DiscardPolicy DiscardPolicy}
-     * or {@link ThreadPoolExecutor.DiscardOldestPolicy DiscardOldestPolicy} is therefore rejected. The polling threads
-     * never run on the executor; see {@link #threadFactory(ThreadFactory)}.
+     * or reject it by throwing a {@link java.util.concurrent.RejectedExecutionException}, on another thread than the
+     * one submitting it. An executor that discards tasks silently would leave the record's partition paused, without
+     * reporting it as stopped, until Kafka assigns the partition anew, and one that runs rejected tasks on the
+     * submitting thread would process events on a polling thread, which then stops polling and risks being evicted
+     * from the group. A {@link ThreadPoolExecutor} with a {@link ThreadPoolExecutor.DiscardPolicy DiscardPolicy},
+     * {@link ThreadPoolExecutor.DiscardOldestPolicy DiscardOldestPolicy} or
+     * {@link ThreadPoolExecutor.CallerRunsPolicy CallerRunsPolicy} is therefore rejected. The polling threads never
+     * run on the executor; see {@link #threadFactory(ThreadFactory)}.
      * <p>
      * The application owns the executor: the source does not shut it down when it stops, so shut it down after the
      * source has stopped.
@@ -371,18 +375,27 @@ public final class KafkaSubscribableEventSourceConfiguration {
      * @param executor the executor that processes events
      * @return the current instance, for fluent interfacing
      * @throws AxonConfigurationException if the {@code executor} is a {@link ThreadPoolExecutor} that discards tasks
-     *                                    it cannot run
+     *                                    it cannot run, or runs them on the submitting thread
      */
     public KafkaSubscribableEventSourceConfiguration executor(Executor executor) {
         Objects.requireNonNull(executor, "The executor must not be null.");
-        if (executor instanceof ThreadPoolExecutor pool
-                && (pool.getRejectedExecutionHandler() instanceof ThreadPoolExecutor.DiscardPolicy
-                || pool.getRejectedExecutionHandler() instanceof ThreadPoolExecutor.DiscardOldestPolicy)) {
-            throw new AxonConfigurationException(
-                    "The executor of the Kafka source for consumer group [" + groupId + "] discards tasks it cannot "
-                            + "run, which would leave partitions paused without notice. Use a rejected-execution "
-                            + "policy that throws, such as ThreadPoolExecutor.AbortPolicy."
-            );
+        if (executor instanceof ThreadPoolExecutor pool) {
+            RejectedExecutionHandler policy = pool.getRejectedExecutionHandler();
+            if (policy instanceof ThreadPoolExecutor.DiscardPolicy
+                    || policy instanceof ThreadPoolExecutor.DiscardOldestPolicy) {
+                throw new AxonConfigurationException(
+                        "The executor of the Kafka source for consumer group [" + groupId + "] discards tasks it "
+                                + "cannot run, which would leave partitions paused without notice. Use a "
+                                + "rejected-execution policy that throws, such as ThreadPoolExecutor.AbortPolicy."
+                );
+            }
+            if (policy instanceof ThreadPoolExecutor.CallerRunsPolicy) {
+                throw new AxonConfigurationException(
+                        "The executor of the Kafka source for consumer group [" + groupId + "] runs tasks it cannot "
+                                + "run on the submitting thread, which would process events on the polling thread. "
+                                + "Use a rejected-execution policy that throws, such as ThreadPoolExecutor.AbortPolicy."
+                );
+            }
         }
         this.executor = executor;
         return this;

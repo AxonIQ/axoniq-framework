@@ -119,6 +119,23 @@ class KafkaSubscribableEventSourceConfigurationTest {
     }
 
     @Test
+    void rejectsAnExecutorThatRunsTasksOnTheSubmittingThread() {
+        // given
+        ThreadPoolExecutor callerRuns = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
+                                                               new LinkedBlockingQueue<>(),
+                                                               new ThreadPoolExecutor.CallerRunsPolicy());
+
+        try {
+            // when / then
+            assertThatThrownBy(() -> defaults.executor(callerRuns))
+                    .isInstanceOf(AxonConfigurationException.class)
+                    .hasMessageContaining("polling thread");
+        } finally {
+            callerRuns.shutdown();
+        }
+    }
+
+    @Test
     void acceptsAnExecutorThatRejectsTasks() {
         // given
         ThreadPoolExecutor aborting = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
