@@ -139,18 +139,6 @@ class TransactionalPublisher<V> {
     }
 
     /**
-     * Creates the first transactional producer and initializes its transactions, so that the first publication does
-     * not wait for that. A failure is logged; the first publication then creates the producer instead.
-     */
-    void createFirstProducer() {
-        try {
-            pool.release(pool.borrow());
-        } catch (RuntimeException e) {
-            logger.warn("Creating a transactional Kafka producer failed. The first publication tries again.", e);
-        }
-    }
-
-    /**
      * Rejects beginning new transactions from now on, so that publishing in a processing context without a transaction
      * yet, or outside a processing context, fails with an {@link IllegalStateException}. Transactions that already
      * began can still send and commit.

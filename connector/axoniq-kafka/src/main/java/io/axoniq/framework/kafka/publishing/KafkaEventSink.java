@@ -77,9 +77,12 @@ import java.util.concurrent.TimeoutException;
  * <p>
  * The {@link io.axoniq.framework.kafka.configuration.KafkaConnector} registers each sink as an {@link EventSink}
  * component under the sink's name, separate from the application's own event sink. The registered component may be
- * decorated: depend on {@link EventSink}, not on {@code KafkaEventSink}. Call {@link #start()} when the application
- * starts, so that the first publication does not wait for a transactional producer, and {@link #shutdown()} to close
- * the sink's producers when the application stops.
+ * decorated: depend on {@link EventSink}, not on {@code KafkaEventSink}. Call {@link #shutdown()} to close the sink's
+ * producers when the application stops.
+ * <p>
+ * The sink creates its producers when it first needs them. In the {@link ConfirmationMode#TRANSACTIONAL} mode, the
+ * first transactional publication therefore also waits for the producer to initialize its transactions with the
+ * broker.
  *
  * @author Allard Buijze
  * @since 5.5.0
@@ -167,18 +170,6 @@ public class KafkaEventSink implements EventSink {
         } catch (RuntimeException e) {
             return CompletableFuture.failedFuture(e);
         }
-    }
-
-    /**
-     * Prepares this sink for publishing. In the {@link ConfirmationMode#TRANSACTIONAL} mode, it creates the first
-     * transactional producer and initializes its transactions, so that the first publication does not wait for that.
-     * Failing to create the producer is logged, and leaves creating it to the first publication. The other modes
-     * create their producer when they first publish.
-     *
-     * @return a future that completes when this sink is prepared
-     */
-    public CompletableFuture<Void> start() {
-        return publisher.start();
     }
 
     /**
@@ -361,15 +352,6 @@ public class KafkaEventSink implements EventSink {
                 }
             }
             return producer;
-        }
-
-        private CompletableFuture<Void> start() {
-            TransactionalPublisher<V> transactionalPublisher = transactional;
-            if (transactionalPublisher == null) {
-                return FutureUtils.emptyCompletedFuture();
-            }
-            return CompletableFuture.runAsync(transactionalPublisher::createFirstProducer,
-                                              Thread.ofVirtual().name("KafkaEventSink-start")::start);
         }
 
         /**

@@ -482,45 +482,6 @@ class TransactionalPublisherTest {
     }
 
     @Nested
-    class CreatingTheFirstProducer {
-
-        private final TransactionalPublisher<byte[]> testSubject = publisher(null);
-
-        @Test
-        void createsAnInitializedProducerThatTheFirstPublicationUses() {
-            // when
-            testSubject.createFirstProducer();
-
-            // then
-            assertThat(clientFactory.producers()).hasSize(1);
-            assertThat(producer(0).transactionInitialized()).isTrue();
-
-            // when
-            testSubject.publishOutsideContext(records("p-1")).orTimeout(5, TimeUnit.SECONDS).join();
-
-            // then
-            assertThat(clientFactory.producers()).hasSize(1);
-            assertThat(producer(0).history()).hasSize(1);
-        }
-
-        @Test
-        void failingToCreateTheProducerLeavesItToTheFirstPublication() {
-            // given
-            clientFactory.failCreationWith(new KafkaException("broker unavailable"));
-
-            // when
-            testSubject.createFirstProducer();
-            clientFactory.failCreationWith(null);
-            testSubject.publishOutsideContext(records("p-1")).orTimeout(5, TimeUnit.SECONDS).join();
-
-            // then
-            assertThat(clientFactory.producers()).hasSize(1);
-            assertThat(clientFactory.producerProperties().getFirst())
-                    .containsEntry(ProducerConfig.TRANSACTIONAL_ID_CONFIG, PREFIX + "0");
-        }
-    }
-
-    @Nested
     class RejectingTransactions {
 
         private final TransactionalPublisher<byte[]> testSubject = publisher(null);

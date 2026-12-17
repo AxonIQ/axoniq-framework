@@ -986,50 +986,6 @@ class KafkaEventSinkTest {
     }
 
     @Nested
-    class Starting {
-
-        private final RecordingKafkaClientFactory clientFactory = new RecordingKafkaClientFactory(true);
-
-        @Test
-        void transactionalSinkCreatesItsFirstProducerWhenStarting() {
-            // given
-            KafkaEventSink testSubject = new KafkaEventSink(
-                    clientFactory,
-                    baseConfiguration().confirmationMode(ConfirmationMode.TRANSACTIONAL)
-                                     .transactionalIdPrefix("parcels-1-")
-            );
-
-            // when
-            testSubject.start().orTimeout(5, TimeUnit.SECONDS).join();
-
-            // then
-            assertThat(clientFactory.producers()).singleElement()
-                                                 .satisfies(p -> assertThat(p.transactionInitialized()).isTrue());
-
-            // when
-            testSubject.publish(null, parcel("p-1")).orTimeout(5, TimeUnit.SECONDS).join();
-
-            // then - the first publication uses the producer created when starting
-            assertThat(clientFactory.producers()).hasSize(1);
-        }
-
-        @ParameterizedTest
-        @EnumSource(value = ConfirmationMode.class, names = {"NONE", "WAIT_FOR_ACK"})
-        void otherModesCreateNoProducerWhenStarting(ConfirmationMode confirmationMode) {
-            // given
-            KafkaEventSink testSubject = new KafkaEventSink(
-                    clientFactory, baseConfiguration().confirmationMode(confirmationMode)
-            );
-
-            // when
-            testSubject.start().orTimeout(5, TimeUnit.SECONDS).join();
-
-            // then
-            assertThat(clientFactory.producers()).isEmpty();
-        }
-    }
-
-    @Nested
     class Shutdown {
 
         private final RecordingKafkaClientFactory clientFactory = new RecordingKafkaClientFactory(true);
