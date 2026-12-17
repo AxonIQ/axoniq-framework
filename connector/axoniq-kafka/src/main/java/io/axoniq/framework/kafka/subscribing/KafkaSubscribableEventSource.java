@@ -8,13 +8,10 @@
 
 package io.axoniq.framework.kafka.subscribing;
 
-import io.axoniq.framework.kafka.codec.KafkaEventCodec;
 import io.axoniq.framework.kafka.common.ConsumerSettings;
 import io.axoniq.framework.kafka.common.KafkaAxoniqAddon;
 import io.axoniq.framework.kafka.common.KafkaClientFactory;
 import io.axoniq.license.entitlement.EntitlementManager;
-import org.apache.kafka.clients.consumer.ConsumerConfig;
-import org.apache.kafka.common.serialization.StringDeserializer;
 import org.axonframework.common.FutureUtils;
 import org.axonframework.common.Registration;
 import org.axonframework.common.infra.ComponentDescriptor;
@@ -27,18 +24,11 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 
 /**
@@ -107,7 +97,7 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
     private final EntitlementManager entitlementManager;
     private @Nullable BiFunction<List<? extends EventMessage>, @Nullable ProcessingContext, CompletableFuture<?>>
             subscriber;
-    private @Nullable Members<?> members;
+    private @Nullable ConsumerGroup<?> consumerGroup;
     private @Nullable Throwable failure;
     private CompletableFuture<Void> stopped = FutureUtils.emptyCompletedFuture();
     private boolean started;
@@ -149,9 +139,9 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
     }
 
     private static void warnAboutIgnoredSettings(KafkaSubscribableEventSourceConfiguration configuration) {
-        ConsumerSettings.warnAboutIgnoredGroupSettings(configuration.consumerProperties(),
-                                                       configuration.groupId(),
-                                                       logger);
+        ConsumerSettings.warnAboutIgnoredSubscribingSettings(configuration.consumerProperties(),
+                                                             configuration.groupId(),
+                                                             logger);
     }
 
     /**
@@ -201,7 +191,7 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
      */
     public synchronized void start() {
         started = true;
-        if (subscriber != null && members == null) {
+        if (subscriber != null && consumerGroup == null) {
             startMembers();
         }
     }
@@ -242,8 +232,8 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
         if (failure != null) {
             return new KafkaSourceStatus.Failed(failure);
         }
-        return members != null
-                ? new KafkaSourceStatus.Running(members.stoppedPartitions())
+        return consumerGroup != null
+                ? new KafkaSourceStatus.Running(consumerGroup.stoppedPartitions())
                 : KafkaSourceStatus.Stopped.INSTANCE;
     }
 
@@ -256,7 +246,16 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
             return;
         }
         failure = null;
-        Members<?> starting = new Members<>(configuration.codec());
+        ConsumerGroup<?> starting = new ConsumerGroup<>(clientFactory,
+                                                        configuration,
+                                                        configuration.codec(),
+                                                        unitOfWorkFactory,
+                                                        entitlementManager);
+        starting.failure().whenComplete((result, exception) -> {
+            if (exception != null) {
+                stopAfterFailure(starting, exception);
+            }
+        });
         try {
             starting.start(Objects.requireNonNull(subscriber));
         } catch (RuntimeException | Error e) {
@@ -268,7 +267,7 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
             }
             throw e;
         }
-        members = starting;
+        consumerGroup = starting;
     }
 
     /**
@@ -276,7 +275,7 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
      * unsubscribed or consumers were started in the meantime.
      */
     private synchronized void startMembersIfStillWanted() {
-        if (!started || subscriber == null || members != null) {
+        if (!started || subscriber == null || consumerGroup != null) {
             return;
         }
         try {
@@ -288,12 +287,12 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
     }
 
     /**
-     * Stops all consumers of the given {@code failed} members once one of them failed in a way that retrying cannot
-     * resolve, so that the consumer group does not run partially, which is the hardest state to notice.
+     * Stops all consumers of the given {@code failed} consumer group once one of them failed in a way that retrying
+     * cannot resolve, so that the consumer group does not run partially, which is the hardest state to notice.
      */
-    private synchronized void stopAfterFailure(Members<?> failed, Throwable error) {
-        if (members != failed) {
-            // These members were stopped already, for example by a shutdown.
+    private synchronized void stopAfterFailure(ConsumerGroup<?> failed, Throwable error) {
+        if (consumerGroup != failed) {
+            // This group was stopped already, for example by a shutdown.
             return;
         }
         failure = error;
@@ -303,114 +302,10 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
     }
 
     private void stopMembers() {
-        Members<?> current = members;
-        members = null;
+        ConsumerGroup<?> current = consumerGroup;
+        consumerGroup = null;
         if (current != null) {
             stopped = CompletableFuture.allOf(stopped, current.stop());
-        }
-    }
-
-    /**
-     * The consumers started for one subscription, with the executor that processes their records. An executor the
-     * application provides is not shut down.
-     */
-    private final class Members<V> {
-
-        private final List<GroupConsumer<V>> members = new ArrayList<>();
-        private final KafkaEventCodec<V> codec;
-        private final Executor executor;
-        // The executor the source creates itself when the application provides none; the source shuts it down.
-        private final @Nullable ExecutorService ownedExecutor;
-
-        /**
-         * Creates, when the application provides none, the executor that processes the records. Consumers are created
-         * and started by {@link #start(BiFunction)}.
-         */
-        private Members(KafkaEventCodec<V> codec) {
-            this.codec = codec;
-            Executor configured = configuration.executor();
-            this.ownedExecutor = configured == null ? Executors.newVirtualThreadPerTaskExecutor() : null;
-            this.executor = configured == null ? ownedExecutor : configured;
-        }
-
-        /**
-         * Creates the configured number of consumers, which hand the events they consume to the given
-         * {@code subscriber}, and starts them once all are created. When this fails, the caller {@link #stop() stops}
-         * these members, which stops the consumers started so far.
-         */
-        private void start(BiFunction<List<? extends EventMessage>, @Nullable ProcessingContext, CompletableFuture<?>>
-                                   subscriber) {
-            Map<String, Object> properties = ConsumerSettings.forGroup(configuration.consumerProperties(),
-                                                                       configuration.groupId());
-            for (int i = 0; i < configuration.consumerCount(); i++) {
-                Map<String, Object> memberProperties = memberProperties(properties, i);
-                // Every consumer the member creates, also after a failure, keeps the member's client identifier.
-                KafkaClientFactory memberClientFactory = clientFactory.forClient(String.valueOf(i));
-                GroupConsumer<V> member = new GroupConsumer<>(
-                        () -> memberClientFactory.createConsumer(memberProperties,
-                                                                 new StringDeserializer(),
-                                                                 codec.valueSerde().deserializer()),
-                        configuration,
-                        codec,
-                        subscriber,
-                        unitOfWorkFactory,
-                        executor,
-                        entitlementManager
-                );
-                member.failure().whenComplete((result, error) -> {
-                    if (error != null) {
-                        stopAfterFailure(this, error);
-                    }
-                });
-                members.add(member);
-            }
-            members.forEach(GroupConsumer::start);
-        }
-
-        /**
-         * Returns the consumer settings of the member with the given {@code index}. Static membership requires a
-         * group instance identifier of its own for every consumer, so a configured {@code group.instance.id} is
-         * suffixed with the member's index when the source runs several consumers.
-         */
-        private Map<String, Object> memberProperties(Map<String, Object> properties, int index) {
-            Object instanceId = properties.get(ConsumerConfig.GROUP_INSTANCE_ID_CONFIG);
-            if (instanceId == null || configuration.consumerCount() == 1) {
-                return properties;
-            }
-            Map<String, Object> memberProperties = new HashMap<>(properties);
-            memberProperties.put(ConsumerConfig.GROUP_INSTANCE_ID_CONFIG, instanceId + "-" + index);
-            return memberProperties;
-        }
-
-        private List<StoppedPartition> stoppedPartitions() {
-            return members.stream()
-                          .flatMap(member -> member.stoppedPartitions().stream())
-                          .sorted(Comparator.comparing((StoppedPartition stopped) -> stopped.partition().topic())
-                                            .thenComparingInt(stopped -> stopped.partition().partition()))
-                          .toList();
-        }
-
-        /**
-         * Asks all consumers to stop at once, and returns a future that completes when they have stopped, or have
-         * been given up on after their stop timeout. The executor the source created is shut down afterwards.
-         */
-        private CompletableFuture<Void> stop() {
-            Duration timeout = GroupConsumer.stopTimeout(configuration.revocationTimeout());
-            CompletableFuture<?>[] stopped = members.stream()
-                                                    .map(GroupConsumer::shutdown)
-                                                    .toArray(CompletableFuture<?>[]::new);
-            return CompletableFuture.allOf(stopped)
-                                    .orTimeout(timeout.toMillis(), TimeUnit.MILLISECONDS)
-                                    .handle((result, exception) -> {
-                                        if (exception != null) {
-                                            logger.warn("Consumers of consumer group [{}] did not stop within {}.",
-                                                        configuration.groupId(), timeout);
-                                        }
-                                        if (ownedExecutor != null) {
-                                            ownedExecutor.shutdown();
-                                        }
-                                        return null;
-                                    });
         }
     }
 

@@ -6,9 +6,8 @@
  * https://www.axoniq.io/legal/terms-of-service
  */
 
-package io.axoniq.framework.kafka.configuration;
+package io.axoniq.framework.kafka.publishing;
 
-import io.axoniq.framework.kafka.publishing.RecordKeyResolver;
 import org.axonframework.common.FutureUtils;
 import org.axonframework.common.infra.ComponentDescriptor;
 import org.axonframework.messaging.core.LegacyResources;
@@ -29,10 +28,10 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.*;
 
-class EventExposingHandlingComponentTest {
+class ExposingEventHandlingComponentTest {
 
     private final RecordKeyResolver fallback = RecordKeyResolver.fromMetadata("parcelId");
-    private final RecordKeyResolver testSubject = EventExposingHandlingComponent.keyingByAggregate(fallback);
+    private final RecordKeyResolver testSubject = ExposingEventHandlingComponent.keyingByAggregate(fallback);
     private final EventMessage event = EventTestUtils.asEventMessage("parcel dispatched")
                                                      .andMetadata(Map.of("parcelId", "p-1"));
 
@@ -42,7 +41,7 @@ class EventExposingHandlingComponentTest {
      */
     private ProcessingContext exposedIn(ProcessingContext context) {
         RecordingSink sink = new RecordingSink();
-        new EventExposingHandlingComponent("exposure", sink, Set.of(event.type().qualifiedName()))
+        new ExposingEventHandlingComponent("exposure", sink, Set.of(event.type().qualifiedName()))
                 .handle(event, context);
         return sink.context.get();
     }
@@ -94,8 +93,8 @@ class EventExposingHandlingComponentTest {
     @Test
     void refusesResets() {
         // when
-        EventExposingHandlingComponent component =
-                new EventExposingHandlingComponent("exposure", new RecordingSink(), Set.of(new QualifiedName("x")));
+        ExposingEventHandlingComponent component =
+                new ExposingEventHandlingComponent("exposure", new RecordingSink(), Set.of(new QualifiedName("x")));
 
         // then
         assertThat(component.supportsReset()).isFalse();

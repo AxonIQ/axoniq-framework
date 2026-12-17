@@ -23,8 +23,9 @@ import java.util.Map;
  * <p>
  * Both kinds of source disable automatic commits, and read with {@code isolation.level=read_committed} unless their
  * own consumer properties set another level. A {@link #forStreaming(Map) streamable source} removes any
- * {@code group.id} and always sets {@code auto.offset.reset=none}. A {@link #forGroup(Map, String) subscribable source}
- * sets its configured group and {@code auto.offset.reset=none}, unless its properties set an offset reset.
+ * {@code group.id} and always sets {@code auto.offset.reset=none}. A
+ * {@link #forSubscribing(Map, String) subscribable source} sets its configured group and
+ * {@code auto.offset.reset=none}, unless its properties set an offset reset.
  * <p>
  * Internal, because these settings are implementation details of the sources that their public documentation
  * describes.
@@ -69,7 +70,7 @@ public final class ConsumerSettings {
      * @param groupId    the consumer group the source joins
      * @return a new map with the settings of the source's consumers
      */
-    public static Map<String, Object> forGroup(Map<String, Object> properties, String groupId) {
+    public static Map<String, Object> forSubscribing(Map<String, Object> properties, String groupId) {
         Map<String, Object> settings = new HashMap<>(properties);
         settings.put(ConsumerConfig.GROUP_ID_CONFIG, groupId);
         settings.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
@@ -125,7 +126,9 @@ public final class ConsumerSettings {
      * @param groupId    the consumer group the source joins
      * @param logger     the logger of the source
      */
-    public static void warnAboutIgnoredGroupSettings(Map<String, Object> properties, String groupId, Logger logger) {
+    public static void warnAboutIgnoredSubscribingSettings(Map<String, Object> properties,
+                                                           String groupId,
+                                                           Logger logger) {
         Object configuredGroupId = properties.get(ConsumerConfig.GROUP_ID_CONFIG);
         if (configuredGroupId != null && !groupId.equals(String.valueOf(configuredGroupId))) {
             logger.warn("The {} [{}] in the consumer properties of the Kafka source for consumer group [{}] is not "

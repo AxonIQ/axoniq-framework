@@ -84,7 +84,7 @@ import java.util.regex.Pattern;
 import static org.assertj.core.api.Assertions.*;
 import static org.awaitility.Awaitility.await;
 
-class GroupConsumerTest {
+class ConsumerGroupMemberTest {
 
     private static final String TOPIC = "parcels";
     private static final TopicPartition PARTITION = new TopicPartition(TOPIC, 0);
@@ -112,7 +112,7 @@ class GroupConsumerTest {
     private volatile BiFunction<List<? extends EventMessage>, ProcessingContext, CompletableFuture<?>> subscriber =
             this::processEvent;
     private KafkaEventCodec<byte[]> recordCodec = codec;
-    private @Nullable GroupConsumer<byte[]> testSubject;
+    private @Nullable ConsumerGroupMember<byte[]> testSubject;
     private volatile @Nullable Thread pollingThread;
 
     record ParcelDispatched(String parcelId) {
@@ -301,7 +301,7 @@ class GroupConsumerTest {
     private void start(KafkaSubscribableEventSourceConfiguration configuration,
                        Supplier<Consumer<String, byte[]>> consumers) {
         consumer.updateBeginningOffsets(Map.of(PARTITION, 0L, OTHER_PARTITION, 0L));
-        testSubject = new GroupConsumer<>(
+        testSubject = new ConsumerGroupMember<>(
                 consumers,
                 configuration,
                 recordCodec,
@@ -583,20 +583,20 @@ class GroupConsumerTest {
     @Nested
     class RetryBackoff {
 
-        private Logger groupConsumerLogger;
+        private Logger memberLogger;
         private ListAppender appender;
 
         @BeforeEach
         void attachAppender() {
-            groupConsumerLogger = (Logger) LogManager.getLogger(GroupConsumer.class);
-            appender = new ListAppender("GroupConsumerTest");
+            memberLogger = (Logger) LogManager.getLogger(ConsumerGroupMember.class);
+            appender = new ListAppender("ConsumerGroupMemberTest");
             appender.start();
-            groupConsumerLogger.addAppender(appender);
+            memberLogger.addAppender(appender);
         }
 
         @AfterEach
         void detachAppender() {
-            groupConsumerLogger.removeAppender(appender);
+            memberLogger.removeAppender(appender);
             appender.stop();
         }
 
@@ -665,20 +665,20 @@ class GroupConsumerTest {
     @Nested
     class FencedStaticMembers {
 
-        private Logger groupConsumerLogger;
+        private Logger memberLogger;
         private ListAppender appender;
 
         @BeforeEach
         void attachAppender() {
-            groupConsumerLogger = (Logger) LogManager.getLogger(GroupConsumer.class);
-            appender = new ListAppender("GroupConsumerTest");
+            memberLogger = (Logger) LogManager.getLogger(ConsumerGroupMember.class);
+            appender = new ListAppender("ConsumerGroupMemberTest");
             appender.start();
-            groupConsumerLogger.addAppender(appender);
+            memberLogger.addAppender(appender);
         }
 
         @AfterEach
         void detachAppender() {
-            groupConsumerLogger.removeAppender(appender);
+            memberLogger.removeAppender(appender);
             appender.stop();
         }
 
@@ -1502,7 +1502,7 @@ class GroupConsumerTest {
 
         @BeforeEach
         void processEventsAsBatches() {
-            subscriber = GroupConsumerTest.this::processBatch;
+            subscriber = ConsumerGroupMemberTest.this::processBatch;
         }
 
         @SafeVarargs

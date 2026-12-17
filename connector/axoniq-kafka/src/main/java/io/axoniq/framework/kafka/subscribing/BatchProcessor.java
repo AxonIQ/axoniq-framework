@@ -39,8 +39,8 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 
 /**
- * Processes the records of one partition that a {@link GroupConsumer} fetched together, in order, on its executor, and
- * reports how processing ended as a {@link BatchResult}.
+ * Processes the records of one partition that a {@link ConsumerGroupMember} fetched together, in order, on its
+ * executor, and reports how processing ended as a {@link BatchResult}.
  * <p>
  * The records are processed in units of work of at most
  * {@link KafkaSubscribableEventSourceConfiguration#maxBatchSize() the configured size}, one unit of work after the
@@ -52,7 +52,7 @@ import java.util.function.Function;
  * Processing a batch stops at the first unit of work that fails, at the first record that the undecodable-record
  * policy rejects, at the first unit of work whose task the executor rejects, and after the unit of work in progress
  * when the member is asked to stop or the batch is {@link Batch#cancel() cancelled}. Dealing with the outcome, such as
- * committing, retrying or skipping, is left to the polling thread of the {@link GroupConsumer}.
+ * committing, retrying or skipping, is left to the polling thread of the {@link ConsumerGroupMember}.
  * <p>
  * Thread confinement: processing never runs on the polling thread, nor on the thread that completed the previous unit
  * of work. The polling thread only submits the first unit of work of a batch to the executor. The units of work of a

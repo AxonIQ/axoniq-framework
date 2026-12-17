@@ -104,9 +104,9 @@ import java.util.regex.Pattern;
  * @author Allard Buijze
  * @since 5.5.0
  */
-class GroupConsumer<V> implements Runnable {
+class ConsumerGroupMember<V> implements Runnable {
 
-    private static final Logger logger = LoggerFactory.getLogger(GroupConsumer.class);
+    private static final Logger logger = LoggerFactory.getLogger(ConsumerGroupMember.class);
     /**
      * The longest time a commit may take. Together with {@link #CONSUMER_CLOSE_TIMEOUT} and the default revocation
      * timeout, it keeps a stopping member within the 30 seconds that Spring Boot gives a lifecycle phase by default.
@@ -149,7 +149,7 @@ class GroupConsumer<V> implements Runnable {
      * @param executor              the executor that processes records, off the polling thread
      * @param entitlementManager    the entitlement manager processed events are claimed against
      */
-    GroupConsumer(Supplier<Consumer<String, V>> consumerFactory,
+    ConsumerGroupMember(Supplier<Consumer<String, V>> consumerFactory,
                   KafkaSubscribableEventSourceConfiguration configuration,
                   KafkaEventCodec<V> codec,
                   BiFunction<List<? extends EventMessage>, @Nullable ProcessingContext, CompletableFuture<?>>

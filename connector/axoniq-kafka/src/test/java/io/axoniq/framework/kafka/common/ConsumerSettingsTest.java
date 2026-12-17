@@ -70,7 +70,7 @@ class ConsumerSettingsTest {
     }
 
     @Nested
-    class ForGroup {
+    class ForSubscribing {
 
         @Test
         void joinsTheGivenGroupWithoutAutomaticCommits() {
@@ -80,7 +80,7 @@ class ConsumerSettingsTest {
                                                     ENABLE_AUTO_COMMIT_CONFIG, "true");
 
             // when
-            Map<String, Object> settings = ConsumerSettings.forGroup(properties, "billing");
+            Map<String, Object> settings = ConsumerSettings.forSubscribing(properties, "billing");
 
             // then
             assertThat(settings).containsEntry(BOOTSTRAP_SERVERS_CONFIG, BOOTSTRAP)
@@ -91,7 +91,7 @@ class ConsumerSettingsTest {
         @Test
         void resetsNoOffsetsAndReadsCommittedRecordsByDefault() {
             // when
-            Map<String, Object> settings = ConsumerSettings.forGroup(Map.of(), "billing");
+            Map<String, Object> settings = ConsumerSettings.forSubscribing(Map.of(), "billing");
 
             // then
             assertThat(settings).containsEntry(AUTO_OFFSET_RESET_CONFIG, "none")
@@ -105,7 +105,7 @@ class ConsumerSettingsTest {
                                                     ISOLATION_LEVEL_CONFIG, "read_uncommitted");
 
             // when
-            Map<String, Object> settings = ConsumerSettings.forGroup(properties, "billing");
+            Map<String, Object> settings = ConsumerSettings.forSubscribing(properties, "billing");
 
             // then
             assertThat(settings).containsEntry(AUTO_OFFSET_RESET_CONFIG, "earliest")
@@ -189,9 +189,9 @@ class ConsumerSettingsTest {
         }
 
         @Test
-        void groupWarnsAboutAnotherGroupIdentifier() {
+        void subscribingWarnsAboutAnotherGroupIdentifier() {
             // when
-            ConsumerSettings.warnAboutIgnoredGroupSettings(Map.of(GROUP_ID_CONFIG, "other"), "billing", logger);
+            ConsumerSettings.warnAboutIgnoredSubscribingSettings(Map.of(GROUP_ID_CONFIG, "other"), "billing", logger);
 
             // then
             assertThat(warnings()).singleElement()
@@ -200,9 +200,11 @@ class ConsumerSettingsTest {
         }
 
         @Test
-        void groupWarnsAboutAutomaticCommits() {
+        void subscribingWarnsAboutAutomaticCommits() {
             // when
-            ConsumerSettings.warnAboutIgnoredGroupSettings(Map.of(ENABLE_AUTO_COMMIT_CONFIG, true), "billing", logger);
+            ConsumerSettings.warnAboutIgnoredSubscribingSettings(Map.of(ENABLE_AUTO_COMMIT_CONFIG, true),
+                                                                 "billing",
+                                                                 logger);
 
             // then
             assertThat(warnings()).singleElement()
@@ -210,14 +212,14 @@ class ConsumerSettingsTest {
         }
 
         @Test
-        void groupDoesNotWarnAboutItsOwnGroupIdentifierNorDisabledAutomaticCommits() {
+        void subscribingDoesNotWarnAboutItsOwnGroupIdentifierNorDisabledAutomaticCommits() {
             // given
             Map<String, Object> properties = Map.of(GROUP_ID_CONFIG, "billing",
                                                     ENABLE_AUTO_COMMIT_CONFIG, "FALSE",
                                                     AUTO_OFFSET_RESET_CONFIG, "earliest");
 
             // when
-            ConsumerSettings.warnAboutIgnoredGroupSettings(properties, "billing", logger);
+            ConsumerSettings.warnAboutIgnoredSubscribingSettings(properties, "billing", logger);
 
             // then
             assertThat(warnings()).isEmpty();

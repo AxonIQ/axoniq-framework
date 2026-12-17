@@ -17,9 +17,9 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * What a {@link GroupConsumer} keeps track of for one partition it owns: the batch of records in progress, the offset
- * to commit next, the retry of a failed record, the reason the partition does not progress, if any, and the records
- * claimed against the entitlement.
+ * What a {@link ConsumerGroupMember} keeps track of for one partition it owns: the batch of records in progress, the
+ * offset to commit next, the retry of a failed record, the reason the partition does not progress, if any, and the
+ * records claimed against the entitlement.
  * <p>
  * Its transitions keep one invariant for the offset to commit: <b>it never passes a record that was not processed
  * successfully or skipped</b>. Every transition that moves it says why the records before the new offset are done:
@@ -29,9 +29,9 @@ import java.util.concurrent.CompletableFuture;
  * partition is held at, never one past it.
  * <p>
  * Thread confinement: the state is created, changed and discarded on the polling thread of its
- * {@link GroupConsumer}, with three exceptions. {@link #stopped()} may be read from any thread, to report the status of
- * the source. {@link #isClaimed(long)} and {@link #claimed(long)} are called by the threads that process the
- * partition's records, one record at a time. And {@link Batch#cancelled()} is read by those threads, to stop
+ * {@link ConsumerGroupMember}, with three exceptions. {@link #stopped()} may be read from any thread, to report the
+ * status of the source. {@link #isClaimed(long)} and {@link #claimed(long)} are called by the threads that process
+ * the partition's records, one record at a time. And {@link Batch#cancelled()} is read by those threads, to stop
  * processing a batch after the record in progress.
  *
  * @author Allard Buijze

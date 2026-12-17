@@ -13,6 +13,7 @@ import io.axoniq.framework.kafka.codec.KafkaEventCodec;
 import io.axoniq.framework.kafka.codec.LegacyKafkaEventCodec;
 import io.axoniq.framework.kafka.common.KafkaClientFactory;
 import io.axoniq.framework.kafka.common.TopicSubscription;
+import io.axoniq.framework.kafka.publishing.ExposingEventHandlingComponent;
 import io.axoniq.framework.kafka.publishing.KafkaEventSink;
 import io.axoniq.framework.kafka.publishing.KafkaEventSinkConfiguration;
 import io.axoniq.framework.kafka.publishing.TopicResolver;
@@ -753,7 +754,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      */
     private static KafkaEventSinkConfiguration keyingByAggregate(KafkaEventSinkConfiguration configuration) {
         return configuration.recordKeyResolver(
-                EventExposingHandlingComponent.keyingByAggregate(configuration.recordKeyResolver())
+                ExposingEventHandlingComponent.keyingByAggregate(configuration.recordKeyResolver())
         );
     }
 
@@ -766,7 +767,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
                 EventProcessorModule.pooledStreaming(exposure.processorName())
                                     .eventHandlingComponents(components -> components.declarative(
                                             exposure.processorName(),
-                                            config -> new EventExposingHandlingComponent(
+                                            config -> new ExposingEventHandlingComponent(
                                                     exposure.processorName(),
                                                     config.getComponent(EventSink.class, exposure.sinkName()),
                                                     exposure.eventNames().apply(config)
