@@ -9,12 +9,14 @@ The module keeps the two ways of consuming a topic, and changes how events get o
 [#before-you-start]
 == Before you start
 
-Three changes affect how you plan the migration.
+Four changes affect how you plan the migration.
 
 * *No automatic publishing.*
 The extension published every event of the application to Kafka, through an event handler it registered itself.
 Axoniq Framework publishes nothing by default.
-Decide which events form the contract with other systems, and publish them through a `KafkaEventSink`, see <<step-publishing>>.
+Decide which events form the contract with other systems, and expose them, or publish events of their own from a handler, see <<step-publishing>>.
+* *A different default confirmation mode.*
+Sinks wait for Kafka's acknowledgements by default, and a Kafka transaction spans all events of a processing context, see <<step-confirmation>>.
 * *A new record format.*
 Records carry `axon-id`, `axon-type`, `axon-version` and `axon-timestamp` headers instead of the extension's `axon-message-*` headers.
 While applications on both versions share a topic, use the legacy format, see <<step-mixed-fleets>>.
@@ -45,8 +47,11 @@ The Spring Boot autoconfiguration is part of the Axoniq Framework Spring Boot st
 |===
 |Axon Framework 4 extension |Axoniq Framework
 
-|`KafkaPublisher`, `KafkaEventPublisher`
+|`KafkaPublisher`
 |`KafkaEventSink`
+
+|`KafkaEventPublisher`
+|`exposeEvents` on the `KafkaConnector`, or a handler that publishes with a `KafkaEventAppender`, see <<step-publishing>>
 
 |`KafkaMessageConverter`, `DefaultKafkaMessageConverter`
 |`KafkaEventCodec`, `DefaultKafkaEventCodec`
@@ -68,19 +73,48 @@ The Spring Boot autoconfiguration is part of the Axoniq Framework Spring Boot st
 |===
 
 [#step-publishing]
-== Publish explicitly
+== Replace the automatic publishing
 
-Replace the automatic publishing by an event handler that publishes the events that other systems rely on.
-The handler is the place to give events on the outside a shape of their own, so that the events your application sources its state from can evolve freely.
-The handling component obtains the Kafka sink by name: in Spring, inject an `EventSink` qualified with the sink's name (`@Qualifier("<sink>")`) into its constructor or a field; with the Configuration API, use `config.getComponent(EventSink.class, "<sink>")`.
-A `@Qualifier` on an `EventSink` parameter of an event handler method is not honored: such a parameter receives the application's own event sink.
-See xref:connector:kafka/publishing.adoc[Publishing events].
+The extension registered a `KafkaEventPublisher` as the event handler of an event processor of its own, `__axon-kafka-event-publishing-group`, which published every event of the application to Kafka.
+Axoniq Framework registers no such processor: after the migration, no event reaches Kafka until you configure one of two replacements.
 
-If an event genuinely is the contract with other systems, publish it as it is with `exposeEvents` on the `KafkaConnector`, or `axon.kafka.sinks.<sink>.expose-events` in Spring Boot.
+* *Expose the events that form the contract, as they are.*
+This is the closest to what the extension did.
+Name the events with `exposeEvents` on the `KafkaConnector`, or list their names under `axon.kafka.sinks.<sink>.expose-events` in Spring Boot.
+The connector then registers a pooled streaming processor that reads those events from the event store, and publishes them unchanged through the sink.
+List only the events that other systems rely on: every event you list becomes part of a contract that is hard to change.
+* *Publish events of their own from a handler.*
+An event handler reacts to the events that the application stores, and publishes events shaped for other systems to the sink, with a `KafkaEventAppender`.
+The events that the application sources its state from can then evolve freely.
 
-The extension's default confirmation mode was `NONE`.
-Sinks now default to `WAIT_FOR_ACK`, which fails the processing context when Kafka does not acknowledge the events.
-The `TRANSACTIONAL` mode now commits one Kafka transaction per processing context, right before the context commits.
+See xref:connector:kafka/publishing.adoc[] for both.
+The exposure processor starts at the end of the event store the first time it starts, so it does not publish the events that the extension published before, nor the events stored before it first started.
+Its name differs from the extension's processor, so the progress of that processor in the token store does not carry over.
+
+[#step-confirmation]
+== Choose a confirmation mode
+
+The confirmation modes keep their names, but the default changes, and so does the scope of a Kafka transaction:
+
+[cols="1,2,2"]
+|===
+|Mode |Axon Framework 4 extension |Axoniq Framework
+
+|`NONE`
+|The default. Sends each event, and does not wait for Kafka.
+|Unchanged.
+
+|`WAIT_FOR_ACK`
+|Waits for Kafka to acknowledge each event, while the handler publishes it.
+|The default. Waits for Kafka to acknowledge all events of a processing context before the context commits, and fails the context when Kafka does not acknowledge them.
+
+|`TRANSACTIONAL`
+|Publishes each event in a Kafka transaction of its own, which commits right away.
+|Publishes all events of a processing context in one Kafka transaction, which commits when the context commits. Consumers that read with `isolation.level=read_committed` see the events of a context together, or not at all.
+|===
+
+To keep the extension's default, set the sink's confirmation mode to `NONE`, with `axon.kafka.sinks.<sink>.confirmation-mode=none` in Spring Boot.
+A `TRANSACTIONAL` sink needs a transactional identifier prefix that is unique to each application instance and stable across its restarts, see xref:connector:kafka/publishing.adoc#transactional_publishing[Transactional publishing].
 
 [#step-properties]
 == Translate the properties
