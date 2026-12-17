@@ -40,7 +40,6 @@ Choose the subscribable source for high-volume topics read by many application i
 A `KafkaStreamableEventSource` reads every partition of the subscribed topics without joining a consumer group.
 The processor stores its progress as a `KafkaTrackingToken` and distributes the events over its segments with its sequencing policy.
 Partitions added to a topic later, and topics created later that match a subscription pattern, are read from their beginning once the source discovers them.
-A pattern also matches the dead-letter topics that subscribable sources write to, when their names match: exclude those in the pattern, for example `orders\.(?!.*\.DLT$).*`.
 
 A pooled streaming processor processes the events of each partition in order, and events of different partitions concurrently, matching Kafka's own ordering guarantee.
 No configuration is needed for that:
@@ -85,7 +84,8 @@ Reset the processor to read such a topic anew.
 The source reads with `isolation.level=read_committed`: records of aborted Kafka transactions are skipped, and reading stops before the records of open ones.
 To read uncommitted records, set `isolation.level` in the source's own consumer properties, with `consumerProperties` or the source's `properties.isolation.level` property in Spring Boot.
 An `isolation.level` in the settings for all clients, given to `KafkaConnector.create` or under `axon.kafka.properties`, does not change it: the source's default takes precedence over those.
-`firstToken`, `latestToken` and `tokenAt` use the same isolation level.
+The tokens that the source's `firstToken`, `latestToken` and `tokenAt` return, for example as a processor's initial token or when a processor is reset, are looked up with the same isolation level.
+With `read_committed`, `latestToken` therefore points at the first record of a Kafka transaction that is still open, not past it, so a processor that starts at the end of a topic still reads the records of that transaction once it commits.
 
 Events are delivered at least once.
 Records that a processor skips, because they carry no event or do not match the processor's criteria, advance the token only together with the next event the processor handles.
@@ -96,6 +96,10 @@ When the processor reopens its stream from the lowest position of its segments, 
 `tokenAt` positions a processor at the first record of every partition with a timestamp at or after the given time.
 The sink sets the record timestamp to the event's timestamp, unless the topic is configured to use the time the broker appended the record.
 
+Every event stream that a processor opens polls Kafka on a thread of its own, for as long as the stream is open.
+The source creates these threads with its `ThreadFactory`, by default an `AxonThreadFactory` named after the source.
+Set another one with `threadFactory(...)` on the source's configuration, for example to control the names or the priority of the threads.
+
 A streamable source combines with other sources, such as the event store, in a `MultiStreamableEventSource`, see xref:events:event-processors/streaming.adoc#_multiple_event_sources[Multiple event sources].
 
 [#subscribable_source]
@@ -104,12 +108,16 @@ A streamable source combines with other sources, such as the event store, in a `
 A `KafkaSubscribableEventSource` joins a consumer group.
 Kafka assigns the partitions of the subscribed topics to the members of the group, and moves them when members join or leave.
 Events of a partition are processed in order, and partitions are processed concurrently.
-Every event is processed in a processing context of its own.
-The source commits offsets per batch: once all records of a partition that one poll returned have been processed, it commits the offset after the last of them, together with those of the other batches that finished in the meantime.
+By default, every event is processed in a processing context of its own; see <<batches>> to process several events together.
+The source commits offsets per poll: once all records of a partition that one poll returned have been processed, it commits the offset after the last of them, together with those of other partitions that finished in the meantime.
 When a record fails and is retried, it commits the offset of the failed record, keeping the progress of the records before it.
-A crash before a commit processes the records of the batch again.
+A crash before a commit processes the records of that poll again.
 
 A slow handler does not get its consumer evicted from the group: while the events of a partition are processed, the partition is paused and the consumer keeps polling.
+
+Every consumer polls Kafka on a thread of its own, which the source creates with its `ThreadFactory`, by default an `AxonThreadFactory` named after the consumer group.
+Set another one with `threadFactory(...)` on the source's configuration.
+The polling threads never process events.
 
 The source processes events on virtual threads.
 On JDK 21 to 23, a virtual thread that blocks inside `synchronized` code, as some JDBC drivers and other libraries do, pins the platform thread that carries it; with more such partitions busy than there are processor cores, processing stalls.
@@ -125,8 +133,6 @@ An `isolation.level` in the settings for all clients, given to `KafkaConnector.c
 
 A source belongs to one processor.
 A second processor on the same topics needs a source, and a consumer group, of its own.
-A source that subscribes to a topic pattern leaves out the topics whose names end in its dead-letter topic suffix, so that it never consumes its own dead-letter records.
-To consume dead-letter topics, for example to reprocess them, give that source a different `dead-letter-topic-suffix`; the source logs a warning when its pattern only matches names that end in its suffix.
 
 The source joins the consumer group it is configured with and commits offsets itself, so a `group.id` or `enable.auto.commit` in its consumer properties is not used, and the source logs a warning.
 A `group.instance.id` in its consumer properties enables static membership.
@@ -148,22 +154,45 @@ In Spring Boot, combining it with an `initial-position` or `retention-gap-policy
 Prefer the initial position over `auto.offset.reset=latest`: the latter also applies to retention gaps, which then silently skip to the end of the partition.
 
 When the application stops, the source gives events in progress the revocation timeout to finish, counted from the stop request, and commits their offsets.
-It writes no more records to dead-letter topics once it stops; the next owner of their partitions processes those records again.
-Stopping takes at most the revocation timeout plus 15 seconds, including closing the dead-letter producer, and the application's lifecycle must give the phase in which subscribable sources stop at least that long.
-That bound assumes the dead-letter producer's `max.block.ms`, 10 seconds by default, does not exceed the revocation timeout plus 10 seconds: a dead-letter record that is being handed to the producer when the application stops can block the consumer's thread that long.
+Stopping takes at most the revocation timeout plus 15 seconds, and the application's lifecycle must give the phase in which subscribable sources stop at least that long.
 Otherwise, it moves on to close the sinks and connections that handlers of events in progress may still use; their offsets are then not committed, and the events are delivered again.
 Spring Boot gives every lifecycle phase 30 seconds by default, which covers the default revocation timeout of 10 seconds; raise `spring.lifecycle.timeout-per-shutdown-phase` along with a longer revocation timeout.
 Without Spring, the lifecycle gives every phase 5 seconds by default; raise it with `registerLifecyclePhaseTimeout`:
 
 [source,java]
 ----
-MessagingConfigurer.create()
-                   .lifecycleRegistry(lifecycle -> lifecycle.registerLifecyclePhaseTimeout(30, TimeUnit.SECONDS));
+include::example$connector/kafka/KafkaConfig.java[tag=lifecycle-timeout,indent=0]
 ----
 
 A consumer that does not poll within `max.poll.interval.ms`, five minutes by default, leaves the group.
-Besides polling, the consumer's thread writes records to dead-letter topics, one record between two polls, each for at most the dead-letter producer's `max.block.ms` plus 20 seconds for the acknowledgement, and waits for the revocation timeout when Kafka takes partitions away.
-Keep those well below `max.poll.interval.ms`.
+Besides polling, the consumer's thread waits for the revocation timeout when Kafka takes partitions away.
+Keep the revocation timeout well below `max.poll.interval.ms`.
+
+[#batches]
+=== Processing events in batches
+
+By default, the subscribable source processes every event in a unit of work of its own.
+To process the events of consecutive records together, in one unit of work, set a maximum batch size larger than 1, with `maxBatchSize` or `axon.kafka.subscribable-sources.<source>.max-batch-size`:
+
+[source,java]
+----
+include::example$connector/kafka/KafkaConfig.java[tag=batch,indent=0]
+----
+
+A batch holds consecutive records of one partition, from one poll.
+It never mixes partitions and never spans polls, so a batch is smaller than the maximum when a poll returns fewer records of the partition, and never larger than the consumer's `max.poll.records`.
+The subscribing processor handles the events of a batch in one unit of work, so handlers that write to a database use one transaction per batch instead of one per event.
+That gains throughput, at the cost of precision:
+
+* A batch fails, and is retried or skipped, as a whole.
+Under the `RETRY` policy, all of its records are processed again, also those whose events were handled before the failure, so handlers must be idempotent.
+Under the `SKIP` policy, all of its records are skipped.
+* The processing context of a batch only carries the `KafkaResources.TOPIC_PARTITION` resource.
+The resources that describe a single record, its offset, key and timestamp, and the resources the codec decodes, such as tags, are only available when every event is processed on its own.
+* Offsets are committed after whole batches only.
+When Kafka takes a partition away, or the source stops, the batch in progress must finish within the revocation timeout; otherwise the next owner of the partition processes all of its records again.
+
+Records that the undecodable-record policy skips count towards the batch size, but carry no event.
 
 [#transformation]
 == Event transformations

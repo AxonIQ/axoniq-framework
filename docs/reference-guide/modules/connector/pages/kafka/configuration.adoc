@@ -26,15 +26,181 @@ include::example$connector/kafka/KafkaConfig.java[tag=processors,indent=0]
 <2> A subscribing processor consuming the `parcel-group` source.
 <3> A processor on the event store, publishing through the sink.
 
-Besides the sinks and sources, the connector registers a `KafkaConnectorStatus`, and a `KafkaClientFactory` for the given client settings and the default codec, unless the application registers its own.
-Register one connector, with all sinks and sources: connecting to several Kafka clusters is not supported.
-A second connector that reaches the configuration, such as a second `KafkaConnector` bean in Spring, fails the application at startup; registering a second one with the same `ComponentRegistry` replaces the first, with a warning.
+`registerWith` registers the sinks and sources of the connector with the configurer, and returns that configurer.
+The connector also registers a `KafkaConnectorStatus`, which reports the status of the subscribable sources, see xref:kafka/failure-handling.adoc#source_status[Source status and health].
 Sinks close their producers when the application shuts down, and subscribable sources start consuming once the subscribing processors have started.
 
-[#client_identifiers]
-== Client settings
+Invalid settings raise an `AxonConfigurationException`: a setting out of range, such as a negative timeout, when it is set; a sink or source name that is already taken, when the connector is configured or registered; and settings that depend on each other, such as the `TRANSACTIONAL` mode without a transactional identifier prefix, when the sink or source is created.
 
-The client settings given to `KafkaConnector.create`, or under `axon.kafka.properties` in Spring Boot, apply to every Kafka client of the connector: the consumers of every source, the producers of every sink, including each producer of a transactional sink's pool, the dead-letter producers and the clients that look up positions.
+[#connector_clients]
+=== Clients and codec of a connector
+
+Every connector creates the Kafka clients of its sinks and sources itself:
+
+[cols="2,3"]
+|===
+|Created with |Kafka clients
+
+|`KafkaConnector.create(Map)`
+|Created from the given client settings, such as the bootstrap servers and security settings.
+
+|`KafkaConnector.create(KafkaClientFactory)`
+|Created by the given `KafkaClientFactory`, for clients that are configured differently, or test doubles.
+
+|`KafkaConnector.usingRegisteredClientFactory()`
+|Created by the `KafkaClientFactory` component that the application registers.
+|===
+
+Its sinks and sources encode and decode records with the codec given to `codec(...)` on the connector.
+Without one, they use the `KafkaEventCodec` component that the application registers, and otherwise the default codec, see <<wire_format>>.
+`enableLegacyFormat()` makes the default codec read and write the format of Axon Framework 4 as well, see <<codecs>>; it does not change a codec given to `codec(...)`.
+
+[#several_connectors]
+=== Several connectors
+
+An application can define several connectors, for example one for each Kafka cluster it connects to.
+Each connector has its own client settings and codec:
+
+[source,java]
+----
+include::example$connector/kafka/KafkaConfig.java[tag=several-connectors,indent=0]
+----
+
+Register every connector with `registerWith`.
+A component registry keeps one configuration enhancer per class, so registering several connectors with `registerEnhancer` keeps only the last one.
+Sink and source names are unique across all connectors: a name that another connector already uses fails with an `AxonConfigurationException`.
+
+[#settings]
+=== Sink and source settings
+
+The customization function of a sink or source receives its configuration with the defaults, and adjusts them with fluent setters.
+
+.Sink settings (`KafkaEventSinkConfiguration`)
+[cols="2,1,3"]
+|===
+|Setting |Default |Description
+
+|`recordKeyResolver`
+|No key
+|Resolves the key of each record, see xref:kafka/publishing.adoc#record_keys[Record keys and ordering].
+
+|`confirmationMode`
+|`WAIT_FOR_ACK`
+|How the sink confirms that events reached Kafka, see xref:kafka/publishing.adoc#confirmation_modes[Confirmation modes].
+
+|`ackTimeout`
+|30 seconds
+|How long `WAIT_FOR_ACK` waits for Kafka's acknowledgements.
+
+|`transactionalIdPrefix`
+|
+|The prefix of the transactional identifiers. Required for `TRANSACTIONAL`, unique to each application instance, and stable across its restarts.
+
+|`maxIdleProducers`
+|10
+|How many transactional producers the sink keeps idle, ready for the next transaction. It does not limit the number of producers.
+
+|`commitExecutor`
+|
+|The executor on which Kafka transactions commit, instead of the thread that commits the processing context.
+
+|`producerProperties`
+|
+|Producer settings for this sink, which take precedence over the connector's client settings.
+|===
+
+.Streamable source settings (`KafkaStreamableEventSourceConfiguration`)
+[cols="2,1,3"]
+|===
+|Setting |Default |Description
+
+|`undecodableRecordPolicy`
+|`SKIP_AND_LOG`
+|What the source does with records that carry no event, see xref:kafka/failure-handling.adoc#undecodable_records[Records that carry no event].
+
+|`retentionGapPolicy`
+|`FAIL`
+|What the source does when Kafka deleted the records at its position.
+
+|`bufferSize`
+|1024
+|The number of events buffered between the consumer and the processor.
+
+|`pollTimeout`
+|500 milliseconds
+|The longest time a single poll waits for records.
+
+|`metadataRefreshInterval`
+|30 seconds
+|How often the source looks for new partitions, and for new topics matching its pattern.
+
+|`threadFactory`
+|An `AxonThreadFactory` named after the source
+|Creates the thread that polls Kafka for each open event stream.
+
+|`consumerProperties`
+|
+|Consumer settings for this source, which take precedence over the connector's client settings.
+|===
+
+.Subscribable source settings (`KafkaSubscribableEventSourceConfiguration`)
+[cols="2,1,3"]
+|===
+|Setting |Default |Description
+
+|`consumerCount`
+|1
+|The number of consumers each application instance runs in the consumer group.
+
+|`maxBatchSize`
+|1
+|The largest number of consecutive records of a partition whose events are processed in one unit of work, see xref:kafka/consuming.adoc#batches[Processing events in batches].
+
+|`failedRecordPolicy`
+|`RETRY`
+|What the source does with records whose event fails, see xref:kafka/failure-handling.adoc#failed_records[Failed events of a subscribable source].
+
+|`retryBackoff`
+|100 milliseconds to 30 seconds
+|The delays between retries of a failed record.
+
+|`undecodableRecordPolicy`
+|`SKIP_AND_LOG`
+|What the source does with records that carry no event.
+
+|`initialPosition`
+|`EARLIEST`
+|Where the source starts a partition without a committed offset.
+
+|`retentionGapPolicy`
+|`FAIL`
+|What the source does when Kafka deleted the records at its committed offset.
+
+|`pollTimeout`
+|100 milliseconds
+|The longest time a single poll waits for records.
+
+|`revocationTimeout`
+|10 seconds
+|How long the source waits for events in progress when Kafka takes partitions away, or when it stops.
+
+|`executor`
+|Virtual threads
+|The executor that processes events. The application owns it, and shuts it down after the source has stopped.
+
+|`threadFactory`
+|An `AxonThreadFactory` named after the consumer group
+|Creates the thread that polls Kafka for each consumer.
+
+|`consumerProperties`
+|
+|Consumer settings for this source, which take precedence over the connector's client settings.
+|===
+
+[#client_identifiers]
+=== Client settings
+
+The client settings given to `KafkaConnector.create`, or under `axon.kafka.properties` in Spring Boot, apply to every Kafka client of the connector: the consumers of every source, the producers of every sink, including each producer of a transactional sink's pool, and the clients that look up positions.
 The settings of a sink or source take precedence over them.
 
 Every sink and source gives each of its clients a client identifier of its own, derived from the `client.id` among the shared settings, or `axon.kafka.client-id`, or from one in the sink's or source's own properties: `<client.id>-<name>-<n>`, where `<name>` is the name of the sink or source and `<n>` counts the clients it created, from 0.
@@ -43,24 +209,24 @@ With `axon.kafka.client-id=shipping`, the producer of sink `outbound` is `shippi
 A client of these that is created anew, for example when a processor reopens its event stream after a failure, gets the next number.
 
 Long-lived clients keep their client identifier when they are created anew, so that their metric series and broker log entries continue under the same name: `<client.id>-<name>-<client>`.
-Each consumer of a subscribable source is named after its index, from 0, and its dead-letter producer is named `dlt`: with `axon.kafka.client-id=shipping`, the consumers of source `parcel-group` are `shipping-parcel-group-0`, `shipping-parcel-group-1` and so on, also after they reconnect, and its dead-letter producer is `shipping-parcel-group-dlt`.
+Each consumer of a subscribable source is named after its index, from 0: with `axon.kafka.client-id=shipping`, the consumers of source `parcel-group` are `shipping-parcel-group-0`, `shipping-parcel-group-1` and so on, also after they reconnect.
 Each producer of a transactional sink's pool is named after the number in its transactional identifier: `shipping-outbound-tx-0`, `shipping-outbound-tx-1` and so on.
 When a subscribable source starts consuming again while its previous consumers are still stopping, for example after its processor was restarted, Kafka may briefly log a warning that it cannot register the metrics of a new consumer under an identifier that is still in use.
 
 Broker quotas that are configured for an exact client identifier no longer match these; configure quotas for the authenticated user, or for each client identifier.
 Without a `client.id`, Kafka generates one for every client.
-This applies to the `KafkaClientFactory` that the connector creates, and to one that `KafkaClientFactory.create` creates; another implementation decides itself, through `KafkaClientFactory.forComponent` and `KafkaClientFactory.forClient`.
+This applies to the clients that a connector creates from client settings, and to those of a factory that `KafkaClientFactory.create` returns; another `KafkaClientFactory` implementation names its clients itself, in its `forComponent` and `forClient` methods.
 
 The shared settings must not set `group.instance.id`: consumers that share one fence each other off. Set it in the consumer properties of a subscribable source instead.
 
-The shared settings must not set `transactional.id`, and neither must the producer properties of a sink or the dead-letter producer properties of a source.
+The shared settings must not set `transactional.id`, and neither must the producer properties of a sink.
 A transactional sink gives each of its producers an identifier of its own, from its transactional identifier prefix; producers that share one fence each other off, and producers that are not transactional fail with one.
 
 [#spring_boot]
 == Spring Boot
 
 With Spring Boot, the connector is configured with properties under `axon.kafka`.
-Every sink becomes a `KafkaEventSink`, registered as an `EventSink` that components inject with `@Qualifier("<sink>")`.
+Every sink becomes a `KafkaEventSink`, registered as an `EventSink` under the sink's name, which handlers receive as an `@InjectComponent(name = "<sink>") EventSink` parameter, see xref:kafka/publishing.adoc#publishing_from_handlers[Publishing from a handler].
 Every source under `axon.kafka.streamable-sources` becomes a source for pooled streaming processors, and every source under `axon.kafka.subscribable-sources` one for subscribing processors, which a processor selects with its `source` property.
 For example:
 
@@ -79,7 +245,7 @@ axon.kafka.streamable-sources.parcel-stream.topics=parcels
 axon.kafka.subscribable-sources.parcel-group.topics=parcels
 axon.kafka.subscribable-sources.parcel-group.group-id=billing
 axon.kafka.subscribable-sources.parcel-group.consumer-count=4
-axon.kafka.subscribable-sources.parcel-group.failed-record-policy=dead-letter-topic
+axon.kafka.subscribable-sources.parcel-group.failed-record-policy=skip
 
 axon.eventhandling.processors.parcel-projection.source=parcel-stream
 axon.eventhandling.processors.billing.mode=subscribing
@@ -162,7 +328,7 @@ Set `axon.kafka.enabled=false` to disable it.
 
 |`axon.kafka.streamable-sources.<source>.topic-pattern`
 |
-|A regular expression matching the names of the topics to read. The source reads every matching topic, dead-letter topics included.
+|A regular expression matching the names of the topics to read.
 
 |`axon.kafka.streamable-sources.<source>.undecodable-record-policy`
 |`skip-and-log`
@@ -194,7 +360,7 @@ Set `axon.kafka.enabled=false` to disable it.
 
 |`axon.kafka.subscribable-sources.<source>.topic-pattern`
 |
-|A regular expression matching the names of the topics to consume. The source leaves out the topics whose names end in its dead-letter topic suffix.
+|A regular expression matching the names of the topics to consume.
 
 |`axon.kafka.subscribable-sources.<source>.group-id`
 |
@@ -204,9 +370,13 @@ Set `axon.kafka.enabled=false` to disable it.
 |`1`
 |The number of consumers each application instance runs in the group.
 
+|`axon.kafka.subscribable-sources.<source>.max-batch-size`
+|`1`
+|The largest number of consecutive records of a partition whose events are processed in one unit of work, see xref:kafka/consuming.adoc#batches[Processing events in batches].
+
 |`axon.kafka.subscribable-sources.<source>.failed-record-policy`
 |`retry`
-|`retry`, `skip` or `dead-letter-topic`.
+|What the source does with records whose event fails: `retry` or `skip`.
 
 |`axon.kafka.subscribable-sources.<source>.undecodable-record-policy`
 |`skip-and-log`
@@ -232,10 +402,6 @@ Set `axon.kafka.enabled=false` to disable it.
 |`30s`
 |The longest delay between retries of a failed record.
 
-|`axon.kafka.subscribable-sources.<source>.dead-letter-topic-suffix`
-|`.DLT`
-|The suffix that names a topic's dead-letter topic.
-
 |`axon.kafka.subscribable-sources.<source>.revocation-timeout`
 |`10s`
 |How long the source waits for events in progress when Kafka takes partitions away, or when it stops. Above 15 seconds, also raise `spring.lifecycle.timeout-per-shutdown-phase`.
@@ -243,10 +409,6 @@ Set `axon.kafka.enabled=false` to disable it.
 |`axon.kafka.subscribable-sources.<source>.properties.*`
 |
 |Consumer settings for this source.
-
-|`axon.kafka.subscribable-sources.<source>.producer-properties.*`
-|
-|Settings of the producer that writes to dead-letter topics.
 |===
 
 Beans of the application take part as well:
@@ -255,7 +417,7 @@ Beans of the application take part as well:
 * A `KafkaEventCodec` bean replaces the default codec. `axon.kafka.codec` is then not used, and a warning says so when it is set to `legacy`. Several codec beans fail the application at startup, unless one of them is `@Primary`.
 * A `TopicResolver` or `RecordKeyResolver` bean qualified with a sink's name, for example `@Qualifier("outbound")`, replaces the sink's `topic` or `record-key-metadata` property, for topics or keys that properties cannot express.
 * An `Executor` bean qualified with the name of a subscribable source processes that source's events, instead of virtual threads. The source does not shut it down.
-* A `KafkaConnector` bean replaces the autoconfigured connector, and none of the `axon.kafka` properties are used. Declare that bean with return type `KafkaConnector`; declared as a `ConfigurationEnhancer`, it is not recognized, and the autoconfigured connector is registered as well.
+* A `KafkaConnector` bean replaces the autoconfigured connector, and none of the `axon.kafka` properties are used. Define several `KafkaConnector` beans to connect to several Kafka clusters, each with its own client settings. Declare these beans with return type `KafkaConnector`; declared as a `ConfigurationEnhancer`, they are not recognized, and the autoconfigured connector is registered as well.
 
 [#wire_format]
 == Record format
@@ -307,11 +469,18 @@ With Spring Boot, set `axon.kafka.codec=legacy`.
 Records in the structured content mode, which carry the whole CloudEvent in their value, are only read when a CloudEvents event format for their content type, such as `io.cloudevents:cloudevents-json-jackson`, is on the classpath; without one, they count as records that carry no event.
 The codec writes and reads no tags, so a processor's event criteria cannot select events from such a topic by tag.
 It requires the `io.cloudevents:cloudevents-kafka` library.
-Register it as the codec component:
+Give it to the connector with `codec(...)`:
 
 [source,java]
 ----
 include::example$connector/kafka/KafkaConfig.java[tag=cloudevents,indent=0]
+----
+
+To use a codec for every connector that has no codec of its own, register it as the `KafkaEventCodec` component instead:
+
+[source,java]
+----
+include::example$connector/kafka/KafkaConfig.java[tag=codec-component,indent=0]
 ----
 
 With Spring Boot, define a `KafkaEventCodec` bean.

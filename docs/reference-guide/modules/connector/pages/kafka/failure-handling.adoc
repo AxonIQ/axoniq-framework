@@ -3,62 +3,48 @@
 = Handling Failures
 :navtitle: Failure Handling
 
+A record from Kafka can fail in two ways: the handler of its event fails, or the record carries no event that the codec can decode.
+The two sources deal with both differently, because a streamable source leaves failures to its pooled streaming processor, while a subscribable source deals with them itself.
+
+[#streamable_failures]
+== Failures of a streamable source
+
+A pooled streaming processor that reads a streamable source handles failed events as it does for events from the event store: with its error handling, and, when configured, with its xref:dead-letter-queue:index.adoc[dead-letter queue].
+The dead-letter queue parks a failed event together with all later events of the same sequence, by default the same partition, so that the events of a sequence are never processed out of order.
+The application retries the parked events through the processor, and Axoniq Platform shows and manages them.
+
+A failure of the source itself, such as a record that the `FAIL` undecodable-record policy rejects or a lost position, fails the processor's event stream.
+The processor reports it as an error, and retries according to its error handling.
+
 [#failed_records]
 == Failed events of a subscribable source
 
-The `FailedRecordPolicy` decides what happens to an event that fails.
-It only sees the failures that the subscribing processor's error handler propagates, as the default `PropagatingErrorHandler` does.
-With an error handler that logs failures instead, the event counts as processed: its offset is committed, and the policy never applies.
+The subscribable source deals with an event whose handling fails itself, according to its `FailedRecordPolicy`:
 
 [cols="1,3"]
 |===
 |Policy |Behavior
 
 |`RETRY` (default)
-|Processes the record again after a delay that grows with every attempt. Only the record's partition waits.
+|Processes the record again after a delay that grows with every attempt, from `retry-initial-backoff` to `retry-max-backoff`. Only the record's partition waits; its offset is not committed past the record until it is processed.
 
 |`SKIP`
-|Logs a warning and continues with the next record.
-
-|`DEAD_LETTER_TOPIC`
-|Publishes the original record, with headers describing the failure, to a dead-letter topic named after the original topic with a `.DLT` suffix, and continues with the next record. When publishing to the dead-letter topic fails, the record is retried instead. The dead-letter producer's `max.block.ms` defaults to 10 seconds, as it sends from the consumer's polling thread. Records that carry no event, or cannot be deserialized or decoded, never go to the dead-letter topic: the `UndecodableRecordPolicy` deals with them, see <<undecodable_records>>.
+|Logs a warning and continues with the next record. The event is not processed again.
 |===
 
-A dead-letter record keeps the key, value, timestamp and headers of the original record, and adds headers describing the failure, with UTF-8 encoded string values.
-The `DeadLetterHeaders` class holds their names, for applications that consume dead-letter topics:
+With xref:kafka/consuming.adoc#batches[batches], the policy applies to the whole batch.
 
-[cols="2,3"]
-|===
-|Header |Value
+The policy only sees the failures that the subscribing processor's error handler propagates, as the default `PropagatingErrorHandler` does.
+With an error handler that logs failures instead, the event counts as processed: its offset is committed, and the policy never applies.
+Records that carry no event, or cannot be deserialized or decoded, are not subject to this policy, but to the `UndecodableRecordPolicy`, see <<undecodable_records>>.
 
-|`axon-dlt-exception-class` (`DeadLetterHeaders.EXCEPTION_CLASS`)
-|The class name of the exception that failed the original record.
+To park failed events rather than retry or skip them, read the topic with a streamable source, and configure a dead-letter queue for its processor, see <<streamable_failures>>.
 
-|`axon-dlt-exception-message` (`DeadLetterHeaders.EXCEPTION_MESSAGE`)
-|The message of that exception; absent when it has none.
-
-|`axon-dlt-original-topic` (`DeadLetterHeaders.ORIGINAL_TOPIC`)
-|The topic of the original record.
-
-|`axon-dlt-original-partition` (`DeadLetterHeaders.ORIGINAL_PARTITION`)
-|The partition of the original record.
-
-|`axon-dlt-original-offset` (`DeadLetterHeaders.ORIGINAL_OFFSET`)
-|The offset of the original record within its partition.
-|===
-
-A dead-letter topic is not the xref:dead-letter-queue:index.adoc[dead-letter queue] of event processors.
-The dead-letter queue is a `SequencedDeadLetterQueue` of a pooled streaming processor, so it applies to the streamable source, not to the subscribable source.
-The two differ in how they treat the events after a failed one:
-
-* The dead-letter topic takes only the failed record, and the source continues with the next record of the partition, also when that record has the same key. Events that depend on the failed one are processed without it. The dead-letter records stay in Kafka, where any consumer can read them, for example a source that reprocesses them, or a tool of another team.
-* The dead-letter queue parks the failed event together with all later events of the same sequence, so that the events of a sequence are never processed out of order, and keeps them in a database. The application retries them through the processor, and Axoniq Platform shows and manages them.
-
-Choose the dead-letter topic for a subscribable source when an event can be processed without the events before it, or when other systems deal with failed records.
-Choose a streamable source with a dead-letter queue when the events of a sequence must be processed in order, and the application itself should retry failed events.
+[#consumer_failures]
+== Rebalances and consumer failures
 
 A failed offset commit, for example during a rebalance, is logged as a warning: the records it covers are delivered again, to the same or to another member of the group.
-When Kafka takes a partition away while its records are processed, the source stops processing that partition's records after the record in progress, waiting at most the revocation timeout for it, and commits the progress.
+When Kafka takes a partition away while its records are processed, the source stops processing that partition's records after the record, or the batch, in progress, waiting at most the revocation timeout for it, and commits the progress.
 A consumer that fails unexpectedly, for example because the broker is unreachable or its host name does not resolve yet, rejoins the group with a new Kafka consumer, after a delay that grows with consecutive failures.
 A failure that retrying cannot resolve, such as invalid client settings or failed authentication or authorization, stops all consumers of the source instead, also with several consumers per instance: the source logs the failure once, as an error, and reports it through its status, see <<source_status>>.
 
@@ -71,10 +57,7 @@ It reports the source itself, also when an event transformation decorates it.
 
 [source,java]
 ----
-KafkaConnectorStatus status = configuration.getComponent(KafkaConnectorStatus.class);
-if (status.source("parcel-group").orElseThrow() instanceof KafkaSourceStatus.Failed failed) {
-    // alert, using failed.cause()
-}
+include::example$connector/kafka/KafkaConfig.java[tag=status,indent=0]
 ----
 
 A failed source stays failed until it starts consuming again, for example after the application restarts.
@@ -85,7 +68,7 @@ A running source may still not progress on single partitions.
 
 * `UNDECODABLE_RECORD`: the `FAIL` undecodable-record policy rejected the record at that offset, see <<undecodable_records>>.
 * `RETENTION_GAP`: the committed offset no longer exists, and the `FAIL` retention gap policy applies.
-* `RETRYING`: the `RETRY` failed-record policy retries the record at that offset, with the number of failed attempts and the last failure. A failed write to the dead-letter topic has the same effect.
+* `RETRYING`: the `RETRY` failed-record policy retries the record at that offset, with the number of failed attempts and the last failure.
 
 A partition leaves the list once it progresses again, or once Kafka assigns it to another consumer, which then reports it.
 Each application instance reports the partitions its own consumers own.
@@ -125,7 +108,7 @@ A skipped record still counts as consumed.
 `FAIL` stops consumption at that record:
 
 * The streamable source fails the event stream with an `UndecodableRecordException`. The processor reports the problem, and when it retries, reopens the stream from its last stored position and hits the record again.
-* The subscribable source stops consuming the record's partition at that record, and logs an error. The `FailedRecordPolicy` does not apply, so the record is neither retried, skipped nor sent to the dead-letter topic: the partition stays paused, and its committed offset never moves past the record. Other partitions are not affected. The partition is consumed again from that record when Kafka assigns it again, for example after a restart.
+* The subscribable source stops consuming the record's partition at that record, and logs an error. The `FailedRecordPolicy` does not apply, so the record is neither retried nor skipped: the partition stays paused, and its committed offset never moves past the record. Other partitions are not affected. The partition is consumed again from that record when Kafka assigns it again, for example after a restart.
 
 To get past such a record, fix the codec, or switch to `SKIP_AND_LOG`.
 For the subscribable source, moving the consumer group's offset past the record also works, for example with Kafka's `kafka-consumer-groups` tool while the application is stopped.
