@@ -18,7 +18,6 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.serialization.Serde;
 import org.apache.kafka.common.serialization.Serdes;
 import org.axonframework.common.infra.ComponentDescriptor;
-import org.axonframework.common.infra.DescribableComponent;
 import org.axonframework.eventsourcing.eventstore.EventTypeResolver;
 import org.axonframework.messaging.core.Context;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
@@ -86,7 +85,7 @@ import java.util.regex.Pattern;
  * @author Allard Buijze
  * @since 5.5.0
  */
-public class CloudEventKafkaEventCodec implements KafkaEventCodec<byte[]>, DescribableComponent {
+public class CloudEventKafkaEventCodec implements KafkaEventCodec<byte[]> {
 
     /**
      * The CloudEvents extension holding the version of the event's type.
@@ -231,7 +230,7 @@ public class CloudEventKafkaEventCodec implements KafkaEventCodec<byte[]>, Descr
         CloudEventData data = cloudEvent.getData();
         Instant timestamp = cloudEvent.getTime() != null
                 ? cloudEvent.getTime().toInstant()
-                : record.timestamp() >= 0 ? Instant.ofEpochMilli(record.timestamp()) : Instant.now();
+                : DefaultKafkaEventCodec.recordTimestamp(record);
         EventMessage event = new GenericEventMessage(
                 cloudEvent.getId(),
                 eventTypeResolver.resolve(cloudEvent.getType(), version == null ? null : version.toString()),

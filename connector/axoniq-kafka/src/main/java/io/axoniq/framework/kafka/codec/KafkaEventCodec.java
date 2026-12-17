@@ -11,6 +11,7 @@ package io.axoniq.framework.kafka.codec;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.serialization.Serde;
+import org.axonframework.common.infra.DescribableComponent;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.eventhandling.EventMessage;
 import org.jspecify.annotations.Nullable;
@@ -31,12 +32,15 @@ import java.util.Optional;
  * <p>
  * {@link DefaultKafkaEventCodec} implements the Axoniq Framework wire format. Implement this interface to read or write
  * a different format, such as one that existing consumers of a topic already expect.
+ * <p>
+ * A codec is a {@link DescribableComponent}, so that it shows up with its settings when the components using it are
+ * described.
  *
  * @param <V> the type of record value this codec writes and reads
  * @author Allard Buijze
  * @since 5.5.0
  */
-public interface KafkaEventCodec<V> {
+public interface KafkaEventCodec<V> extends DescribableComponent {
 
     /**
      * Encodes the given {@code event} as a record for the given {@code topic}.

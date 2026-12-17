@@ -13,6 +13,7 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.header.Header;
 import org.apache.kafka.common.header.Headers;
 import org.apache.kafka.common.serialization.Serde;
+import org.axonframework.common.infra.ComponentDescriptor;
 import org.axonframework.conversion.jackson.JacksonConverter;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.eventhandling.EventMessage;
@@ -62,6 +63,11 @@ public final class CodecTestFixtures {
             @Override
             public Serde<byte[]> valueSerde() {
                 return delegate.valueSerde();
+            }
+
+            @Override
+            public void describeTo(ComponentDescriptor descriptor) {
+                descriptor.describeWrapperOf(delegate);
             }
         };
     }

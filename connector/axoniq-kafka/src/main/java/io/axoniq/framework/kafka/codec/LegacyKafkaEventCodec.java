@@ -14,7 +14,6 @@ import org.apache.kafka.common.header.Header;
 import org.apache.kafka.common.header.Headers;
 import org.apache.kafka.common.serialization.Serde;
 import org.axonframework.common.infra.ComponentDescriptor;
-import org.axonframework.common.infra.DescribableComponent;
 import org.axonframework.eventsourcing.eventstore.EventTypeResolver;
 import org.axonframework.messaging.core.Context;
 import org.axonframework.messaging.core.LegacyResources;
@@ -65,7 +64,7 @@ import java.util.Set;
  * @author Allard Buijze
  * @since 5.5.0
  */
-public class LegacyKafkaEventCodec implements KafkaEventCodec<byte[]>, DescribableComponent {
+public class LegacyKafkaEventCodec implements KafkaEventCodec<byte[]> {
 
     /**
      * The Axon Framework 4 header holding the event's identifier.

@@ -15,8 +15,8 @@ import org.apache.kafka.common.header.Headers;
 import org.apache.kafka.common.header.internals.RecordHeaders;
 import org.apache.kafka.common.serialization.Serde;
 import org.apache.kafka.common.serialization.Serdes;
+import org.axonframework.common.ClockUtils;
 import org.axonframework.common.infra.ComponentDescriptor;
-import org.axonframework.common.infra.DescribableComponent;
 import org.axonframework.eventsourcing.eventstore.EventTypeResolver;
 import org.axonframework.eventsourcing.eventstore.TagResolver;
 import org.axonframework.messaging.core.Context;
@@ -75,7 +75,7 @@ import java.util.Set;
  * @author Allard Buijze
  * @since 5.5.0
  */
-public class DefaultKafkaEventCodec implements KafkaEventCodec<byte[]>, DescribableComponent {
+public class DefaultKafkaEventCodec implements KafkaEventCodec<byte[]> {
 
     /**
      * The header holding the event's identifier.
@@ -211,13 +211,14 @@ public class DefaultKafkaEventCodec implements KafkaEventCodec<byte[]>, Describa
     }
 
     /**
-     * Returns the timestamp of the given {@code record}, or the current time when the record has none.
+     * Returns the timestamp of the given {@code record}, or the current time of the
+     * {@link ClockUtils#get() framework's clock} when the record has none.
      *
      * @param record the record whose timestamp to return
      * @return the record's timestamp, or the current time when the record has none
      */
     static Instant recordTimestamp(ConsumerRecord<?, ?> record) {
-        return record.timestamp() >= 0 ? Instant.ofEpochMilli(record.timestamp()) : Instant.now();
+        return record.timestamp() >= 0 ? Instant.ofEpochMilli(record.timestamp()) : ClockUtils.instant();
     }
 
     private static Instant timestampOf(ConsumerRecord<String, byte[]> record) {
