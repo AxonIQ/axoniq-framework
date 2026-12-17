@@ -86,6 +86,16 @@ public class RecordingKafkaClientFactory implements KafkaClientFactory {
         RecordingKafkaClientFactory recording = this;
         return new KafkaClientFactory() {
             @Override
+            public KafkaClientFactory forComponent(String componentName) {
+                return recording.forComponent(componentName);
+            }
+
+            @Override
+            public KafkaClientFactory forClient(String otherClientName) {
+                return recording.forClient(otherClientName);
+            }
+
+            @Override
             public <K, V> Producer<K, V> createProducer(Map<String, Object> properties,
                                                         Serializer<K> keySerializer,
                                                         Serializer<V> valueSerializer) {

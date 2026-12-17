@@ -141,6 +141,11 @@ class KafkaSubscribableEventSourceTest {
             // given - a client factory that rejects the name of the second consumer
             KafkaClientFactory rejectingSecondClient = new KafkaClientFactory() {
                 @Override
+                public KafkaClientFactory forComponent(String componentName) {
+                    return this;
+                }
+
+                @Override
                 public KafkaClientFactory forClient(String clientName) {
                     if (clientName.equals("1")) {
                         throw new IllegalArgumentException("Client name [1] is not allowed.");
@@ -259,6 +264,16 @@ class KafkaSubscribableEventSourceTest {
             ));
             AtomicInteger attempts = new AtomicInteger();
             KafkaClientFactory counting = new KafkaClientFactory() {
+                @Override
+                public KafkaClientFactory forComponent(String componentName) {
+                    return this;
+                }
+
+                @Override
+                public KafkaClientFactory forClient(String clientName) {
+                    return this;
+                }
+
                 @Override
                 public <K, V> Producer<K, V> createProducer(Map<String, Object> properties,
                                                             Serializer<K> keySerializer,

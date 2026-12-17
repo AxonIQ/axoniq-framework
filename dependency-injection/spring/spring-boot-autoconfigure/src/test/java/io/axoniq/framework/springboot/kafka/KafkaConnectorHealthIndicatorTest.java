@@ -115,6 +115,16 @@ class KafkaConnectorHealthIndicatorTest {
                 KafkaClientFactory.create(Map.of(CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG, "localhost:9092"));
 
         @Override
+        public KafkaClientFactory forComponent(String componentName) {
+            return this;
+        }
+
+        @Override
+        public KafkaClientFactory forClient(String clientName) {
+            return this;
+        }
+
+        @Override
         public <K, V> Producer<K, V> createProducer(Map<String, Object> properties,
                                                     Serializer<K> keySerializer,
                                                     Serializer<V> valueSerializer) {

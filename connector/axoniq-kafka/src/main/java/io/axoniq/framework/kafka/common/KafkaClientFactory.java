@@ -67,14 +67,12 @@ public interface KafkaClientFactory {
      * name. Use {@link #forClient(String)} on the returned factory for a client that should keep its identifier when it
      * is created anew.
      * <p>
-     * By default, this returns this factory itself, leaving the settings as they are.
+     * An implementation that does not tell the clients of components apart may return itself.
      *
      * @param componentName the name of the component that requests clients
      * @return a factory for the clients of the component
      */
-    default KafkaClientFactory forComponent(String componentName) {
-        return this;
-    }
+    KafkaClientFactory forComponent(String componentName);
 
     /**
      * Returns a factory for one long-lived client of this factory's component, such as one of the consumers of a
@@ -90,14 +88,12 @@ public interface KafkaClientFactory {
      * <p>
      * Clients that exist at the same time must not share a client name.
      * <p>
-     * By default, this returns this factory itself, leaving the settings as they are.
+     * An implementation that does not tell clients apart may return itself.
      *
      * @param clientName the name of the client within its component, such as the index of a consumer
      * @return a factory for the client with the given name
      */
-    default KafkaClientFactory forClient(String clientName) {
-        return this;
-    }
+    KafkaClientFactory forClient(String clientName);
 
     /**
      * Creates a {@link Producer} from the shared configuration and the given {@code properties}. The
