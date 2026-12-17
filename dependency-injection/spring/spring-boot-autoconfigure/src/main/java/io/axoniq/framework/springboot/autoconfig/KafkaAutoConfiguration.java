@@ -51,12 +51,13 @@ import java.util.stream.Collectors;
  * Autoconfiguration of the Kafka connector, translating {@link KafkaProperties} into a {@link KafkaConnector}.
  * <p>
  * Every sink under {@code axon.kafka.sinks} becomes a {@link KafkaEventSink}, registered as an {@link EventSink} under
- * the sink's name, so that components inject it with {@code @Qualifier("<sink>")}, while an unqualified
- * {@link EventSink} remains the application's own. Every source under {@code axon.kafka.streamable-sources} or
- * {@code axon.kafka.subscribable-sources} becomes a named event source that processors select with
- * {@code axon.eventhandling.processors.<processor>.source=<source>}; a name used by more than one sink or source
- * fails the application context. Without sinks configured, nothing is published to Kafka. The connector uses the
- * plain Kafka clients and does not require Spring for Apache Kafka.
+ * the sink's name, while an unqualified {@link EventSink} remains the application's own. Handler methods inject the
+ * sink with {@code @InjectComponent(name = "<sink>")}: Spring ignores a {@code @Qualifier} on a handler parameter.
+ * Other beans, for example through a constructor, inject it with {@code @Qualifier("<sink>")}. Every source under
+ * {@code axon.kafka.streamable-sources} or {@code axon.kafka.subscribable-sources} becomes a named event source that
+ * processors select with {@code axon.eventhandling.processors.<processor>.source=<source>}; a name used by more than
+ * one sink or source fails the application context. Without sinks configured, nothing is published to Kafka. The
+ * connector uses the plain Kafka clients and does not require Spring for Apache Kafka.
  * <p>
  * The connector is active as soon as the {@code axoniq-kafka} module is on the classpath, also without any
  * {@code axon.kafka} properties: it then connects to {@code localhost:9092}, but only once a sink or source is used.

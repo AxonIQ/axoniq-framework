@@ -30,12 +30,13 @@ import java.util.Map;
  * Properties describing the connection between an application and Kafka, under the {@code axon.kafka} prefix.
  * <p>
  * Every entry under {@code axon.kafka.sinks} becomes a {@link io.axoniq.framework.kafka.publishing.KafkaEventSink},
- * registered as an {@link org.axonframework.messaging.eventhandling.EventSink} under the sink's name, so that
- * components inject it with {@code @Qualifier("<sink>")}. Every entry under {@code axon.kafka.streamable-sources}
- * becomes a named source for pooled streaming event processors, and every entry under
- * {@code axon.kafka.subscribable-sources} a named source for subscribing event processors, consuming in a consumer
- * group. Processors select a source with {@code axon.eventhandling.processors.<processor>.source=<source>}. Names are
- * unique across all sinks and sources. Without sinks, nothing is published to Kafka.
+ * registered as an {@link org.axonframework.messaging.eventhandling.EventSink} under the sink's name. Handler methods
+ * inject it with {@code @InjectComponent(name = "<sink>")}, and other beans with {@code @Qualifier("<sink>")}. Every
+ * entry under {@code axon.kafka.streamable-sources} becomes a named source for pooled streaming event processors, and
+ * every entry under {@code axon.kafka.subscribable-sources} a named source for subscribing event processors, consuming
+ * in a consumer group. Processors select a source with
+ * {@code axon.eventhandling.processors.<processor>.source=<source>}. Names are unique across all sinks and sources.
+ * Without sinks, nothing is published to Kafka.
  * <pre>
  * axon.kafka.bootstrap-servers=localhost:9092
  * axon.kafka.sinks.outbound.topic=parcels

@@ -49,8 +49,9 @@ import java.util.concurrent.TimeUnit;
  * stores its progress as a {@link KafkaTrackingToken} in its token store. The processor distributes events over its
  * segments with its sequencing policy, and supports replays, splitting and merging segments,
  * {@link #tokenAt(Instant, ProcessingContext) starting from a point in time}, and dead-letter queues. Events from
- * Kafka carry no aggregate identifier, so configure a sequencing policy for processors that read from Kafka, such as
- * {@link KafkaPartitionSequencingPolicy}.
+ * Kafka carry no aggregate identifier, so by default the processor handles them per partition, as the
+ * {@link KafkaPartitionSequencingConfigurationEnhancer} describes: in order within a partition, and concurrently across
+ * partitions.
  * <p>
  * Every processor instance reads every partition, and its segments filter the events after they are fetched. To
  * divide partitions over instances, use a {@link io.axoniq.framework.kafka.subscribing.KafkaSubscribableEventSource}.

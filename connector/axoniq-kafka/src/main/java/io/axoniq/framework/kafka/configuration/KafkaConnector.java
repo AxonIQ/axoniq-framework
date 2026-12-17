@@ -68,11 +68,12 @@ import static org.axonframework.common.BuilderUtils.assertThat;
  * sources that event processors read topics from.
  * <p>
  * Every sink and source is a named component, and names are unique across all sinks and sources. A sink is registered
- * as an {@link EventSink} under its name, and code obtains it with
- * {@code configuration.getComponent(EventSink.class, "<name>")} (in Spring, with an {@link EventSink} parameter
- * qualified with the sink's name). The application's own, unnamed {@link EventSink} is not affected. Processors select
- * a source by name. Nothing is published to Kafka unless a sink is configured and events are published to it, by a
- * handler or through {@link #exposeEvents(String, String, Class[]) exposeEvents}.
+ * as an {@link EventSink} under its name, and handlers inject it with {@code @InjectComponent(name = "<name>")} (see
+ * {@link org.axonframework.messaging.core.annotation.InjectComponent}), with plain configuration and in Spring alike,
+ * to append to it through a {@link io.axoniq.framework.kafka.publishing.KafkaEventAppender}. The application's own,
+ * unnamed {@link EventSink} is not affected. Processors select a source by name. Nothing is published to Kafka unless a
+ * sink is configured and events are published to it, by a handler or through
+ * {@link #exposeEvents(String, String, Class[]) exposeEvents}.
  * <pre>{@code
  * KafkaConnector.create(Map.of(CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG, "localhost:9092"))
  *               .sink("outbound", TopicResolver.fixed("parcels"),

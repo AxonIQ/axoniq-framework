@@ -38,24 +38,29 @@ import java.util.concurrent.TimeoutException;
 /**
  * An {@link EventSink} that publishes events to Kafka topics.
  * <p>
- * Events are published to the sink explicitly, typically from an event handler. Obtain the sink by name, with
- * {@code configuration.getComponent(EventSink.class, "outbound")}, or in Spring by injecting an {@link EventSink}
- * qualified with {@code @Qualifier("outbound")}:
+ * Events are published to the sink explicitly, typically from an event handler. The
+ * {@link io.axoniq.framework.kafka.configuration.KafkaConnector} registers the sink as an {@link EventSink} component
+ * under its name. Inject it into a handler method with
+ * {@link org.axonframework.messaging.core.annotation.InjectComponent @InjectComponent}, which works with plain
+ * configuration and in Spring alike (Spring ignores a {@code @Qualifier} on a handler parameter), and append to it
+ * with a {@link KafkaEventAppender}:
  * <pre>{@code
  * @EventHandler
- * CompletableFuture<Void> on(OrderShipped event, MessageTypeResolver typeResolver, ProcessingContext context) {
- *     if (!event.international()) {
- *         return FutureUtils.emptyCompletedFuture();
+ * void on(OrderShipped event,
+ *         @InjectComponent(name = "outbound") EventSink outbound,
+ *         ProcessingContext context) {
+ *     if (event.international()) {
+ *         KafkaEventAppender.forContext(context, outbound)
+ *                           .append(new ParcelDispatched(event.parcelId(), event.destinationCountry()));
  *     }
- *     return new DefaultEventGateway(kafka, typeResolver)
- *             .publish(context, new ParcelDispatched(event.parcelId(), event.destinationCountry()));
  * }
  * }</pre>
- * A {@link org.axonframework.messaging.eventhandling.gateway.DefaultEventGateway} in front of the sink publishes
- * payloads, resolving their type with the application's
+ * The appender resolves the type of each payload with the application's
  * {@link org.axonframework.messaging.core.MessageTypeResolver}, which honors the
- * {@link org.axonframework.messaging.eventhandling.annotation.Event @Event} annotation. In an event handler, appending
- * with a {@link KafkaEventAppender} makes it explicit that the events leave the application.
+ * {@link org.axonframework.messaging.eventhandling.annotation.Event @Event} annotation, and makes it explicit that the
+ * events leave the application. A plain {@link org.axonframework.messaging.eventhandling.gateway.EventAppender} or a
+ * {@link org.axonframework.messaging.eventhandling.gateway.DefaultEventGateway} over the sink publishes the same
+ * events.
  * <p>
  * For every event, the sink resolves the topic (skipping the event when there is none) and the record key, and
  * encodes the event with the configured {@link KafkaEventCodec}. The {@link ConfirmationMode} decides how publishing
