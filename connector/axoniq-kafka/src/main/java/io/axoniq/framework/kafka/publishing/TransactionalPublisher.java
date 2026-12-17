@@ -13,6 +13,7 @@ import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.errors.InterruptException;
 import org.apache.kafka.common.errors.ProducerFencedException;
+import org.apache.kafka.common.errors.TimeoutException;
 import org.apache.kafka.common.serialization.Serializer;
 import org.axonframework.common.FutureUtils;
 import org.axonframework.common.annotation.Internal;
@@ -284,7 +285,7 @@ class TransactionalPublisher<V> {
                 return CompletableFuture.failedFuture(
                         new KafkaPublicationException("Committing the Kafka transaction failed.", e)
                 );
-            } catch (org.apache.kafka.common.errors.TimeoutException | InterruptException e) {
+            } catch (TimeoutException | InterruptException e) {
                 // The transaction may still commit on the broker. Kafka allows only retrying the commit or closing the
                 // producer, not aborting, so the producer is discarded.
                 logger.warn("Committing a Kafka transaction did not complete. The transaction may still commit, so its "

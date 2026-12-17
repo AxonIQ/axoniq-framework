@@ -10,6 +10,7 @@ package io.axoniq.framework.kafka.publishing;
 
 import io.axoniq.framework.kafka.codec.KafkaEventCodec;
 import org.apache.kafka.clients.producer.ProducerConfig;
+import org.axonframework.common.AxonConfigurationException;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Duration;
@@ -17,7 +18,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.Executor;
 
-import static io.axoniq.framework.kafka.common.KafkaConnectorUtils.requirePositive;
+import static org.axonframework.common.BuilderUtils.*;
 
 /**
  * The settings of a {@link KafkaEventSink}: how it encodes events, where it publishes them, and how it confirms
@@ -132,10 +133,12 @@ public final class KafkaEventSinkConfiguration {
      *
      * @param ackTimeout how long to wait for Kafka to acknowledge records, which must be positive
      * @return the current instance, for fluent interfacing
-     * @throws IllegalArgumentException if the {@code ackTimeout} is zero or negative
+     * @throws AxonConfigurationException if the {@code ackTimeout} is zero or negative
      */
     public KafkaEventSinkConfiguration ackTimeout(Duration ackTimeout) {
-        this.ackTimeout = requirePositive(ackTimeout, "ackTimeout");
+        Objects.requireNonNull(ackTimeout, "The ackTimeout must not be null.");
+        assertThat(ackTimeout, Duration::isPositive, "The ackTimeout must be positive.");
+        this.ackTimeout = ackTimeout;
         return this;
     }
 
@@ -148,14 +151,12 @@ public final class KafkaEventSinkConfiguration {
      *
      * @param transactionalIdPrefix the prefix of the transactional identifiers of this sink's producers
      * @return the current instance, for fluent interfacing
-     * @throws IllegalArgumentException if the {@code transactionalIdPrefix} is blank
+     * @throws AxonConfigurationException if the {@code transactionalIdPrefix} is blank
      */
     public KafkaEventSinkConfiguration transactionalIdPrefix(String transactionalIdPrefix) {
         Objects.requireNonNull(transactionalIdPrefix, "The transactionalIdPrefix must not be null.");
-        if (transactionalIdPrefix.isBlank()) {
-            throw new IllegalArgumentException("The transactionalIdPrefix must not be blank.");
-        }
-        this.transactionalIdPrefix = transactionalIdPrefix;
+        this.transactionalIdPrefix = assertNonBlank(transactionalIdPrefix,
+                                                    "The transactionalIdPrefix must not be blank.");
         return this;
     }
 
@@ -171,12 +172,10 @@ public final class KafkaEventSinkConfiguration {
      *
      * @param maxIdleProducers the most transactional producers to keep idle, which must be positive
      * @return the current instance, for fluent interfacing
-     * @throws IllegalArgumentException if the {@code maxIdleProducers} is zero or negative
+     * @throws AxonConfigurationException if the {@code maxIdleProducers} is zero or negative
      */
     public KafkaEventSinkConfiguration maxIdleProducers(int maxIdleProducers) {
-        if (maxIdleProducers <= 0) {
-            throw new IllegalArgumentException("The maxIdleProducers must be positive.");
-        }
+        assertStrictPositive(maxIdleProducers, "The maxIdleProducers must be positive.");
         this.maxIdleProducers = maxIdleProducers;
         return this;
     }
@@ -190,18 +189,15 @@ public final class KafkaEventSinkConfiguration {
      * @param producerProperties the producer settings specific to this sink, using the property names of the
      *                           {@code kafka-clients} library
      * @return the current instance, for fluent interfacing
-     * @throws IllegalArgumentException if the {@code producerProperties} set {@code transactional.id}
+     * @throws AxonConfigurationException if the {@code producerProperties} set {@code transactional.id}
      */
     public KafkaEventSinkConfiguration producerProperties(Map<String, Object> producerProperties) {
         Map<String, Object> copy = Map.copyOf(Objects.requireNonNull(producerProperties,
                                                                      "The producerProperties must not be null."));
-        if (copy.containsKey(ProducerConfig.TRANSACTIONAL_ID_CONFIG)) {
-            throw new IllegalArgumentException(
-                    "The producerProperties must not set " + ProducerConfig.TRANSACTIONAL_ID_CONFIG + ": the sink sets "
-                            + "the transactional identifiers of its producers itself, from the transactional "
-                            + "identifier prefix of the TRANSACTIONAL confirmation mode."
-            );
-        }
+        assertThat(copy, properties -> !properties.containsKey(ProducerConfig.TRANSACTIONAL_ID_CONFIG),
+                   "The producerProperties must not set " + ProducerConfig.TRANSACTIONAL_ID_CONFIG + ": the sink sets "
+                           + "the transactional identifiers of its producers itself, from the transactional "
+                           + "identifier prefix of the TRANSACTIONAL confirmation mode.");
         this.producerProperties = copy;
         return this;
     }

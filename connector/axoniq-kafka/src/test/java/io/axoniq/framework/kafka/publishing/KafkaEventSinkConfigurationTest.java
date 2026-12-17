@@ -10,6 +10,7 @@ package io.axoniq.framework.kafka.publishing;
 
 import io.axoniq.framework.kafka.codec.CodecTestFixtures;
 import org.apache.kafka.clients.producer.ProducerConfig;
+import org.axonframework.common.AxonConfigurationException;
 import org.junit.jupiter.api.*;
 
 import java.time.Duration;
@@ -51,23 +52,23 @@ class KafkaEventSinkConfigurationTest {
         void rejectsANonPositiveAcknowledgementTimeout() {
             // when / then
             assertThatThrownBy(() -> defaults.ackTimeout(Duration.ZERO))
-                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("ackTimeout");
+                    .isInstanceOf(AxonConfigurationException.class).hasMessageContaining("ackTimeout");
             assertThatThrownBy(() -> defaults.ackTimeout(Duration.ofSeconds(-1)))
-                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("ackTimeout");
+                    .isInstanceOf(AxonConfigurationException.class).hasMessageContaining("ackTimeout");
         }
 
         @Test
         void rejectsABlankTransactionalIdentifierPrefix() {
             // when / then
             assertThatThrownBy(() -> defaults.transactionalIdPrefix(" "))
-                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("transactionalIdPrefix");
+                    .isInstanceOf(AxonConfigurationException.class).hasMessageContaining("transactionalIdPrefix");
         }
 
         @Test
         void rejectsANonPositiveNumberOfIdleProducers() {
             // when / then
             assertThatThrownBy(() -> defaults.maxIdleProducers(0))
-                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("maxIdleProducers");
+                    .isInstanceOf(AxonConfigurationException.class).hasMessageContaining("maxIdleProducers");
         }
 
         @Test
@@ -75,7 +76,7 @@ class KafkaEventSinkConfigurationTest {
             // when / then - the sink sets the transactional identifiers of its producers itself
             assertThatThrownBy(() -> defaults.producerProperties(
                     Map.of(ProducerConfig.TRANSACTIONAL_ID_CONFIG, "parcels-1")
-            )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("transactional.id");
+            )).isInstanceOf(AxonConfigurationException.class).hasMessageContaining("transactional.id");
         }
     }
 

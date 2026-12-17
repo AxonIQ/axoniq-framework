@@ -10,6 +10,7 @@ package io.axoniq.framework.kafka.publishing;
 
 import io.axoniq.framework.kafka.codec.CodecTestFixtures;
 import io.axoniq.framework.kafka.codec.DefaultKafkaEventCodec;
+import io.axoniq.framework.kafka.common.KafkaAxoniqAddon;
 import io.axoniq.framework.kafka.utils.RecordingEntitlementManager;
 import io.axoniq.framework.kafka.utils.RecordingKafkaClientFactory;
 import io.axoniq.license.entitlement.ThroughputExceededException;
@@ -22,6 +23,7 @@ import org.apache.kafka.common.errors.RecordTooLargeException;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.Logger;
 import org.apache.logging.log4j.core.test.appender.ListAppender;
+import org.axonframework.common.AxonConfigurationException;
 import org.axonframework.common.FutureUtils;
 import org.axonframework.messaging.core.annotation.AnnotationMessageTypeResolver;
 import org.axonframework.messaging.core.unitofwork.UnitOfWorkTestUtils;
@@ -344,7 +346,7 @@ class KafkaEventSinkTest {
 
             // when / then
             assertThatThrownBy(() -> new KafkaEventSink(clientFactory, configuration))
-                    .isInstanceOf(IllegalArgumentException.class)
+                    .isInstanceOf(AxonConfigurationException.class)
                     .hasMessageContaining("transactional identifier prefix");
         }
 
@@ -776,6 +778,18 @@ class KafkaEventSinkTest {
             // then
             assertPublicationFailure(transactionalResult, "no producer");
             assertPublicationFailure(acknowledgedResult, "no producer");
+        }
+
+        @Test
+        void registersTheKafkaAddonWithTheEntitlementManager() {
+            // given
+            RecordingEntitlementManager entitlementManager = new RecordingEntitlementManager();
+
+            // when
+            new KafkaEventSink(clientFactory, baseConfiguration(), entitlementManager);
+
+            // then
+            assertThat(entitlementManager.addons()).containsExactly(KafkaAxoniqAddon.class);
         }
 
         @Test

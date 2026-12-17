@@ -30,10 +30,15 @@ import java.util.concurrent.CopyOnWriteArrayList;
 public class RecordingEntitlementManager implements EntitlementManager {
 
     private final List<Claim> claims = new CopyOnWriteArrayList<>();
+    private final List<Class<? extends AxoniqAddon>> addons = new CopyOnWriteArrayList<>();
     private volatile @Nullable RuntimeException claimFailure;
 
     public List<Claim> claims() {
         return List.copyOf(claims);
+    }
+
+    public List<Class<? extends AxoniqAddon>> addons() {
+        return List.copyOf(addons);
     }
 
     /**
@@ -62,7 +67,7 @@ public class RecordingEntitlementManager implements EntitlementManager {
 
     @Override
     public void registerAddon(Class<? extends AxoniqAddon> addon) {
-        // Not relevant to what these tests assert.
+        addons.add(addon);
     }
 
     @Override

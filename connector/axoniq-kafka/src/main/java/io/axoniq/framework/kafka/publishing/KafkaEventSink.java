@@ -16,6 +16,7 @@ import io.axoniq.license.entitlement.EntitlementMessageType;
 import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.serialization.StringSerializer;
+import org.axonframework.common.AxonConfigurationException;
 import org.axonframework.common.FutureUtils;
 import org.axonframework.common.infra.ComponentDescriptor;
 import org.axonframework.messaging.core.Context.ResourceKey;
@@ -102,12 +103,11 @@ public class KafkaEventSink implements EventSink {
      *
      * @param clientFactory the factory creating the producers of this sink
      * @param configuration the settings of this sink
-     * @throws IllegalArgumentException if the configuration uses the {@link ConfirmationMode#TRANSACTIONAL} mode
-     *                                  without a transactional identifier prefix
+     * @throws AxonConfigurationException if the configuration uses the {@link ConfirmationMode#TRANSACTIONAL} mode
+     *                                    without a transactional identifier prefix
      */
     public KafkaEventSink(KafkaClientFactory clientFactory, KafkaEventSinkConfiguration configuration) {
         this(clientFactory, configuration, EntitlementManager.INSTANCE);
-        EntitlementManager.INSTANCE.registerAddon(KafkaAxoniqAddon.class);
     }
 
     /**
@@ -116,6 +116,8 @@ public class KafkaEventSink implements EventSink {
      * @param clientFactory      the factory creating the producers of this sink
      * @param configuration      the settings of this sink
      * @param entitlementManager the entitlement manager published events are claimed against
+     * @throws AxonConfigurationException if the configuration uses the {@link ConfirmationMode#TRANSACTIONAL} mode
+     *                                    without a transactional identifier prefix
      */
     KafkaEventSink(KafkaClientFactory clientFactory,
                    KafkaEventSinkConfiguration configuration,
@@ -126,7 +128,7 @@ public class KafkaEventSink implements EventSink {
                                                          "The entitlementManager must not be null.");
         if (configuration.confirmationMode() == ConfirmationMode.TRANSACTIONAL
                 && configuration.transactionalIdPrefix() == null) {
-            throw new IllegalArgumentException(
+            throw new AxonConfigurationException(
                     "The TRANSACTIONAL confirmation mode requires a transactional identifier prefix."
             );
         }
@@ -138,6 +140,7 @@ public class KafkaEventSink implements EventSink {
                         configuration.transactionalIdPrefix(), configuration.confirmationMode());
         }
         this.publisher = new Publisher<>(clientFactory, configuration, configuration.codec());
+        entitlementManager.registerAddon(KafkaAxoniqAddon.class);
     }
 
     /**
