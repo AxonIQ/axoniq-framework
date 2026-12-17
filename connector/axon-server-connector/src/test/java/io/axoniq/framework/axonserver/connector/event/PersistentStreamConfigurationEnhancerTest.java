@@ -70,7 +70,7 @@ class PersistentStreamConfigurationEnhancerTest {
             assertThatThrownBy(() -> new PersistentStreamConfigurationEnhancer(
                     null, executorBuilder, eventSourceFactory
             )).isInstanceOf(NullPointerException.class)
-              .hasMessageContaining("axonServerConfigSupplier");
+              .hasMessageContaining("serverConfigSupplier");
         }
 
         @SuppressWarnings("DataFlowIssue")
