@@ -12,6 +12,7 @@ import io.axoniq.framework.kafka.codec.CodecTestFixtures;
 import io.axoniq.framework.kafka.codec.DefaultKafkaEventCodec;
 import io.axoniq.framework.kafka.utils.RecordingEntitlementManager;
 import io.axoniq.framework.kafka.utils.RecordingKafkaClientFactory;
+import io.axoniq.license.entitlement.ThroughputExceededException;
 import org.apache.kafka.clients.producer.MockProducer;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
@@ -28,6 +29,8 @@ import org.axonframework.messaging.eventhandling.gateway.DefaultEventGateway;
 import org.axonframework.messaging.eventhandling.gateway.EventGateway;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.*;
+import org.junit.jupiter.params.provider.*;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -790,32 +793,49 @@ class KafkaEventSinkTest {
         }
 
         @Test
-        void entitlementIsClaimedOnlyForAcknowledgedEvents() {
+        void entitlementIsClaimedOnlyForEventsWithATopic() {
             // given
-            RecordingKafkaClientFactory unacknowledging = new RecordingKafkaClientFactory(false);
             RecordingEntitlementManager entitlementManager = new RecordingEntitlementManager();
             KafkaEventSink testSubject = new KafkaEventSink(
-                    unacknowledging, baseConfiguration().ackTimeout(Duration.ofMillis(100)), entitlementManager
+                    clientFactory,
+                    KafkaEventSinkConfiguration.create(codec, (e, c) -> e.payloadAs(ParcelDispatched.class)
+                                                                          .parcelId().equals("p-1")
+                                                      ? Optional.of(TOPIC) : Optional.empty()),
+                    entitlementManager
             );
 
             // when
-            CompletableFuture<Void> unacknowledged = testSubject.publish(null, parcel("lost"));
-            CompletableFuture<Void> acknowledged = testSubject.publish(null, parcel("p-1"), parcel("p-2"));
-            MockProducer<String, byte[]> producer = unacknowledging.<byte[]>producers().getFirst();
-            producer.errorNext(new KafkaException("lost"));
-            producer.completeNext();
-            producer.completeNext();
+            testSubject.publish(null, parcel("p-1"), parcel("p-2")).orTimeout(30, TimeUnit.SECONDS).join();
+            testSubject.publish(null, parcel("p-2")).orTimeout(30, TimeUnit.SECONDS).join();
 
             // then
-            assertThat(unacknowledged).failsWithin(Duration.ofSeconds(5));
-            assertThat(acknowledged).succeedsWithin(Duration.ofSeconds(5));
             assertThat(entitlementManager.claims()).singleElement()
                                                    .extracting(RecordingEntitlementManager.Claim::count)
-                                                   .isEqualTo(2);
+                                                   .isEqualTo(1);
         }
 
         @Test
-        void entitlementIsClaimedOnlyForCommittedTransactions() {
+        void entitlementIsClaimedBeforeKafkaAcknowledgesTheEvents() {
+            // given
+            RecordingKafkaClientFactory unacknowledging = new RecordingKafkaClientFactory(false);
+            RecordingEntitlementManager entitlementManager = new RecordingEntitlementManager();
+            KafkaEventSink testSubject = new KafkaEventSink(unacknowledging, baseConfiguration(), entitlementManager);
+
+            // when
+            CompletableFuture<Void> result = testSubject.publish(null, parcel("p-1"), parcel("p-2"));
+
+            // then - claimed by the publishing thread, not by the producer's thread that reports the acknowledgement
+            assertThat(result).isNotDone();
+            assertThat(entitlementManager.claims()).singleElement()
+                                                   .extracting(RecordingEntitlementManager.Claim::count)
+                                                   .isEqualTo(2);
+            unacknowledging.<byte[]>producers().getFirst().completeNext();
+            unacknowledging.<byte[]>producers().getFirst().completeNext();
+            assertThat(result).succeedsWithin(Duration.ofSeconds(5));
+        }
+
+        @Test
+        void entitlementIsClaimedWhenPublishingInAProcessingContextBeforeTheTransactionCommits() {
             // given
             RecordingEntitlementManager entitlementManager = new RecordingEntitlementManager();
             KafkaEventSink testSubject = new KafkaEventSink(
@@ -824,18 +844,20 @@ class KafkaEventSinkTest {
                                      .transactionalIdPrefix("parcels-2-"),
                     entitlementManager
             );
+            AtomicReference<List<RecordingEntitlementManager.Claim>> claimsBeforeCommit = new AtomicReference<>();
 
             // when
             UnitOfWorkTestUtils.aUnitOfWork().executeWithResult(ctx -> {
-                testSubject.publish(ctx, parcel("aborted"));
-                return CompletableFuture.failedFuture(new IllegalStateException("handler failed"));
-            }).exceptionally(e -> null).orTimeout(5, TimeUnit.SECONDS).join();
-            testSubject.publish(null, parcel("p-1"), parcel("p-2")).orTimeout(30, TimeUnit.SECONDS).join();
+                CompletableFuture<Void> published = testSubject.publish(ctx, parcel("p-1"), parcel("p-2"));
+                claimsBeforeCommit.set(entitlementManager.claims());
+                return published;
+            }).orTimeout(5, TimeUnit.SECONDS).join();
 
             // then
-            assertThat(entitlementManager.claims()).singleElement()
-                                                   .extracting(RecordingEntitlementManager.Claim::count)
-                                                   .isEqualTo(2);
+            assertThat(claimsBeforeCommit.get()).singleElement()
+                                                .extracting(RecordingEntitlementManager.Claim::count)
+                                                .isEqualTo(2);
+            assertThat(entitlementManager.claims()).hasSize(1);
         }
     }
 
@@ -844,83 +866,54 @@ class KafkaEventSinkTest {
 
         private final RecordingKafkaClientFactory clientFactory = new RecordingKafkaClientFactory(true);
         private final RecordingEntitlementManager entitlementManager = new RecordingEntitlementManager();
+        private final ThroughputExceededException exceeded = new ThroughputExceededException("kafka", 1, 100);
 
         @BeforeEach
         void failClaims() {
-            entitlementManager.failClaimsWith(new IllegalStateException("throughput exceeded"));
+            entitlementManager.failClaimsWith(exceeded);
         }
 
-        private KafkaEventSink sink(KafkaEventSinkConfiguration configuration) {
-            return new KafkaEventSink(clientFactory, configuration, entitlementManager);
+        private KafkaEventSink sink(ConfirmationMode confirmationMode) {
+            return new KafkaEventSink(clientFactory,
+                                      baseConfiguration().confirmationMode(confirmationMode)
+                                                         .transactionalIdPrefix("parcels-1-"),
+                                      entitlementManager);
         }
 
-        @Test
-        void withoutConfirmationPublicationSucceedsAndTheProducerStaysUsable() {
+        private void assertRejectedWithoutSending(CompletableFuture<Void> result) {
+            assertThat(result).failsWithin(Duration.ofSeconds(5))
+                              .withThrowableThat()
+                              .havingRootCause()
+                              .isSameAs(exceeded);
+            assertThat(clientFactory.producers()).isEmpty();
+        }
+
+        @ParameterizedTest
+        @EnumSource(ConfirmationMode.class)
+        void publicationOutsideAProcessingContextFailsAndSendsNothing(ConfirmationMode confirmationMode) {
             // given
-            KafkaEventSink testSubject = sink(baseConfiguration().confirmationMode(ConfirmationMode.NONE));
+            KafkaEventSink testSubject = sink(confirmationMode);
 
             // when
-            CompletableFuture<Void> first = testSubject.publish(null, parcel("p-1"));
-            CompletableFuture<Void> second = testSubject.publish(null, parcel("p-2"));
+            CompletableFuture<Void> result = testSubject.publish(null, parcel("p-1"));
 
             // then
-            assertThat(first).succeedsWithin(Duration.ofSeconds(5));
-            assertThat(second).succeedsWithin(Duration.ofSeconds(5));
-            assertThat(clientFactory.producers()).hasSize(1);
-            assertThat(clientFactory.<byte[]>producers().getFirst().history()).hasSize(2);
-            assertThat(entitlementManager.claims()).hasSize(2);
+            assertRejectedWithoutSending(result);
         }
 
-        @Test
-        void waitingForAcknowledgementPublicationSucceedsAndTheProducerStaysUsable() {
+        @ParameterizedTest
+        @EnumSource(ConfirmationMode.class)
+        void publicationInAProcessingContextFailsTheContextAndSendsNothing(ConfirmationMode confirmationMode) {
             // given
-            KafkaEventSink testSubject = sink(baseConfiguration().confirmationMode(ConfirmationMode.WAIT_FOR_ACK));
+            KafkaEventSink testSubject = sink(confirmationMode);
 
             // when
-            CompletableFuture<Void> outsideContext = testSubject.publish(null, parcel("p-1"));
-            CompletableFuture<Void> inContext = UnitOfWorkTestUtils.aUnitOfWork().executeWithResult(
-                    ctx -> testSubject.publish(ctx, parcel("p-2"))
-            );
-
-            // then
-            assertThat(outsideContext).succeedsWithin(Duration.ofSeconds(5));
-            assertThat(inContext).succeedsWithin(Duration.ofSeconds(5));
-            assertThat(clientFactory.producers()).hasSize(1);
-            assertThat(clientFactory.<byte[]>producers().getFirst().history()).hasSize(2);
-            assertThat(entitlementManager.claims()).hasSize(2);
-        }
-
-        @Test
-        void transactionalPublicationSucceedsAndTheReleasedProducerStaysUsable() {
-            // given
-            KafkaEventSink testSubject = sink(baseConfiguration().confirmationMode(ConfirmationMode.TRANSACTIONAL)
-                                                               .transactionalIdPrefix("parcels-1-"));
-
-            // when
-            CompletableFuture<Void> inContext = UnitOfWorkTestUtils.aUnitOfWork().executeWithResult(
+            CompletableFuture<Void> result = UnitOfWorkTestUtils.aUnitOfWork().executeWithResult(
                     ctx -> testSubject.publish(ctx, parcel("p-1"))
             );
 
-            // then - the released producer is neither aborted nor closed
-            assertThat(inContext).succeedsWithin(Duration.ofSeconds(5));
-            MockProducer<String, byte[]> producer = clientFactory.<byte[]>producers().getFirst();
-            assertThat(producer.transactionCommitted()).isTrue();
-            assertThat(producer.transactionAborted()).isFalse();
-            assertThat(producer.closed()).isFalse();
-
-            // when - the pool hands out the same producer for the next transactions
-            CompletableFuture<Void> outsideContext = testSubject.publish(null, parcel("p-2"));
-            CompletableFuture<Void> nextContext = UnitOfWorkTestUtils.aUnitOfWork().executeWithResult(
-                    ctx -> testSubject.publish(ctx, parcel("p-3"))
-            );
-
             // then
-            assertThat(outsideContext).succeedsWithin(Duration.ofSeconds(5));
-            assertThat(nextContext).succeedsWithin(Duration.ofSeconds(5));
-            assertThat(clientFactory.producers()).hasSize(1);
-            assertThat(producer.transactionAborted()).isFalse();
-            assertThat(producer.history()).hasSize(3);
-            assertThat(entitlementManager.claims()).hasSize(3);
+            assertRejectedWithoutSending(result);
         }
     }
 

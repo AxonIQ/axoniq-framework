@@ -12,6 +12,7 @@ import io.axoniq.framework.kafka.codec.KafkaEventCodec;
 import io.axoniq.framework.kafka.common.KafkaAxoniqAddon;
 import io.axoniq.framework.kafka.common.KafkaClientFactory;
 import io.axoniq.license.entitlement.EntitlementManager;
+import io.axoniq.license.entitlement.EntitlementMessageType;
 import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.serialization.StringSerializer;
@@ -29,7 +30,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -189,17 +189,23 @@ public class KafkaEventSink implements EventSink {
                                                    configuration.producerProperties(),
                                                    codec.valueSerde().serializer(),
                                                    prefix,
-                                                   configuration.commitExecutor(),
-                                                   entitlementManager)
+                                                   configuration.commitExecutor())
                     : null;
         }
 
         private CompletableFuture<Void> publish(@Nullable ProcessingContext context,
                                                 List<? extends EventMessage> events) {
-            List<ProducerRecord<String, V>> records = encode(context, events);
-            if (records.isEmpty()) {
+            if (closed) {
+                throw PublishingSupport.sinkShutDown();
+            }
+            List<RoutedEvent> routed = route(context, events);
+            if (routed.isEmpty()) {
                 return FutureUtils.emptyCompletedFuture();
             }
+            // Claimed on the publishing thread before anything is encoded or sent, so that an exceeded entitlement
+            // rejects the publication instead of reporting events that are already on their way.
+            entitlementManager.claimMessage(KafkaAxoniqAddon.IDENTIFIER, EntitlementMessageType.EVENT, routed.size());
+            List<ProducerRecord<String, V>> records = encode(context, routed);
             return switch (configuration.confirmationMode()) {
                 case NONE -> publishWithoutConfirmation(records);
                 case WAIT_FOR_ACK -> publishAwaitingAcks(context, records);
@@ -207,21 +213,23 @@ public class KafkaEventSink implements EventSink {
             };
         }
 
-        private List<ProducerRecord<String, V>> encode(@Nullable ProcessingContext context,
-                                                       List<? extends EventMessage> events) {
-            List<ProducerRecord<String, V>> records = new ArrayList<>(events.size());
+        private List<RoutedEvent> route(@Nullable ProcessingContext context, List<? extends EventMessage> events) {
+            List<RoutedEvent> routed = new ArrayList<>(events.size());
             for (EventMessage event : events) {
-                Optional<String> topic = configuration.topicResolver().resolve(event, context);
-                if (topic.isPresent()) {
-                    String key = configuration.recordKeyResolver().resolve(event, context);
-                    records.add(codec.encode(event, topic.get(), key, context));
-                }
+                configuration.topicResolver().resolve(event, context)
+                             .ifPresent(topic -> routed.add(new RoutedEvent(event, topic)));
             }
-            return records;
+            return routed;
         }
 
-        private void claim(int count) {
-            PublishingSupport.claim(entitlementManager, count);
+        private List<ProducerRecord<String, V>> encode(@Nullable ProcessingContext context,
+                                                       List<RoutedEvent> routed) {
+            List<ProducerRecord<String, V>> records = new ArrayList<>(routed.size());
+            for (RoutedEvent event : routed) {
+                String key = configuration.recordKeyResolver().resolve(event.event(), context);
+                records.add(codec.encode(event.event(), event.topic(), key, context));
+            }
+            return records;
         }
 
         private CompletableFuture<Void> publishWithoutConfirmation(List<ProducerRecord<String, V>> records) {
@@ -233,7 +241,6 @@ public class KafkaEventSink implements EventSink {
                     }
                 });
             }
-            claim(records.size());
             return FutureUtils.emptyCompletedFuture();
         }
 
@@ -244,25 +251,24 @@ public class KafkaEventSink implements EventSink {
                 List<CompletableFuture<Void>> acks = records.stream()
                                                             .map(record -> PublishingSupport.send(producer, record))
                                                             .toList();
-                return awaitAll(acks, records.size());
+                return awaitAll(acks);
             }
             PendingAcks pending = context.computeResourceIfAbsent(pendingAcksKey, () -> {
                 PendingAcks created = new PendingAcks();
                 // Registered before anything is sent, so that a publish too late in the context sends nothing.
-                PublishingSupport.registerLate(() -> context.onPrepareCommit(c -> created.await()));
+                PublishingSupport.onPrepareCommit(context, created::await);
                 return created;
             });
             pending.sendAll(records);
             return FutureUtils.emptyCompletedFuture();
         }
 
-        private CompletableFuture<Void> awaitAll(List<CompletableFuture<Void>> acks, int count) {
+        private CompletableFuture<Void> awaitAll(List<CompletableFuture<Void>> acks) {
             long timeout = configuration.ackTimeout().toMillis();
             return CompletableFuture.allOf(acks.toArray(CompletableFuture[]::new))
                                     .orTimeout(timeout, TimeUnit.MILLISECONDS)
                                     .handle((result, error) -> {
                                         if (error == null) {
-                                            claim(count);
                                             return FutureUtils.ignoreResult(result);
                                         }
                                         Throwable cause = FutureUtils.unwrap(error);
@@ -346,7 +352,6 @@ public class KafkaEventSink implements EventSink {
         private class PendingAcks {
 
             private final List<CompletableFuture<Void>> acks = new ArrayList<>();
-            private int count;
             private boolean awaiting;
 
             private synchronized void sendAll(List<ProducerRecord<String, V>> records) {
@@ -360,19 +365,23 @@ public class KafkaEventSink implements EventSink {
                 for (ProducerRecord<String, V> record : records) {
                     acks.add(PublishingSupport.send(producer, record));
                 }
-                count += records.size();
             }
 
             private CompletableFuture<Void> await() {
                 List<CompletableFuture<Void>> snapshot;
-                int total;
                 synchronized (this) {
                     awaiting = true;
                     snapshot = List.copyOf(acks);
-                    total = count;
                 }
-                return awaitAll(snapshot, total);
+                return awaitAll(snapshot);
             }
         }
+    }
+
+    /**
+     * An event to publish, with the topic it is published to.
+     */
+    private record RoutedEvent(EventMessage event, String topic) {
+
     }
 }

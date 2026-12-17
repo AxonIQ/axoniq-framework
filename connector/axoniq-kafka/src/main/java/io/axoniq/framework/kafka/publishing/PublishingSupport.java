@@ -8,21 +8,18 @@
 
 package io.axoniq.framework.kafka.publishing;
 
-import io.axoniq.framework.kafka.common.KafkaAxoniqAddon;
-import io.axoniq.license.entitlement.EntitlementManager;
-import io.axoniq.license.entitlement.EntitlementMessageType;
 import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.axonframework.common.FutureUtils;
 import org.axonframework.common.annotation.Internal;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
 
 /**
- * Sending records and reporting the rejections and failures of publishing, shared by the confirmation modes of a
- * {@link KafkaEventSink}.
+ * Sending records and reporting the rejections and failures of publishing, shared by the {@link KafkaEventSink} and
+ * the {@link TransactionalPublisher} of its {@link ConfirmationMode#TRANSACTIONAL} mode.
  * <p>
  * Internal, because it only serves the publishing of {@link KafkaEventSink}.
  *
@@ -32,44 +29,29 @@ import java.util.concurrent.CompletableFuture;
 @Internal
 final class PublishingSupport {
 
-    private static final Logger logger = LoggerFactory.getLogger(PublishingSupport.class);
-
     private PublishingSupport() {
         // Utility class
     }
 
     /**
-     * Runs the given {@code registration} of a processing context lifecycle handler, rejecting the publication
-     * when the context is already committing.
+     * Registers the given {@code action} to run while the given {@code context} prepares to commit, rejecting the
+     * publication when the context is already preparing to commit or past that phase. The processing context rejects
+     * registering a handler for a phase it has already entered with an {@link IllegalStateException}; that is the
+     * exception this method translates.
      *
-     * @param registration registers the handler with the processing context
-     * @throws IllegalStateException if the context is already committing
+     * @param context the processing context the events are published in
+     * @param action  the action that confirms the context's events, run while the context prepares to commit
+     * @throws IllegalStateException if the context is already preparing to commit, or past that phase
      */
-    static void registerLate(Runnable registration) {
+    static void onPrepareCommit(ProcessingContext context, Supplier<CompletableFuture<?>> action) {
         try {
-            registration.run();
+            context.onPrepareCommit(c -> action.get());
         } catch (IllegalStateException e) {
             throw new IllegalStateException(
                     "Events can no longer be published to Kafka in this processing context: it is already "
                             + "committing. Publish before the commit starts, or outside of the processing context.",
                     e
             );
-        }
-    }
-
-    /**
-     * Claims the given {@code count} of published events against the given {@code entitlementManager}. A failing claim
-     * is logged at WARN level and does not fail the publication, as the events are already in Kafka.
-     *
-     * @param entitlementManager the entitlement manager to claim the events against
-     * @param count              the number of published events
-     */
-    static void claim(EntitlementManager entitlementManager, int count) {
-        try {
-            entitlementManager.claimMessage(KafkaAxoniqAddon.IDENTIFIER, EntitlementMessageType.EVENT, count);
-        } catch (RuntimeException e) {
-            logger.warn("Claiming {} events published to Kafka against the entitlement failed. The events are "
-                                + "published.", count, e);
         }
     }
 

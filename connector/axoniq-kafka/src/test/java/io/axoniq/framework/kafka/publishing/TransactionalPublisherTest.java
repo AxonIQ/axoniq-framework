@@ -8,7 +8,6 @@
 
 package io.axoniq.framework.kafka.publishing;
 
-import io.axoniq.framework.kafka.utils.RecordingEntitlementManager;
 import io.axoniq.framework.kafka.utils.RecordingKafkaClientFactory;
 import org.apache.kafka.clients.producer.MockProducer;
 import org.apache.kafka.clients.producer.ProducerConfig;
@@ -44,11 +43,10 @@ class TransactionalPublisherTest {
     private static final String PREFIX = "parcels-1-";
 
     private final RecordingKafkaClientFactory clientFactory = new RecordingKafkaClientFactory(true);
-    private final RecordingEntitlementManager entitlementManager = new RecordingEntitlementManager();
 
     private TransactionalPublisher<byte[]> publisher(@Nullable Executor commitExecutor) {
         return new TransactionalPublisher<>(clientFactory, Map.of(), new ByteArraySerializer(), PREFIX,
-                                            commitExecutor, entitlementManager);
+                                            commitExecutor);
     }
 
     private static List<ProducerRecord<String, byte[]>> records(String... values) {
@@ -98,7 +96,6 @@ class TransactionalPublisherTest {
                               .isSameAs(commitFailure);
             assertThat(producer.transactionAborted()).isFalse();
             assertThat(producer.closed()).isTrue();
-            assertThat(entitlementManager.claims()).hasSize(1); // the warm-up only
 
             // when
             testSubject.publishOutsideContext(records("p-2")).orTimeout(5, TimeUnit.SECONDS).join();
@@ -172,7 +169,7 @@ class TransactionalPublisherTest {
 
         private final RecordingKafkaClientFactory unacknowledging = new RecordingKafkaClientFactory(false);
         private final TransactionalPublisher<byte[]> testSubject = new TransactionalPublisher<>(
-                unacknowledging, Map.of(), new ByteArraySerializer(), PREFIX, null, entitlementManager
+                unacknowledging, Map.of(), new ByteArraySerializer(), PREFIX, null
         );
 
         @Test
@@ -192,7 +189,6 @@ class TransactionalPublisherTest {
             MockProducer<String, byte[]> producer = unacknowledging.<byte[]>producers().getFirst();
             assertThat(producer.transactionAborted()).isTrue();
             assertThat(producer.closed()).isFalse();
-            assertThat(entitlementManager.claims()).isEmpty();
         }
     }
 
@@ -281,7 +277,6 @@ class TransactionalPublisherTest {
             MockProducer<String, byte[]> producer = producer(0);
             assertThat(producer.transactionAborted()).isTrue();
             assertThat(producer.closed()).isFalse();
-            assertThat(entitlementManager.claims()).isEmpty();
         }
 
         @Test
@@ -344,7 +339,7 @@ class TransactionalPublisherTest {
         }
 
         @Test
-        void successfulCommitReturnsTheProducerExactlyOnceAndClaimsTheEvents() {
+        void successfulCommitReturnsTheProducerExactlyOnce() {
             // given
             CompletableFuture<Void> result = testSubject.publishOutsideContext(records("p-1", "p-2"));
 
@@ -353,8 +348,6 @@ class TransactionalPublisherTest {
 
             // then
             assertThat(result).succeedsWithin(Duration.ofSeconds(5));
-            assertThat(entitlementManager.claims()).singleElement()
-                                                   .satisfies(claim -> assertThat(claim.count()).isEqualTo(2));
             assertTwoOpenTransactionsUseSeparateProducers();
         }
     }

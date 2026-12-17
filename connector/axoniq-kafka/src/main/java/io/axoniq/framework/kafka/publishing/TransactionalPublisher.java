@@ -9,7 +9,6 @@
 package io.axoniq.framework.kafka.publishing;
 
 import io.axoniq.framework.kafka.common.KafkaClientFactory;
-import io.axoniq.license.entitlement.EntitlementManager;
 import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.errors.InterruptException;
@@ -54,7 +53,6 @@ class TransactionalPublisher<V> {
 
     private final ProducerPool<V> pool;
     private final @Nullable Executor commitExecutor;
-    private final EntitlementManager entitlementManager;
     private final ResourceKey<ContextTransaction> transactionKey = ResourceKey.withLabel("kafkaEventSinkTransaction");
     // Set when the owning sink shuts down, before the pool closes, so that no new transaction begins from then on.
     private volatile boolean closed;
@@ -70,18 +68,14 @@ class TransactionalPublisher<V> {
      * @param transactionalIdPrefix the prefix of the producers' transactional identifiers
      * @param commitExecutor        the executor committing transactions, or {@code null} to commit on the thread that
      *                              commits the processing context
-     * @param entitlementManager    the entitlement manager the events are claimed against once their transaction
-     *                              committed
      */
     TransactionalPublisher(KafkaClientFactory clientFactory,
                            Map<String, Object> producerProperties,
                            Serializer<V> valueSerializer,
                            String transactionalIdPrefix,
-                           @Nullable Executor commitExecutor,
-                           EntitlementManager entitlementManager) {
+                           @Nullable Executor commitExecutor) {
         this.pool = new ProducerPool<>(clientFactory, producerProperties, valueSerializer, transactionalIdPrefix);
         this.commitExecutor = commitExecutor;
-        this.entitlementManager = entitlementManager;
     }
 
     /**
@@ -97,7 +91,7 @@ class TransactionalPublisher<V> {
         ContextTransaction transaction = context.computeResourceIfAbsent(transactionKey, () -> {
             ContextTransaction created = new ContextTransaction();
             // Registered before a producer is borrowed, so that a publish too late in the context leaks nothing.
-            PublishingSupport.registerLate(() -> context.onPrepareCommit(c -> created.commit()));
+            PublishingSupport.onPrepareCommit(context, created::commit);
             context.onError((c, phase, error) -> created.abort());
             return created;
         });
@@ -153,7 +147,6 @@ class TransactionalPublisher<V> {
         private boolean finished;
         private boolean beginFailed;
         private volatile @Nullable Throwable failure;
-        private int count;
 
         private synchronized void send(List<ProducerRecord<String, V>> records) {
             if (finished) {
@@ -179,7 +172,6 @@ class TransactionalPublisher<V> {
                             : PublishingSupport.publicationFailure(record, failed);
                 }
             }
-            count += records.size();
         }
 
         private Producer<String, V> begin() {
@@ -214,14 +206,12 @@ class TransactionalPublisher<V> {
          */
         private CompletableFuture<Void> commit() {
             Producer<String, V> current;
-            int committed;
             synchronized (this) {
                 if (finished) {
                     return FutureUtils.emptyCompletedFuture();
                 }
                 finished = true;
                 current = producer;
-                committed = count;
             }
             if (current == null) {
                 return FutureUtils.emptyCompletedFuture();
@@ -231,10 +221,10 @@ class TransactionalPublisher<V> {
                 // Blocks the thread that commits the processing context, for at most the producer's max.block.ms.
                 // Acceptable as the default: the context cannot complete its commit before Kafka has answered anyway,
                 // and the processor's thread waits for that context. A commit executor frees the thread.
-                return commit(current, committed);
+                return commit(current);
             }
             try {
-                return CompletableFuture.supplyAsync(() -> commit(current, committed), executor)
+                return CompletableFuture.supplyAsync(() -> commit(current), executor)
                                         .thenCompose(Function.identity());
             } catch (RejectedExecutionException e) {
                 abortAndReturn(current);
@@ -244,7 +234,7 @@ class TransactionalPublisher<V> {
             }
         }
 
-        private CompletableFuture<Void> commit(Producer<String, V> current, int committed) {
+        private CompletableFuture<Void> commit(Producer<String, V> current) {
             try {
                 Throwable failed = failure;
                 if (failed != null) {
@@ -281,7 +271,6 @@ class TransactionalPublisher<V> {
             }
             // Outside the try: once released, the producer belongs to the pool, and nothing may abort it any more.
             pool.release(current);
-            PublishingSupport.claim(entitlementManager, committed);
             return FutureUtils.emptyCompletedFuture();
         }
 
