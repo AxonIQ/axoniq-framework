@@ -344,22 +344,26 @@ class PartitionStateTest {
     class Claims {
 
         @Test
-        void claimsEveryRecordOnce() {
-            // when / then
-            assertThat(testSubject.claim(0)).isTrue();
-            assertThat(testSubject.claim(1)).isTrue();
-            assertThat(testSubject.claim(1)).isFalse();
-            assertThat(testSubject.claim(2)).isTrue();
+        void knowsTheRecordsClaimedBefore() {
+            // when
+            testSubject.claimed(1);
+
+            // then
+            assertThat(testSubject.isClaimed(0)).isTrue();
+            assertThat(testSubject.isClaimed(1)).isTrue();
+            assertThat(testSubject.isClaimed(2)).isFalse();
         }
 
         @Test
-        void doesNotClaimARetriedRecordAgain() {
+        void aRetriedRecordRemainsClaimed() {
             // given
-            testSubject.claim(5);
+            testSubject.claimed(5);
+
+            // when
             testSubject.retrying(5, false, FAILURE, NO_EPOCH);
 
-            // when / then
-            assertThat(testSubject.claim(5)).isFalse();
+            // then
+            assertThat(testSubject.isClaimed(5)).isTrue();
         }
     }
 
@@ -370,7 +374,7 @@ class PartitionStateTest {
         void forgetsEverythingButTheClaims() {
             // given
             testSubject.startBatch();
-            testSubject.claim(5);
+            testSubject.claimed(5);
             testSubject.retrying(5, false, FAILURE, NO_EPOCH);
             testSubject.retrying(5, false, FAILURE, NO_EPOCH);
             testSubject.retryAt(1_000);
@@ -384,7 +388,7 @@ class PartitionStateTest {
             assertThat(testSubject.stopped()).isNull();
             assertThat(testSubject.retryDue(2_000)).isFalse();
             assertThat(testSubject.retrying(5, false, FAILURE, NO_EPOCH)).isEqualTo(1);
-            assertThat(testSubject.claim(5)).isFalse();
+            assertThat(testSubject.isClaimed(5)).isTrue();
         }
     }
 }

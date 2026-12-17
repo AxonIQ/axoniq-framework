@@ -31,9 +31,9 @@ import java.util.concurrent.CompletableFuture;
  * <p>
  * Thread confinement: the state is created, changed and discarded on the polling thread of its
  * {@link GroupConsumer}, with three exceptions. {@link #stopped()} may be read from any thread, to report the status of
- * the source. {@link #claim(long)} is called by the threads that process the partition's records, one record at a
- * time. And {@link Batch#cancelled()} is read by those threads, to stop processing a batch after the record in
- * progress.
+ * the source. {@link #isClaimed(long)} and {@link #claimed(long)} are called by the threads that process the
+ * partition's records, one record at a time. And {@link Batch#cancelled()} is read by those threads, to stop
+ * processing a batch after the record in progress.
  * <p>
  * Internal, because it is an implementation detail of {@link GroupConsumer}.
  *
@@ -349,17 +349,24 @@ final class PartitionState {
     }
 
     /**
-     * Claims the record at the given {@code offset}, unless it was claimed before, as a record that is retried is.
-     * Called by the threads that process the partition's records, one record at a time.
+     * Returns whether the record at the given {@code offset} was claimed against the entitlement before, as a record
+     * that is retried was. Called by the threads that process the partition's records, one record at a time.
      *
      * @param offset the offset of the record that is processed
-     * @return {@code true} if the record was not claimed before, and should be claimed against the entitlement
+     * @return {@code true} if the record was claimed before
      */
-    boolean claim(long offset) {
-        if (offset > claimedUpTo) {
-            claimedUpTo = offset;
-            return true;
-        }
-        return false;
+    boolean isClaimed(long offset) {
+        return offset <= claimedUpTo;
+    }
+
+    /**
+     * Records that the record at the given {@code offset} was claimed against the entitlement, so that it is not
+     * claimed again when it is retried or redelivered. Called by the threads that process the partition's records,
+     * one record at a time.
+     *
+     * @param offset the offset of the record that was claimed
+     */
+    void claimed(long offset) {
+        claimedUpTo = Math.max(claimedUpTo, offset);
     }
 }

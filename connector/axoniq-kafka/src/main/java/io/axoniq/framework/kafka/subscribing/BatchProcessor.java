@@ -290,9 +290,11 @@ final class BatchProcessor<V> {
     private CompletableFuture<?> process(Batch batch, ConsumerRecord<String, V> record, DecodedRecord decoded) {
         Context resources = KafkaResources.addToContext(decoded.resources(), record);
         EventMessage event = decoded.event();
-        // A record that is retried has been claimed when it was first processed.
-        if (batch.state().claim(record.offset())) {
+        // Claimed before the event is handled; a failing claim fails the record, which is then handled, and claimed,
+        // according to the failed-record policy. A record that is retried was claimed when it was first processed.
+        if (!batch.state().isClaimed(record.offset())) {
             entitlementManager.claimMessage(KafkaAxoniqAddon.IDENTIFIER, EntitlementMessageType.EVENT, 1);
+            batch.state().claimed(record.offset());
         }
         return unitOfWorkFactory.create().executeWithResult(context -> {
             ProcessingContext eventContext = context;

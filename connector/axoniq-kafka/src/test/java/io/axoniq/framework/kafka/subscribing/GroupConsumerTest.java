@@ -1503,6 +1503,28 @@ class GroupConsumerTest {
         }
 
         @Test
+        void recordWhoseClaimFailsIsNotHandledAndRetried() {
+            // given
+            entitlementManager.failClaimsWith(new IllegalStateException("not entitled"));
+            consumer.schedulePollTask(() -> {
+                consumer.rebalance(List.of(PARTITION));
+                consumer.addRecord(eventRecord(0));
+            });
+            for (int retry = 0; retry < 5; retry++) {
+                // the member seeks back to the record after each failed claim; the mock consumer needs it again
+                consumer.schedulePollTask(() -> consumer.addRecord(eventRecord(0)));
+            }
+
+            // when
+            start(configuration());
+
+            // then - the claim is attempted again on every retry, the event is never handled, nothing is committed
+            await().atMost(Duration.ofSeconds(5)).until(() -> entitlementManager.claims().size() >= 2);
+            assertThat(processed).isEmpty();
+            assertThat(consumer.commits).allMatch(offset -> offset == 0L);
+        }
+
+        @Test
         void retriedRecordIsClaimedOnce() {
             // given
             handler = offset -> {
