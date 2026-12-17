@@ -1,1 +1,5 @@
-*** xref:connector:kafka/index.adoc[[.advanced-framework]#Kafka#]
+** xref:connector:kafka/index.adoc[[.advanced-framework]#Kafka#]
+*** xref:connector:kafka/publishing.adoc[]
+*** xref:connector:kafka/consuming.adoc[]
+*** xref:connector:kafka/failure-handling.adoc[]
+*** xref:connector:kafka/configuration.adoc[]
