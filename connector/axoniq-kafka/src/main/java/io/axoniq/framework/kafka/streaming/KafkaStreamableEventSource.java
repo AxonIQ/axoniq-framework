@@ -164,7 +164,7 @@ public class KafkaStreamableEventSource implements StreamableEventSource, Descri
         MessageStream<EventMessage> started = stream.start().onClose(() -> openStreams.remove(stream));
         if (shutdown) {
             // Shut down while opening: the shutdown may have missed this stream.
-            stream.stop();
+            stream.shutdown();
             openStreams.remove(stream);
         }
         return started;
@@ -231,10 +231,7 @@ public class KafkaStreamableEventSource implements StreamableEventSource, Descri
     public CompletableFuture<Void> shutdown() {
         shutdown = true;
         List<CompletableFuture<Void>> terminations = new ArrayList<>();
-        openStreams.forEach(stream -> {
-            stream.stop();
-            terminations.add(stream.terminated());
-        });
+        openStreams.forEach(stream -> terminations.add(stream.shutdown()));
         openStreams.clear();
         topicMetadata.close();
         return CompletableFuture.allOf(terminations.toArray(CompletableFuture[]::new))

@@ -43,7 +43,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
@@ -99,7 +98,7 @@ class KafkaPollingStreamTest {
     void tearDown() {
         started.forEach(MessageStream::close);
         // the polling threads end before the next test reuses the consumer settings
-        streams.forEach(stream -> assertThat(stream.terminated()).succeedsWithin(Duration.ofSeconds(5)));
+        streams.forEach(stream -> assertThat(stream.shutdown()).succeedsWithin(Duration.ofSeconds(5)));
     }
 
     /**
@@ -531,8 +530,33 @@ class KafkaPollingStreamTest {
             started.close();
 
             // then
-            stream.terminated().get(5, TimeUnit.SECONDS);
+            await().atMost(Duration.ofSeconds(5)).until(consumer::closed);
+        }
+
+        @Test
+        void shutdownStopsThePollingThreadCreatedByTheThreadFactory() {
+            // given
+            List<Thread> created = new ArrayList<>();
+            KafkaPollingStream<byte[]> stream = new KafkaPollingStream<>(
+                    consumer, KafkaPollingStreamTest.this::partitions,
+                    configuration().threadFactory(runnable -> {
+                        Thread thread = new Thread(runnable, "kafka-test");
+                        created.add(thread);
+                        return thread;
+                    }),
+                    codec, new KafkaPollingStream.StartPosition(KafkaTrackingToken.empty(), false),
+                    EventCriteria.havingAnyTag(), new RecordingEntitlementManager()
+            );
+            stream.start();
+
+            // when
+            CompletableFuture<Void> shutdown = stream.shutdown();
+
+            // then
+            assertThat(shutdown).succeedsWithin(Duration.ofSeconds(5));
             assertThat(consumer.closed()).isTrue();
+            assertThat(created).hasSize(1);
+            await().atMost(Duration.ofSeconds(5)).until(() -> !created.getFirst().isAlive());
         }
 
         @Test
@@ -549,8 +573,7 @@ class KafkaPollingStreamTest {
             started.close();
 
             // then
-            assertThat(stream.terminated()).succeedsWithin(Duration.ofSeconds(1));
-            assertThat(consumer.closed()).isTrue();
+            await().atMost(Duration.ofSeconds(1)).until(consumer::closed);
         }
     }
 }

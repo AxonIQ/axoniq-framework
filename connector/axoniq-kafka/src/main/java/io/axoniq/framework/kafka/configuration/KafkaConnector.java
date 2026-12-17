@@ -22,6 +22,7 @@ import io.axoniq.framework.kafka.subscribing.KafkaSourceStatus;
 import io.axoniq.framework.kafka.subscribing.KafkaSubscribableEventSource;
 import io.axoniq.framework.kafka.subscribing.KafkaSubscribableEventSourceConfiguration;
 import org.axonframework.common.AxonConfigurationException;
+import org.axonframework.common.AxonThreadFactory;
 import org.axonframework.common.FutureUtils;
 import org.axonframework.common.annotation.RegistrationScope;
 import org.axonframework.common.configuration.ApplicationConfigurer;
@@ -183,13 +184,18 @@ public final class KafkaConnector implements ConfigurationEnhancer {
             Created<KafkaStreamableEventSource> created = new Created<>();
             registry.registerComponent(
                     ComponentDefinition.ofTypeAndName(StreamableEventSource.class, name)
-                                       .withBuilder(config -> created.remember(new KafkaStreamableEventSource(
-                                               clients.forComponent(config, name),
-                                               customization.apply(config,
-                                                                   KafkaStreamableEventSourceConfiguration
-                                                                           .create(clients.codec(config),
-                                                                                   subscription))
-                                       )))
+                                       .withBuilder(config -> {
+                                           KafkaStreamableEventSourceConfiguration defaults =
+                                                   KafkaStreamableEventSourceConfiguration
+                                                           .create(clients.codec(config), subscription)
+                                                           .threadFactory(new AxonThreadFactory(
+                                                                   "KafkaStreamableEventSource-" + name
+                                                           ));
+                                           return created.remember(new KafkaStreamableEventSource(
+                                                   clients.forComponent(config, name),
+                                                   customization.apply(config, defaults)
+                                           ));
+                                       })
             );
             shutdown.onShutdown(Phase.EXTERNAL_CONNECTIONS, created, KafkaStreamableEventSource::shutdown);
         }

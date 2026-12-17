@@ -13,9 +13,12 @@ import io.axoniq.framework.kafka.codec.UndecodableRecordPolicy;
 import io.axoniq.framework.kafka.common.RetentionGapPolicy;
 import io.axoniq.framework.kafka.common.TopicSubscription;
 
+import org.axonframework.common.AxonThreadFactory;
+
 import java.time.Duration;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ThreadFactory;
 
 import static io.axoniq.framework.kafka.common.KafkaConnectorUtils.requirePositive;
 
@@ -32,7 +35,10 @@ import static io.axoniq.framework.kafka.common.KafkaConnectorUtils.requirePositi
  *     <li>a poll timeout of {@link #DEFAULT_POLL_TIMEOUT};</li>
  *     <li>new partitions, and new topics matching a pattern, are discovered every
  *     {@link #DEFAULT_METADATA_REFRESH_INTERVAL};</li>
- *     <li>no consumer settings besides those of the {@link io.axoniq.framework.kafka.common.KafkaClientFactory}.</li>
+ *     <li>no consumer settings besides those of the {@link io.axoniq.framework.kafka.common.KafkaClientFactory};</li>
+ *     <li>the polling thread of each open stream is created by an {@link AxonThreadFactory} named
+ *     {@value #DEFAULT_THREAD_GROUP_NAME}; the {@link io.axoniq.framework.kafka.configuration.KafkaConnector} names
+ *     it after the source instead.</li>
  * </ul>
  * <pre>{@code
  * KafkaStreamableEventSourceConfiguration configuration =
@@ -67,6 +73,10 @@ public final class KafkaStreamableEventSourceConfiguration {
      * The default retention gap policy: {@link RetentionGapPolicy#FAIL}.
      */
     public static final RetentionGapPolicy DEFAULT_RETENTION_GAP_POLICY = RetentionGapPolicy.FAIL;
+    /**
+     * The name of the thread group of the default thread factory: {@value}.
+     */
+    public static final String DEFAULT_THREAD_GROUP_NAME = "KafkaStreamableEventSource";
 
     private final TopicSubscription subscription;
     private final KafkaEventCodec<?> codec;
@@ -76,6 +86,7 @@ public final class KafkaStreamableEventSourceConfiguration {
     private Duration pollTimeout = DEFAULT_POLL_TIMEOUT;
     private Duration metadataRefreshInterval = DEFAULT_METADATA_REFRESH_INTERVAL;
     private Map<String, Object> consumerProperties = Map.of();
+    private ThreadFactory threadFactory = new AxonThreadFactory(DEFAULT_THREAD_GROUP_NAME);
 
     private KafkaStreamableEventSourceConfiguration(KafkaEventCodec<?> codec, TopicSubscription subscription) {
         this.codec = Objects.requireNonNull(codec, "The codec must not be null.");
@@ -182,6 +193,19 @@ public final class KafkaStreamableEventSourceConfiguration {
     }
 
     /**
+     * Sets the factory of the threads that poll Kafka, one for each open stream, which exits when the stream is closed
+     * or the source shut down. Defaults to an {@link AxonThreadFactory} with thread group
+     * {@value #DEFAULT_THREAD_GROUP_NAME}.
+     *
+     * @param threadFactory the factory of the polling threads
+     * @return the current instance, for fluent interfacing
+     */
+    public KafkaStreamableEventSourceConfiguration threadFactory(ThreadFactory threadFactory) {
+        this.threadFactory = Objects.requireNonNull(threadFactory, "The threadFactory must not be null.");
+        return this;
+    }
+
+    /**
      * Returns the topics to read.
      *
      * @return the topics to read
@@ -245,6 +269,15 @@ public final class KafkaStreamableEventSourceConfiguration {
     }
 
     /**
+     * Returns the factory of the threads that poll Kafka, one for each open stream.
+     *
+     * @return the factory of the polling threads
+     */
+    public ThreadFactory threadFactory() {
+        return threadFactory;
+    }
+
+    /**
      * Returns the consumer settings specific to this source, which take precedence over those of the client factory.
      *
      * @return the consumer settings, as an unmodifiable map
@@ -262,6 +295,7 @@ public final class KafkaStreamableEventSourceConfiguration {
                 + ", bufferSize=" + bufferSize
                 + ", pollTimeout=" + pollTimeout
                 + ", metadataRefreshInterval=" + metadataRefreshInterval
-                + ", consumerProperties=" + consumerProperties.keySet() + "}";
+                + ", consumerProperties=" + consumerProperties.keySet()
+                + ", threadFactory=" + threadFactory + "}";
     }
 }

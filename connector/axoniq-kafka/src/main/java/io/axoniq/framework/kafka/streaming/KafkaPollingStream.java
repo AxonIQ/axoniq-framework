@@ -25,6 +25,7 @@ import org.apache.kafka.common.KafkaException;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.RecordDeserializationException;
 import org.apache.kafka.common.errors.WakeupException;
+import org.axonframework.common.ClockUtils;
 import org.axonframework.common.annotation.Internal;
 import org.axonframework.messaging.core.Context;
 import org.axonframework.messaging.core.MessageStream;
@@ -38,6 +39,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashMap;
@@ -49,7 +51,6 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 
 /**
@@ -86,7 +87,6 @@ class KafkaPollingStream<V> implements Runnable {
      */
     private static final Duration METADATA_TIMEOUT = Duration.ofSeconds(30);
     private static final Duration CLOSE_TIMEOUT = Duration.ofSeconds(5);
-    private static final AtomicInteger THREAD_COUNTER = new AtomicInteger();
 
     private final Consumer<String, V> consumer;
     private final PartitionLookup partitionLookup;
@@ -99,12 +99,13 @@ class KafkaPollingStream<V> implements Runnable {
     private final StartPosition startPosition;
     private final CompletableFuture<Void> terminated = new CompletableFuture<>();
     private volatile boolean running = true;
+    private volatile @Nullable Thread pollingThread;
     /**
      * The next offset to read in each partition, kept mutable so that reading a record does not copy all positions;
      * an immutable token is only created for the events that are delivered.
      */
     private final Map<TopicPartition, Long> positions;
-    private long nextMetadataRefresh;
+    private Instant nextMetadataRefresh = Instant.MIN;
     /**
      * The partition lookup in progress, if any. The stream starts reading once the first lookup completes, and applies
      * the result of later lookups as they complete, without waiting for them.
@@ -172,33 +173,33 @@ class KafkaPollingStream<V> implements Runnable {
     }
 
     /**
-     * Starts the polling thread and returns the stream of events it reads. Closing the returned stream stops the
-     * thread and closes the consumer.
+     * Starts the polling thread, created by the {@link KafkaStreamableEventSourceConfiguration#threadFactory() thread
+     * factory} of the source, and returns the stream of events it reads. Closing the returned stream shuts this stream
+     * down.
      *
      * @return the stream of events read from Kafka
      */
     MessageStream<EventMessage> start() {
-        Thread.ofPlatform()
-              .name("KafkaStreamableEventSource-" + THREAD_COUNTER.getAndIncrement())
-              .daemon(true)
-              .start(this);
-        return buffer.onClose(this::stop);
+        Thread thread = configuration.threadFactory().newThread(this);
+        pollingThread = thread;
+        thread.start();
+        return buffer.onClose(this::shutdown);
     }
 
     /**
-     * Stops the polling thread. The consumer is closed by the polling thread itself.
+     * Stops the polling thread, which closes the consumer before it exits. Stopping does not wait for a lookup of
+     * partitions in progress.
+     *
+     * @return a future that completes when the polling thread has closed the consumer and exited
      */
-    void stop() {
+    CompletableFuture<Void> shutdown() {
         running = false;
         consumer.wakeup();
-    }
-
-    /**
-     * Returns a future that completes when the polling thread has closed the consumer and exited.
-     *
-     * @return a future that completes when the polling thread has exited
-     */
-    CompletableFuture<Void> terminated() {
+        Thread thread = pollingThread;
+        if (thread != null) {
+            // Ends the wait for partitions to read, if the stream has none yet.
+            LockSupport.unpark(thread);
+        }
         return terminated;
     }
 
@@ -214,7 +215,7 @@ class KafkaPollingStream<V> implements Runnable {
                 } else {
                     poll();
                 }
-                if (partitionLookupInProgress == null && System.currentTimeMillis() >= nextMetadataRefresh) {
+                if (partitionLookupInProgress == null && !ClockUtils.instant().isBefore(nextMetadataRefresh)) {
                     lookUpPartitions();
                 }
             }
@@ -256,7 +257,7 @@ class KafkaPollingStream<V> implements Runnable {
         }
         int delivered = 0;
         for (ConsumerRecord<String, V> record : records) {
-            if (handle(record)) {
+            if (convert(record)) {
                 delivered++;
             }
         }
@@ -266,7 +267,14 @@ class KafkaPollingStream<V> implements Runnable {
         offerPending();
     }
 
-    private boolean handle(ConsumerRecord<String, V> record) {
+    /**
+     * Converts the given {@code record} into an event with its context, and queues it for delivery when it carries an
+     * event that matches the stream's criteria.
+     *
+     * @param record the record to convert
+     * @return {@code true} if the record was queued for delivery
+     */
+    private boolean convert(ConsumerRecord<String, V> record) {
         positions.put(new TopicPartition(record.topic(), record.partition()), record.offset() + 1);
         Optional<DecodedRecord> decoded =
                 UndecodableRecordSupport.decodeOrApplyPolicy(configuration.undecodableRecordPolicy(), codec, record);
@@ -344,7 +352,7 @@ class KafkaPollingStream<V> implements Runnable {
             return;
         }
         partitionLookupInProgress = null;
-        nextMetadataRefresh = System.currentTimeMillis() + configuration.metadataRefreshInterval().toMillis();
+        nextMetadataRefresh = ClockUtils.instant().plus(configuration.metadataRefreshInterval());
         boolean initial = !partitionsLookedUp;
         try {
             assignPartitions(resultOf(lookup), initial);
