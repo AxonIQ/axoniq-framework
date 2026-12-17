@@ -10,6 +10,7 @@ package io.axoniq.framework.kafka.streaming;
 
 import io.axoniq.framework.kafka.codec.CodecTestFixtures;
 import io.axoniq.framework.kafka.codec.DefaultKafkaEventCodec;
+import io.axoniq.framework.kafka.common.KafkaAxoniqAddon;
 import io.axoniq.framework.kafka.common.TopicSubscription;
 import io.axoniq.framework.kafka.utils.RecordingEntitlementManager;
 import io.axoniq.framework.kafka.utils.RecordingKafkaClientFactory;
@@ -54,6 +55,22 @@ class KafkaStreamableEventSourceTest {
                                                       .consumerProperties(consumerProperties),
                 new RecordingEntitlementManager()
         );
+    }
+
+    @Test
+    void registersTheKafkaAddonWithTheEntitlementManager() {
+        // given
+        RecordingEntitlementManager entitlementManager = new RecordingEntitlementManager();
+
+        // when
+        testSubject = new KafkaStreamableEventSource(
+                clientFactory,
+                KafkaStreamableEventSourceConfiguration.create(codec, TopicSubscription.topics("parcels")),
+                entitlementManager
+        );
+
+        // then
+        assertThat(entitlementManager.addons()).containsExactly(KafkaAxoniqAddon.class);
     }
 
     @Nested

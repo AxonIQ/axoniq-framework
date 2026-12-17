@@ -103,11 +103,11 @@ public class KafkaStreamableEventSource implements StreamableEventSource, Descri
     public KafkaStreamableEventSource(KafkaClientFactory clientFactory,
                                       KafkaStreamableEventSourceConfiguration configuration) {
         this(clientFactory, configuration, EntitlementManager.INSTANCE);
-        EntitlementManager.INSTANCE.registerAddon(KafkaAxoniqAddon.class);
     }
 
     /**
-     * Constructs a source that claims consumed events against the given {@code entitlementManager}.
+     * Constructs a source that registers the Kafka add-on with, and claims consumed events against, the given
+     * {@code entitlementManager}.
      *
      * @param clientFactory      the factory creating the Kafka clients of this source
      * @param configuration      the settings of this source
@@ -120,6 +120,7 @@ public class KafkaStreamableEventSource implements StreamableEventSource, Descri
         this.configuration = Objects.requireNonNull(configuration, "The configuration must not be null.");
         this.entitlementManager = Objects.requireNonNull(entitlementManager,
                                                          "The entitlementManager must not be null.");
+        entitlementManager.registerAddon(KafkaAxoniqAddon.class);
         this.topicMetadata = new TopicMetadata(clientFactory,
                                                configuration.subscription(),
                                                configuration.consumerProperties());

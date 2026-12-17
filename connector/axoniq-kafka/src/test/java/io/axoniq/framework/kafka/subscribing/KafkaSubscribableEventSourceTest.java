@@ -10,6 +10,7 @@ package io.axoniq.framework.kafka.subscribing;
 
 import io.axoniq.framework.kafka.codec.CodecTestFixtures;
 import io.axoniq.framework.kafka.codec.DefaultKafkaEventCodec;
+import io.axoniq.framework.kafka.common.KafkaAxoniqAddon;
 import io.axoniq.framework.kafka.common.KafkaClientFactory;
 import io.axoniq.framework.kafka.common.TopicSubscription;
 import io.axoniq.framework.kafka.utils.ConsumedRecords;
@@ -85,6 +86,21 @@ class KafkaSubscribableEventSourceTest {
     @AfterEach
     void tearDown() {
         testSubject.shutdown().orTimeout(30, TimeUnit.SECONDS).join();
+    }
+
+    @Test
+    void registersTheKafkaAddonWithTheEntitlementManager() {
+        // given
+        RecordingEntitlementManager entitlementManager = new RecordingEntitlementManager();
+
+        // when
+        new KafkaSubscribableEventSource(clientFactory,
+                                         configuration(),
+                                         UnitOfWorkTestUtils.SIMPLE_FACTORY,
+                                         entitlementManager);
+
+        // then
+        assertThat(entitlementManager.addons()).containsExactly(KafkaAxoniqAddon.class);
     }
 
     @Nested
