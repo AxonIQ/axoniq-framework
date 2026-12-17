@@ -20,7 +20,6 @@ import org.apache.kafka.clients.CommonClientConfigs;
 import org.axonframework.common.configuration.AxonConfiguration;
 import org.axonframework.eventsourcing.configuration.EventSourcingConfigurer;
 import org.axonframework.messaging.core.SubscribableEventSource;
-import org.axonframework.messaging.eventhandling.EventSink;
 import org.axonframework.messaging.eventhandling.configuration.EventProcessorModule;
 import org.axonframework.messaging.eventhandling.conversion.EventConverter;
 import org.axonframework.messaging.eventstreaming.StreamableEventSource;
@@ -76,8 +75,7 @@ public class KafkaConfig {
                                   EventProcessorModule.pooledStreaming("parcel-publisher")
                                                       .eventHandlingComponents(components -> components.autodetected(
                                                               "parcel-publisher",
-                                                              config -> new ParcelPublisher(config.getComponent(
-                                                                      EventSink.class, "outbound"))))
+                                                              config -> new ParcelPublisher()))
                                                       .notCustomized()
                           ))
                   ));

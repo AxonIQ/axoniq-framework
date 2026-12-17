@@ -8,6 +8,7 @@
 
 package io.axoniq.framework.springboot.kafka;
 
+import org.axonframework.messaging.core.annotation.InjectComponent;
 import org.axonframework.messaging.eventhandling.EventSink;
 import org.axonframework.messaging.eventhandling.annotation.Event;
 import org.axonframework.messaging.eventhandling.annotation.EventHandler;
@@ -37,7 +38,8 @@ import static org.awaitility.Awaitility.await;
  * It characterizes a limitation of Axon Framework rather than desired behavior: an {@link EventSink} parameter of an
  * event handler method is resolved by type, by the framework's {@code HierarchicalParameterResolverFactory}, before
  * Spring's qualifier-aware parameter resolution is consulted, so a {@code @Qualifier} on that parameter is ignored.
- * The qualified sink is therefore injected into the handling component instead.
+ * The qualified sink is therefore injected into the handling component, or into a handler method parameter annotated
+ * with {@link InjectComponent @InjectComponent} naming the sink.
  *
  * @author Allard Buijze
  */
@@ -74,14 +76,18 @@ class KafkaSinkInjectionTest {
 
         final EventSink constructorSink;
         final List<EventSink> qualifiedParameterSinks = new CopyOnWriteArrayList<>();
+        final List<EventSink> injectedComponentSinks = new CopyOnWriteArrayList<>();
 
         ParcelHandler(EventSink constructorSink) {
             this.constructorSink = constructorSink;
         }
 
         @EventHandler
-        public void on(ParcelRegistered event, @Qualifier("outbound") EventSink sink) {
-            qualifiedParameterSinks.add(sink);
+        public void on(ParcelRegistered event,
+                       @Qualifier("outbound") EventSink qualified,
+                       @InjectComponent(name = "outbound") EventSink injected) {
+            qualifiedParameterSinks.add(qualified);
+            injectedComponentSinks.add(injected);
         }
     }
 
@@ -111,5 +117,15 @@ class KafkaSinkInjectionTest {
         // resolution is consulted; the reference guide warns about this
         await().atMost(Duration.ofSeconds(10)).until(() -> !handler.qualifiedParameterSinks.isEmpty());
         assertThat(handler.qualifiedParameterSinks).allSatisfy(sink -> assertThat(sink).isSameAs(applicationSink));
+    }
+
+    @Test
+    void injectComponentOnAnEventHandlerParameterReceivesTheKafkaSink() {
+        // when
+        eventGateway.publish(null, new ParcelRegistered("p-1")).orTimeout(10, TimeUnit.SECONDS).join();
+
+        // then
+        await().atMost(Duration.ofSeconds(10)).until(() -> !handler.injectedComponentSinks.isEmpty());
+        assertThat(handler.injectedComponentSinks).allSatisfy(sink -> assertThat(sink).isSameAs(kafkaSink));
     }
 }

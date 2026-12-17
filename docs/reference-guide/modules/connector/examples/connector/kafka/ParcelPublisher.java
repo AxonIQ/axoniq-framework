@@ -11,33 +11,25 @@ package connector.kafka;
 import connector.kafka.ParcelEvents.OrderShipped;
 import connector.kafka.ParcelEvents.ParcelDispatched;
 // tag::publisher[]
-import org.axonframework.common.FutureUtils;
-import org.axonframework.messaging.core.MessageTypeResolver;
+import io.axoniq.framework.kafka.publishing.KafkaEventAppender;
+import org.axonframework.messaging.core.annotation.InjectComponent;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.eventhandling.EventSink;
 import org.axonframework.messaging.eventhandling.annotation.EventHandler;
-import org.axonframework.messaging.eventhandling.gateway.DefaultEventGateway;
-
-import java.util.concurrent.CompletableFuture;
 
 public class ParcelPublisher {
 
-    private final EventSink kafka;
-
-    // The Kafka sink named "outbound": config.getComponent(EventSink.class, "outbound")
-    public ParcelPublisher(EventSink kafka) {
-        this.kafka = kafka;
-    }
-
     @EventHandler
-    public CompletableFuture<Void> on(OrderShipped event, MessageTypeResolver typeResolver, ProcessingContext context) {
+    public void on(OrderShipped event,
+                   @InjectComponent(name = "outbound") EventSink outbound, // the Kafka sink named "outbound"
+                   ProcessingContext context) {
         if (!event.international()) {
             // Not every event on the inside is relevant on the outside.
-            return FutureUtils.emptyCompletedFuture();
+            return;
         }
         // The type is resolved by the application's MessageTypeResolver, honoring @Event: parcels.ParcelDispatched 1.0
-        return new DefaultEventGateway(kafka, typeResolver)
-                .publish(context, new ParcelDispatched(event.parcelId(), event.destinationCountry()));
+        KafkaEventAppender.forContext(context, outbound)
+                          .append(new ParcelDispatched(event.parcelId(), event.destinationCountry()));
     }
 }
 // end::publisher[]

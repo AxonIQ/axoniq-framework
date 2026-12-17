@@ -15,6 +15,7 @@ import io.axoniq.framework.kafka.codec.LegacyKafkaEventCodec;
 import io.axoniq.framework.kafka.common.KafkaClientFactory;
 import io.axoniq.framework.kafka.common.TopicSubscription;
 import io.axoniq.framework.kafka.publishing.ConfirmationMode;
+import io.axoniq.framework.kafka.publishing.KafkaEventAppender;
 import io.axoniq.framework.kafka.publishing.TopicResolver;
 import io.axoniq.framework.kafka.subscribing.KafkaSourceStatus;
 import io.axoniq.framework.kafka.utils.RecordingKafkaClientFactory;
@@ -37,13 +38,16 @@ import org.axonframework.messaging.core.MessageTypeResolver;
 import org.axonframework.messaging.core.QualifiedName;
 import org.axonframework.messaging.core.SubscribableEventSource;
 import org.axonframework.messaging.core.annotation.AnnotationMessageTypeResolver;
+import org.axonframework.messaging.core.annotation.InjectComponent;
 import org.axonframework.messaging.core.configuration.MessagingConfigurer;
+import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.eventhandling.EventSink;
 import org.axonframework.messaging.eventhandling.GenericEventMessage;
 import org.axonframework.messaging.eventhandling.annotation.Event;
 import org.axonframework.messaging.eventhandling.annotation.EventHandler;
 import org.axonframework.messaging.eventhandling.configuration.EventProcessorModule;
 import org.axonframework.messaging.eventhandling.gateway.DefaultEventGateway;
+import org.axonframework.messaging.eventhandling.gateway.EventAppender;
 import org.axonframework.messaging.eventhandling.gateway.EventGateway;
 import org.axonframework.messaging.eventhandling.processing.EventProcessor;
 import org.axonframework.messaging.eventhandling.processing.streaming.pooled.PooledStreamingEventProcessor;
@@ -270,6 +274,89 @@ class KafkaConnectorTest {
             );
             assertThat(clientFactory.<byte[]>producers().getFirst().history())
                     .singleElement().extracting(ProducerRecord::topic).isEqualTo(TOPIC);
+        }
+    }
+
+    @Nested
+    class AppendingFromHandlers {
+
+        /**
+         * Publishes every {@link OrderShipped} event to the injected sink, through a {@link KafkaEventAppender} or a
+         * plain {@link EventAppender}.
+         */
+        public static class ParcelPublisher {
+
+            private final boolean kafkaAppender;
+
+            ParcelPublisher(boolean kafkaAppender) {
+                this.kafkaAppender = kafkaAppender;
+            }
+
+            @EventHandler
+            public void on(OrderShipped event,
+                           @InjectComponent(name = "outbound") EventSink outbound,
+                           MessageTypeResolver messageTypes,
+                           ProcessingContext context) {
+                EventAppender appender = kafkaAppender
+                        ? KafkaEventAppender.forContext(context, outbound)
+                        : EventAppender.forContext(context, outbound, messageTypes);
+                appender.append(new ParcelDispatched(event.orderId()));
+            }
+        }
+
+        private void startWithPublisher(ParcelPublisher publisher) {
+            configuration = MessagingConfigurer.create()
+                                               .componentRegistry(cr -> cr
+                                                       .registerComponent(SpanFactory.class,
+                                                                          c -> LoggingSpanFactory.INSTANCE)
+                                                       .registerComponent(KafkaClientFactory.class,
+                                                                          c -> clientFactory)
+                                                       .registerEnhancer(connector().sink(
+                                                               "outbound", TopicResolver.fixed(TOPIC))))
+                                               .eventProcessing(ep -> ep.subscribing(sp -> sp.processor(
+                                                       EventProcessorModule.subscribing("publisher")
+                                                                           .eventHandlingComponents(c -> c.autodetected(
+                                                                                   "publisher", cfg -> publisher))
+                                                                           .notCustomized()
+                                               )))
+                                               .build();
+            configuration.start();
+        }
+
+        private void shipOrder() {
+            configuration.getComponent(EventGateway.class)
+                         .publish(null, new OrderShipped("o-1"))
+                         .orTimeout(10, TimeUnit.SECONDS).join();
+        }
+
+        @Test
+        void kafkaEventAppenderPublishesToTheInjectedSink() {
+            // given
+            startWithPublisher(new ParcelPublisher(true));
+
+            // when
+            shipOrder();
+
+            // then
+            assertThat(clientFactory.<byte[]>producers().getFirst().history()).singleElement().satisfies(
+                    sent -> assertThat(CodecTestFixtures.header(sent.headers(), "axon-type"))
+                            .isEqualTo("parcels.ParcelDispatched")
+            );
+        }
+
+        @Test
+        void plainEventAppenderPublishesToTheInjectedSinkToo() {
+            // given
+            startWithPublisher(new ParcelPublisher(false));
+
+            // when
+            shipOrder();
+
+            // then
+            assertThat(clientFactory.<byte[]>producers().getFirst().history()).singleElement().satisfies(
+                    sent -> assertThat(CodecTestFixtures.header(sent.headers(), "axon-type"))
+                            .isEqualTo("parcels.ParcelDispatched")
+            );
         }
     }
 

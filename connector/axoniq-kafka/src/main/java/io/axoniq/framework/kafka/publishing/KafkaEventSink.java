@@ -54,7 +54,8 @@ import java.util.concurrent.TimeoutException;
  * A {@link org.axonframework.messaging.eventhandling.gateway.DefaultEventGateway} in front of the sink publishes
  * payloads, resolving their type with the application's
  * {@link org.axonframework.messaging.core.MessageTypeResolver}, which honors the
- * {@link org.axonframework.messaging.eventhandling.annotation.Event @Event} annotation.
+ * {@link org.axonframework.messaging.eventhandling.annotation.Event @Event} annotation. In an event handler, appending
+ * with a {@link KafkaEventAppender} makes it explicit that the events leave the application.
  * <p>
  * For every event, the sink resolves the topic (skipping the event when there is none) and the record key, and
  * encodes the event with the configured {@link KafkaEventCodec}. The {@link ConfirmationMode} decides how publishing
