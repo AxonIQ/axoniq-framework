@@ -48,14 +48,14 @@ public final class UndecodableRecordSupport {
      * @return the decoded record, or an empty {@link Optional} when the policy skipped the record
      * @throws UndecodableRecordException if the policy rejects the record
      */
-    public static <V> Optional<DecodedRecord> decode(UndecodableRecordPolicy policy,
-                                                     KafkaEventCodec<V> codec,
-                                                     ConsumerRecord<String, V> record) {
+    public static <V> Optional<DecodedRecord> decodeOrApplyPolicy(UndecodableRecordPolicy policy,
+                                                                  KafkaEventCodec<V> codec,
+                                                                  ConsumerRecord<String, V> record) {
         Optional<DecodedRecord> decoded;
         try {
             decoded = codec.decode(record);
-        } catch (RuntimeException e) {
-            handle(policy, new TopicPartition(record.topic(), record.partition()), record.offset(), e);
+        } catch (RuntimeException exception) {
+            handle(policy, new TopicPartition(record.topic(), record.partition()), record.offset(), exception);
             return Optional.empty();
         }
         if (decoded.isEmpty()) {

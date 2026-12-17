@@ -20,6 +20,7 @@ import io.axoniq.framework.kafka.utils.ConsumedRecords;
 import io.axoniq.framework.kafka.utils.RecordingEntitlementManager;
 import org.apache.kafka.clients.consumer.CommitFailedException;
 import org.apache.kafka.clients.consumer.Consumer;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRebalanceListener;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
@@ -827,9 +828,9 @@ class GroupConsumerTest {
         void newConsumerGroupStartsAtTheEndWhenConfiguredTo() {
             // given - no committed offset, records at offsets 3 and 4, and one published after the group started
             resumingConsumer.schedulePollTask(() -> {
-                resumingConsumer.rebalance(List.of(PARTITION));
                 resumingConsumer.updateBeginningOffsets(Map.of(PARTITION, 3L));
                 resumingConsumer.updateEndOffsets(Map.of(PARTITION, 5L));
+                resumingConsumer.rebalance(List.of(PARTITION));
                 resumingConsumer.addRecord(eventRecord(3));
                 resumingConsumer.addRecord(eventRecord(4));
             });
@@ -847,9 +848,9 @@ class GroupConsumerTest {
         void newConsumerGroupStartingAtTheEndCommitsThatPositionRightAway() {
             // given - no committed offset, and the end of the partition at offset 5
             resumingConsumer.schedulePollTask(() -> {
-                resumingConsumer.rebalance(List.of(PARTITION));
                 resumingConsumer.updateBeginningOffsets(Map.of(PARTITION, 3L));
                 resumingConsumer.updateEndOffsets(Map.of(PARTITION, 5L));
+                resumingConsumer.rebalance(List.of(PARTITION));
             });
 
             // when
@@ -858,6 +859,28 @@ class GroupConsumerTest {
             // then - a rebalance before the first record continues from there, not from the end at that time
             await().atMost(Duration.ofSeconds(5)).until(() -> resumingConsumer.commits.equals(List.of(5L)));
             assertThat(processed).isEmpty();
+        }
+
+        @Test
+        void kafkaPositionsNewPartitionsWhenAnOffsetResetIsConfigured() {
+            // given - Kafka's own offset reset to the earliest record, which replaces the initial position
+            TestConsumer resettingConsumer = new TestConsumer(OffsetResetStrategy.EARLIEST);
+            resettingConsumer.schedulePollTask(() -> {
+                resettingConsumer.updateBeginningOffsets(Map.of(PARTITION, 3L));
+                resettingConsumer.updateEndOffsets(Map.of(PARTITION, 5L));
+                resettingConsumer.rebalance(List.of(PARTITION));
+                resettingConsumer.addRecord(eventRecord(3));
+                resettingConsumer.addRecord(eventRecord(4));
+            });
+
+            // when
+            start(configuration().initialPosition(InitialPosition.LATEST)
+                                 .consumerProperties(Map.of(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest")),
+                  () -> resettingConsumer);
+
+            // then
+            await().atMost(Duration.ofSeconds(5)).until(() -> processed.equals(List.of(3L, 4L)));
+            await().atMost(Duration.ofSeconds(5)).until(() -> resettingConsumer.commits.equals(List.of(5L)));
         }
 
         @Test

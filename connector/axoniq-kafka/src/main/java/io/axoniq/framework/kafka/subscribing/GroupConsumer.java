@@ -20,10 +20,10 @@ import io.axoniq.framework.kafka.subscribing.PartitionState.Batch;
 import io.axoniq.license.entitlement.EntitlementManager;
 import org.apache.kafka.clients.consumer.CommitFailedException;
 import org.apache.kafka.clients.consumer.Consumer;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRebalanceListener;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
-import org.apache.kafka.clients.consumer.NoOffsetForPartitionException;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.clients.consumer.OffsetOutOfRangeException;
 import org.apache.kafka.common.KafkaException;
@@ -55,7 +55,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
@@ -117,15 +116,20 @@ class GroupConsumer<V> implements Runnable {
      * The longest time closing a consumer, and leaving the consumer group, may take.
      */
     static final Duration CONSUMER_CLOSE_TIMEOUT = Duration.ofSeconds(5);
+    /**
+     * The longest time a poll waits while records are processed, so that finished batches are committed, and their
+     * partitions resumed, soon after they finish.
+     */
+    private static final Duration POLL_TIMEOUT_WHILE_PROCESSING = Duration.ofMillis(50);
 
     private final Supplier<Consumer<String, V>> consumerFactory;
     private final KafkaSubscribableEventSourceConfiguration configuration;
     private final BatchProcessor<V> batchProcessor;
+    private final boolean appliesInitialPosition;
 
     // Changed on the polling thread only; concurrent, as other threads read the stopped partitions.
     private final Map<TopicPartition, PartitionState> partitionStates = new ConcurrentHashMap<>();
     private final Queue<BatchResult> completions = new ConcurrentLinkedQueue<>();
-    private final AtomicBoolean wakeUpOnCompletion = new AtomicBoolean();
     private final CompletableFuture<Void> failure = new CompletableFuture<>();
     private final StopSignal stop = new StopSignal();
     private volatile boolean running = true;
@@ -157,6 +161,10 @@ class GroupConsumer<V> implements Runnable {
         this.batchProcessor = new BatchProcessor<>(
                 configuration, codec, subscriber, unitOfWorkFactory, executor, entitlementManager, () -> running
         );
+        // With another auto.offset.reset than none, Kafka positions partitions without a committed offset itself.
+        this.appliesInitialPosition = "none".equalsIgnoreCase(String.valueOf(
+                configuration.consumerProperties().getOrDefault(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "none")
+        ));
     }
 
     /**
@@ -318,36 +326,22 @@ class GroupConsumer<V> implements Runnable {
             processCompletions();
             resumeDuePartitions();
             if (!running) {
-                // A stop request whose wake-up a commit consumed would otherwise leave the poll waiting its full
-                // timeout.
+                // The wake-up of a stop request that arrived during a commit was consumed by that commit; without this
+                // check, the poll below would wait its full timeout.
                 break;
             }
             ConsumerRecords<String, V> records;
-            // A batch that completes while the thread waits in poll wakes it up, so that its offsets are committed and
-            // its partition resumed without waiting for the poll timeout.
-            wakeUpOnCompletion.set(true);
             try {
-                records = session.poll(completions.isEmpty() ? configuration.pollTimeout() : Duration.ZERO);
+                records = session.poll(pollTimeout());
             } catch (WakeupException e) {
-                // Woken up to stop, or because a batch completed; the loop condition decides.
+                // Woken up by a stop request; the loop condition ends the loop.
                 continue;
             } catch (RecordDeserializationException e) {
                 handleUndeserializableRecord(e);
                 continue;
-            } catch (NoOffsetForPartitionException e) {
-                // No committed offset yet, for a new consumer group or a new partition.
-                if (configuration.initialPosition() == InitialPosition.LATEST) {
-                    session.seekToEnd(e.partitions());
-                    pinPositions(session, e.partitions());
-                } else {
-                    session.seekToBeginning(e.partitions());
-                }
-                continue;
             } catch (OffsetOutOfRangeException e) {
                 handleRetentionGap(e);
                 continue;
-            } finally {
-                wakeUpOnCompletion.set(false);
             }
             if (!running) {
                 // Records of a poll that returns after the stop request are left for the partitions' next owners; they
@@ -355,7 +349,7 @@ class GroupConsumer<V> implements Runnable {
                 break;
             }
             for (TopicPartition partition : records.partitions()) {
-                dispatch(partition, records.records(partition));
+                startProcessing(partition, records.records(partition));
             }
         }
         awaitInFlight(partitionsInFlight());
@@ -366,37 +360,18 @@ class GroupConsumer<V> implements Runnable {
     }
 
     /**
-     * Commits the current position of the given {@code partitions}, which were just moved to their end, so that a
-     * rebalance or restart before the first record is processed continues from there, rather than from the end of the
-     * partitions at that later time, which would skip the records published in between.
+     * Returns how long the next poll may wait for records: the configured poll timeout, but no longer than
+     * {@link #POLL_TIMEOUT_WHILE_PROCESSING} while records are processed, as their outcome is only handled between
+     * polls.
      */
-    private void pinPositions(Consumer<String, V> session, Collection<TopicPartition> partitions) {
-        // Runs outside of poll, where a completed batch must not wake the consumer up.
-        wakeUpOnCompletion.set(false);
-        try {
-            for (TopicPartition partition : partitions) {
-                long position;
-                try {
-                    position = session.position(partition, COMMIT_TIMEOUT);
-                } catch (WakeupException e) {
-                    // A stop request, or a batch that completed during poll, left a wake-up pending.
-                    position = session.position(partition, COMMIT_TIMEOUT);
-                }
-                state(partition).startsAt(position);
-            }
-        } catch (KafkaException e) {
-            partitions.forEach(partition -> {
-                PartitionState state = partitionStates.get(partition);
-                if (state != null) {
-                    state.discardPendingCommit();
-                }
-            });
-            logger.warn("Committing the end of the new partitions {} in consumer group [{}] failed. Until a record is "
-                                + "processed, a rebalance moves them to their end again.",
-                        partitions, configuration.groupId(), e);
-            return;
+    private Duration pollTimeout() {
+        Duration configured = configuration.pollTimeout();
+        if (!completions.isEmpty()) {
+            return Duration.ZERO;
         }
-        flushCommits();
+        return partitionsInFlight().isEmpty() || configured.compareTo(POLL_TIMEOUT_WHILE_PROCESSING) <= 0
+                ? configured
+                : POLL_TIMEOUT_WHILE_PROCESSING;
     }
 
     private static void subscribe(Consumer<?, ?> session,
@@ -445,28 +420,21 @@ class GroupConsumer<V> implements Runnable {
         return inFlight;
     }
 
-    private void dispatch(TopicPartition partition, List<ConsumerRecord<String, V>> records) {
+    /**
+     * Pauses the given {@code partition} and starts processing its fetched {@code records} on the executor. Once
+     * processing ends, its {@link BatchResult} is queued for the polling thread, which handles it between polls.
+     */
+    private void startProcessing(TopicPartition partition, List<ConsumerRecord<String, V>> records) {
         consumer().pause(Set.of(partition));
-        Batch batch = state(partition).dispatch();
-        // The result is queued before the future that the polling thread may wait for completes, so that a batch that
-        // finishes within the revocation timeout is always committed.
+        Batch batch = state(partition).startBatch();
+        // The result is queued before the batch's future completes: the polling thread, which may wait for that future
+        // when partitions are revoked, then always finds the result of a batch that finished within the wait.
         CompletableFuture<BatchResult> result = batchProcessor.process(batch, records)
                                                               .thenApply(outcome -> {
                                                                   completions.add(outcome);
                                                                   return outcome;
                                                               });
         batch.processing(result);
-        result.thenRun(this::wakeUpPollingThread);
-    }
-
-    /**
-     * Wakes up the polling thread when it waits in {@code poll}, at most once per poll.
-     */
-    private void wakeUpPollingThread() {
-        Consumer<String, V> current = consumer;
-        if (current != null && wakeUpOnCompletion.compareAndSet(true, false)) {
-            current.wakeup();
-        }
     }
 
     /**
@@ -505,9 +473,9 @@ class GroupConsumer<V> implements Runnable {
             result.state().movedTo(result.nextOffset());
         }
         if (!result.complete() && owns(partition)) {
-            // Processing ended early, as the member stops or the partition is revoked, while the consumer's position
-            // is past the whole batch already. Moving it back keeps a later poll from returning, and a later commit
-            // from passing, the records that were not processed.
+            // Processing stopped part-way through the batch, because the member stops or the partition was revoked.
+            // The consumer has already fetched past the whole batch, so it is moved back to the first record that was
+            // not processed; otherwise, the next poll would skip that record.
             consumer().seek(partition, result.nextOffset());
         }
         resume(partition);
@@ -676,8 +644,7 @@ class GroupConsumer<V> implements Runnable {
             try {
                 consumer().commitSync(offsets, commitTimeout());
             } catch (WakeupException e) {
-                // A stop request, or a completed batch, woke the consumer up outside of poll; the progress is still
-                // worth committing.
+                // A stop request woke the consumer up outside of poll; the progress is still worth committing.
                 consumer().commitSync(offsets, commitTimeout());
             }
         } catch (RetriableException | RebalanceInProgressException | CommitFailedException | WakeupException e) {
@@ -726,8 +693,6 @@ class GroupConsumer<V> implements Runnable {
 
         @Override
         public void onPartitionsRevoked(Collection<TopicPartition> partitions) {
-            // The thread waits for the events in progress itself; waking it up would only interrupt its commit.
-            wakeUpOnCompletion.set(false);
             // The batches end after the record in progress, with their exact progress, so that the wait covers one
             // record per partition, and the next owner continues right after it.
             partitions.forEach(partition -> {
@@ -741,9 +706,49 @@ class GroupConsumer<V> implements Runnable {
             forget(partitions);
         }
 
+        /**
+         * Positions the assigned partitions that have no committed offset yet, of a new consumer group or a new
+         * partition, at the configured {@link InitialPosition}. The others continue from their committed offset.
+         */
         @Override
         public void onPartitionsAssigned(Collection<TopicPartition> partitions) {
-            // Positions come from the group's committed offsets.
+            if (!appliesInitialPosition || partitions.isEmpty()) {
+                return;
+            }
+            Map<TopicPartition, OffsetAndMetadata> committed =
+                    consumer().committed(new HashSet<>(partitions), COMMIT_TIMEOUT);
+            List<TopicPartition> withoutOffset = partitions.stream()
+                                                           .filter(partition -> committed.get(partition) == null)
+                                                           .toList();
+            if (withoutOffset.isEmpty()) {
+                return;
+            }
+            if (configuration.initialPosition() == InitialPosition.EARLIEST) {
+                consumer().seekToBeginning(withoutOffset);
+            } else {
+                consumer().seekToEnd(withoutOffset);
+                commitEndPositions(withoutOffset);
+            }
+        }
+
+        /**
+         * Commits the position of the given {@code partitions}, which were just moved to their end. Otherwise, a
+         * rebalance or restart before the first record is processed would move them to their end again, skipping the
+         * records published in between.
+         */
+        private void commitEndPositions(List<TopicPartition> partitions) {
+            try {
+                for (TopicPartition partition : partitions) {
+                    state(partition).startsAt(consumer().position(partition, COMMIT_TIMEOUT));
+                }
+            } catch (KafkaException exception) {
+                partitions.forEach(partition -> state(partition).discardPendingCommit());
+                logger.warn("Committing the end of the new partitions {} in consumer group [{}] failed. Until a record "
+                                    + "is processed, a rebalance moves them to their end again.",
+                            partitions, configuration.groupId(), exception);
+                return;
+            }
+            flushCommits();
         }
 
         @Override

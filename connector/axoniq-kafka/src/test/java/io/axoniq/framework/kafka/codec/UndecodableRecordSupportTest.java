@@ -41,7 +41,7 @@ class UndecodableRecordSupportTest {
 
             // when
             Optional<DecodedRecord> decoded =
-                    UndecodableRecordSupport.decode(UndecodableRecordPolicy.FAIL, codec, record);
+                    UndecodableRecordSupport.decodeOrApplyPolicy(UndecodableRecordPolicy.FAIL, codec, record);
 
             // then
             assertThat(decoded).contains(expected);
@@ -71,8 +71,9 @@ class UndecodableRecordSupportTest {
         @Test
         void logsWarningNamingTheRecordPosition() {
             // when
-            Optional<DecodedRecord> decoded =
-                    UndecodableRecordSupport.decode(UndecodableRecordPolicy.SKIP_AND_LOG, carryingNoEvent, record);
+            Optional<DecodedRecord> decoded = UndecodableRecordSupport.decodeOrApplyPolicy(
+                    UndecodableRecordPolicy.SKIP_AND_LOG, carryingNoEvent, record
+            );
 
             // then
             assertThat(decoded).isEmpty();
@@ -89,7 +90,7 @@ class UndecodableRecordSupportTest {
             UndecodableRecordException cause = new UndecodableRecordException("bad timestamp");
 
             // when
-            Optional<DecodedRecord> decoded = UndecodableRecordSupport.decode(
+            Optional<DecodedRecord> decoded = UndecodableRecordSupport.decodeOrApplyPolicy(
                     UndecodableRecordPolicy.SKIP_AND_LOG,
                     CodecTestFixtures.failingAt(CodecTestFixtures.defaultCodec(), 17, cause),
                     record
@@ -111,7 +112,7 @@ class UndecodableRecordSupportTest {
         @Test
         void failRejectsTheRecord() {
             // when / then
-            assertThatThrownBy(() -> UndecodableRecordSupport.decode(
+            assertThatThrownBy(() -> UndecodableRecordSupport.decodeOrApplyPolicy(
                     UndecodableRecordPolicy.FAIL, carryingNoEvent, record))
                     .isInstanceOf(UndecodableRecordException.class)
                     .hasMessageContaining("[17]")

@@ -257,7 +257,7 @@ class KafkaPollingStream<V> implements Runnable {
     private boolean handle(ConsumerRecord<String, V> record) {
         positions.put(new TopicPartition(record.topic(), record.partition()), record.offset() + 1);
         Optional<DecodedRecord> decoded =
-                UndecodableRecordSupport.decode(configuration.undecodableRecordPolicy(), codec, record);
+                UndecodableRecordSupport.decodeOrApplyPolicy(configuration.undecodableRecordPolicy(), codec, record);
         if (decoded.isEmpty()) {
             return false;
         }

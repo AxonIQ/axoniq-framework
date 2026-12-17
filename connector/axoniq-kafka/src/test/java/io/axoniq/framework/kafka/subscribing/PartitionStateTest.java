@@ -130,9 +130,9 @@ class PartitionStateTest {
     class Batches {
 
         @Test
-        void dispatchedBatchIsInFlight() {
+        void startedBatchIsInFlight() {
             // when
-            Batch batch = testSubject.dispatch();
+            Batch batch = testSubject.startBatch();
 
             // then
             assertThat(testSubject.inFlight()).isSameAs(batch);
@@ -144,7 +144,7 @@ class PartitionStateTest {
         @Test
         void completedBatchIsNoLongerInFlight() {
             // given
-            Batch batch = testSubject.dispatch();
+            Batch batch = testSubject.startBatch();
 
             // when
             testSubject.completed();
@@ -157,9 +157,9 @@ class PartitionStateTest {
         @Test
         void earlierBatchThatCompletesAfterALaterOneWasDispatchedIsNotInFlight() {
             // given
-            Batch earlier = testSubject.dispatch();
+            Batch earlier = testSubject.startBatch();
             testSubject.completed();
-            Batch later = testSubject.dispatch();
+            Batch later = testSubject.startBatch();
 
             // when / then
             assertThat(testSubject.isInFlight(earlier)).isFalse();
@@ -169,7 +169,7 @@ class PartitionStateTest {
         @Test
         void revokedPartitionCancelsItsBatchInFlight() {
             // given
-            Batch batch = testSubject.dispatch();
+            Batch batch = testSubject.startBatch();
 
             // when
             testSubject.cancelInFlight();
@@ -331,7 +331,7 @@ class PartitionStateTest {
         @Test
         void forgetsEverythingButTheClaims() {
             // given
-            testSubject.dispatch();
+            testSubject.startBatch();
             testSubject.claim(5);
             testSubject.retrying(5, false, FAILURE);
             testSubject.retrying(5, false, FAILURE);

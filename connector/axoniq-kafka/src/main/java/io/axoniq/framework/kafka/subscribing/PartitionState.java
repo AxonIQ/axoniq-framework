@@ -145,7 +145,7 @@ final class PartitionState {
      *
      * @return the new batch
      */
-    Batch dispatch() {
+    Batch startBatch() {
         Batch batch = new Batch(this);
         inFlight = batch;
         return batch;

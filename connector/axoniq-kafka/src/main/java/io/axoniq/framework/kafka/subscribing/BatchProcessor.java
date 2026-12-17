@@ -198,9 +198,9 @@ final class BatchProcessor<V> {
         return processAsync(batch, records, 0).handle(
                 // Processing reports its failures as results; anything else is unexpected, and the batch is
                 // processed again from its first record, without applying the failed-record policy.
-                (result, error) -> result != null
+                (result, exception) -> result != null
                         ? result
-                        : new BatchResult(batch, records, 0, Outcome.NOT_STARTED, error)
+                        : new BatchResult(batch, records, 0, Outcome.NOT_STARTED, exception)
         );
     }
 
@@ -213,7 +213,7 @@ final class BatchProcessor<V> {
     private CompletableFuture<BatchResult> processAsync(Batch batch,
                                                         List<ConsumerRecord<String, V>> records,
                                                         int index) {
-        if (endsAt(batch, records, index)) {
+        if (stopsBefore(batch, records, index)) {
             return CompletableFuture.completedFuture(
                     new BatchResult(batch, records, index, Outcome.PROCESSED, null)
             );
@@ -221,25 +221,30 @@ final class BatchProcessor<V> {
         try {
             return CompletableFuture.supplyAsync(() -> processFrom(batch, records, index), executor)
                                     .thenCompose(Function.identity());
-        } catch (RejectedExecutionException e) {
+        } catch (RejectedExecutionException exception) {
             return CompletableFuture.completedFuture(
-                    new BatchResult(batch, records, index, Outcome.NOT_STARTED, e)
+                    new BatchResult(batch, records, index, Outcome.NOT_STARTED, exception)
             );
         }
     }
 
     /**
-     * Returns whether processing the batch ends before the record at the given {@code index}: after its last record,
-     * or, after the record in progress, when the member is asked to stop or the partition is revoked.
+     * Returns whether processing should stop before the record at the given {@code index}. That is the case when all
+     * records of the batch are processed, and when the rest of the batch is no longer wanted: the member is asked to
+     * stop, or the partition was revoked. The records that are not processed are then consumed again, by this member
+     * or by the partition's next owner.
      */
-    private boolean endsAt(Batch batch, List<ConsumerRecord<String, V>> records, int index) {
-        return index == records.size() || !running.getAsBoolean() || batch.cancelled();
+    private boolean stopsBefore(Batch batch, List<ConsumerRecord<String, V>> records, int index) {
+        boolean allProcessed = index == records.size();
+        boolean restNoLongerWanted = !running.getAsBoolean() || batch.cancelled();
+        return allProcessed || restNoLongerWanted;
     }
 
     private CompletableFuture<BatchResult> processFrom(Batch batch,
                                                        List<ConsumerRecord<String, V>> records,
                                                        int index) {
-        if (endsAt(batch, records, index)) {
+        // Checked again: the member may have been asked to stop while the task waited for a thread.
+        if (stopsBefore(batch, records, index)) {
             return CompletableFuture.completedFuture(
                     new BatchResult(batch, records, index, Outcome.PROCESSED, null)
             );
@@ -247,7 +252,9 @@ final class BatchProcessor<V> {
         ConsumerRecord<String, V> record = records.get(index);
         Optional<DecodedRecord> decoded;
         try {
-            decoded = UndecodableRecordSupport.decode(configuration.undecodableRecordPolicy(), codec, record);
+            decoded = UndecodableRecordSupport.decodeOrApplyPolicy(
+                    configuration.undecodableRecordPolicy(), codec, record
+            );
         } catch (UndecodableRecordException rejected) {
             return CompletableFuture.completedFuture(
                     new BatchResult(batch, records, index, Outcome.UNDECODABLE, rejected)
@@ -258,10 +265,10 @@ final class BatchProcessor<V> {
             processed = decoded.isPresent()
                     ? process(batch, record, decoded.get())
                     : FutureUtils.emptyCompletedFuture();
-        } catch (Exception e) {
-            processed = CompletableFuture.failedFuture(e);
+        } catch (Exception exception) {
+            processed = CompletableFuture.failedFuture(exception);
         }
-        return processed.handle((ok, error) -> error)
+        return processed.handle((result, exception) -> exception)
                         .thenCompose(error -> error == null
                                 ? processAsync(batch, records, index + 1)
                                 : CompletableFuture.completedFuture(
