@@ -17,9 +17,9 @@ import org.apache.kafka.clients.admin.ListOffsetsOptions;
 import org.apache.kafka.clients.admin.OffsetSpec;
 import org.apache.kafka.clients.admin.TopicDescription;
 import org.apache.kafka.common.IsolationLevel;
-import org.apache.kafka.common.KafkaException;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.UnknownTopicOrPartitionException;
+import org.axonframework.common.FutureUtils;
 import org.axonframework.common.annotation.Internal;
 import org.jspecify.annotations.Nullable;
 
@@ -30,7 +30,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
-import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -79,23 +78,14 @@ final class TopicMetadata {
     }
 
     /**
-     * Returns the partitions of the subscribed topics, as they are now, for the polling threads of the streams, which
+     * Looks up the partitions of the subscribed topics, as they are now, for the polling threads of the streams, which
      * look for new partitions every metadata refresh interval.
      *
-     * @param timeout the longest time to wait for the lookup
-     * @return the partitions of the subscribed topics that exist
-     * @throws KafkaException        if the lookup fails or times out
-     * @throws IllegalStateException if the source is shut down
+     * @return a future of the partitions of the subscribed topics that exist, which completes exceptionally when the
+     * lookup fails, or with an {@link IllegalStateException} when the source is shut down
      */
-    Set<TopicPartition> partitions(Duration timeout) {
-        try {
-            return partitions(admin()).orTimeout(timeout.toMillis(), TimeUnit.MILLISECONDS).join();
-        } catch (CompletionException e) {
-            if (e.getCause() instanceof RuntimeException cause) {
-                throw cause;
-            }
-            throw new KafkaException("Looking up the partitions of the subscribed Kafka topics failed.", e.getCause());
-        }
+    CompletableFuture<Set<TopicPartition>> partitions() {
+        return FutureUtils.runFailing(() -> partitions(admin()));
     }
 
     /**
@@ -105,12 +95,10 @@ final class TopicMetadata {
      * @return a future of the offset of every partition, which completes exceptionally when the lookup fails
      */
     CompletableFuture<Map<TopicPartition, Long>> offsets(OffsetSpec spec) {
-        Admin client;
-        try {
-            client = admin();
-        } catch (RuntimeException e) {
-            return CompletableFuture.failedFuture(e);
-        }
+        return FutureUtils.runFailing(() -> offsets(admin(), spec));
+    }
+
+    private CompletableFuture<Map<TopicPartition, Long>> offsets(Admin client, OffsetSpec spec) {
         return partitions(client)
                 .thenCompose(partitions -> {
                     if (partitions.isEmpty()) {
@@ -153,8 +141,7 @@ final class TopicMetadata {
     }
 
     private static List<TopicPartition> noPartitionsIfMissing(Throwable failure) {
-        Throwable cause = failure instanceof CompletionException && failure.getCause() != null
-                ? failure.getCause() : failure;
+        Throwable cause = FutureUtils.unwrap(failure);
         if (cause instanceof UnknownTopicOrPartitionException) {
             // A named topic that does not exist (yet) is not read, until a metadata refresh finds it.
             return List.of();

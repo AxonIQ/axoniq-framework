@@ -21,6 +21,7 @@ import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.OffsetOutOfRangeException;
+import org.apache.kafka.common.KafkaException;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.RecordDeserializationException;
 import org.apache.kafka.common.errors.WakeupException;
@@ -32,6 +33,7 @@ import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.TrackingToken;
 import org.axonframework.messaging.eventstreaming.EventCriteria;
 import org.axonframework.messaging.eventstreaming.Tag;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -45,6 +47,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 
@@ -76,8 +80,9 @@ class KafkaPollingStream<V> implements Runnable {
     private static final Duration PAUSED_POLL_TIMEOUT = Duration.ofMillis(20);
     /**
      * The longest time a lookup of partitions or of their earliest offsets may take. It is independent of the poll
-     * timeout, as a first lookup may have to set up the connection, including TLS and authentication. Closing the
-     * source ends a partition lookup in progress sooner, and stopping the stream a lookup of earliest offsets.
+     * timeout, as a first lookup may have to set up the connection, including TLS and authentication. Partitions are
+     * looked up in the background, so a lookup never holds up polling or stopping; stopping the stream ends a lookup
+     * of earliest offsets.
      */
     private static final Duration METADATA_TIMEOUT = Duration.ofSeconds(30);
     private static final Duration CLOSE_TIMEOUT = Duration.ofSeconds(5);
@@ -100,6 +105,12 @@ class KafkaPollingStream<V> implements Runnable {
      */
     private final Map<TopicPartition, Long> positions;
     private long nextMetadataRefresh;
+    /**
+     * The partition lookup in progress, if any. The stream starts reading once the first lookup completes, and applies
+     * the result of later lookups as they complete, without waiting for them.
+     */
+    private @Nullable CompletableFuture<Set<TopicPartition>> partitionLookupInProgress;
+    private boolean partitionsLookedUp;
 
     /**
      * Where a stream starts reading.
@@ -123,12 +134,12 @@ class KafkaPollingStream<V> implements Runnable {
     interface PartitionLookup {
 
         /**
-         * Returns the partitions of the subscribed topics that exist, waiting at most the given {@code timeout}.
+         * Starts looking up the partitions of the subscribed topics that exist, without waiting for the result.
          *
-         * @param timeout the longest time to wait for the lookup
-         * @return the partitions of the subscribed topics
+         * @return a future of the partitions of the subscribed topics, which completes exceptionally when the lookup
+         * fails
          */
-        Set<TopicPartition> partitions(Duration timeout);
+        CompletableFuture<Set<TopicPartition>> partitions();
     }
 
     /**
@@ -194,16 +205,17 @@ class KafkaPollingStream<V> implements Runnable {
     @Override
     public void run() {
         try {
-            assignPartitions(true);
+            lookUpPartitions();
             while (running) {
                 offerPending();
+                applyPartitionLookup();
                 if (consumer.assignment().isEmpty()) {
                     LockSupport.parkNanos(configuration.pollTimeout().toNanos());
                 } else {
                     poll();
                 }
-                if (System.currentTimeMillis() >= nextMetadataRefresh) {
-                    refreshPartitions();
+                if (partitionLookupInProgress == null && System.currentTimeMillis() >= nextMetadataRefresh) {
+                    lookUpPartitions();
                 }
             }
             buffer.seal();
@@ -316,22 +328,50 @@ class KafkaPollingStream<V> implements Runnable {
         }
     }
 
-    private void refreshPartitions() {
+    private void lookUpPartitions() {
+        partitionLookupInProgress = partitionLookup.partitions()
+                                                   .orTimeout(METADATA_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+    }
+
+    /**
+     * Assigns the partitions that the lookup in progress found, if it has completed. A failure of the first lookup
+     * fails the stream; after a failure of a later one, the partitions already assigned keep being read, and the next
+     * refresh tries again.
+     */
+    private void applyPartitionLookup() {
+        CompletableFuture<Set<TopicPartition>> lookup = partitionLookupInProgress;
+        if (lookup == null || !lookup.isDone()) {
+            return;
+        }
+        partitionLookupInProgress = null;
+        nextMetadataRefresh = System.currentTimeMillis() + configuration.metadataRefreshInterval().toMillis();
+        boolean initial = !partitionsLookedUp;
         try {
-            assignPartitions(false);
+            assignPartitions(resultOf(lookup), initial);
+            partitionsLookedUp = true;
         } catch (WakeupException e) {
             throw e;
         } catch (RuntimeException e) {
-            // Partitions already assigned keep being read; the next refresh tries again.
+            if (initial) {
+                throw e;
+            }
             logger.warn("Refreshing the partitions of the subscribed Kafka topics failed. Retrying in {}.",
                         configuration.metadataRefreshInterval(), e);
         }
     }
 
-    private void assignPartitions(boolean initial) {
-        nextMetadataRefresh = System.currentTimeMillis() + configuration.metadataRefreshInterval().toMillis();
-        Set<TopicPartition> added =
-                new HashSet<>(partitionLookup.partitions(METADATA_TIMEOUT));
+    private static Set<TopicPartition> resultOf(CompletableFuture<Set<TopicPartition>> lookup) {
+        if (lookup.state() == Future.State.SUCCESS) {
+            return lookup.resultNow();
+        }
+        Throwable failure = lookup.exceptionNow();
+        throw failure instanceof RuntimeException runtime
+                ? runtime
+                : new KafkaException("Looking up the partitions of the subscribed Kafka topics failed.", failure);
+    }
+
+    private void assignPartitions(Set<TopicPartition> partitions, boolean initial) {
+        Set<TopicPartition> added = new HashSet<>(partitions);
         added.removeAll(consumer.assignment());
         if (added.isEmpty()) {
             return;

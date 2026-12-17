@@ -28,6 +28,7 @@ import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.TimeoutException;
 import org.apache.kafka.common.errors.WakeupException;
 import org.assertj.core.api.InstanceOfAssertFactories;
+import org.axonframework.common.FutureUtils;
 import org.axonframework.messaging.core.MessageStream;
 import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventhandling.EventTestUtils;
@@ -41,6 +42,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
@@ -103,10 +105,12 @@ class KafkaPollingStreamTest {
     /**
      * Looks up the partitions of the subscribed topic through the test consumer, so that tests can make lookups fail.
      */
-    private Set<TopicPartition> partitions(Duration timeout) {
-        return consumer.listTopics(timeout).getOrDefault(TOPIC, List.of()).stream()
-                       .map(info -> new TopicPartition(info.topic(), info.partition()))
-                       .collect(Collectors.toSet());
+    private CompletableFuture<Set<TopicPartition>> partitions() {
+        return FutureUtils.runFailing(() -> CompletableFuture.completedFuture(
+                consumer.listTopics(Duration.ofSeconds(1)).getOrDefault(TOPIC, List.of()).stream()
+                        .map(info -> new TopicPartition(info.topic(), info.partition()))
+                        .collect(Collectors.toSet())
+        ));
     }
 
     private KafkaStreamableEventSourceConfiguration configuration() {
@@ -130,8 +134,17 @@ class KafkaPollingStreamTest {
                                              KafkaTrackingToken token,
                                              EventCriteria criteria,
                                              RecordingEntitlementManager entitlementManager) {
+        return open(configuration, streamCodec, token, criteria, entitlementManager, this::partitions);
+    }
+
+    private MessageStream<EventMessage> open(KafkaStreamableEventSourceConfiguration configuration,
+                                             KafkaEventCodec<byte[]> streamCodec,
+                                             KafkaTrackingToken token,
+                                             EventCriteria criteria,
+                                             RecordingEntitlementManager entitlementManager,
+                                             KafkaPollingStream.PartitionLookup partitionLookup) {
         KafkaPollingStream<byte[]> stream = new KafkaPollingStream<>(
-                consumer, this::partitions, configuration, streamCodec,
+                consumer, partitionLookup, configuration, streamCodec,
                 new KafkaPollingStream.StartPosition(token, false),
                 criteria, entitlementManager
         );
@@ -344,6 +357,44 @@ class KafkaPollingStreamTest {
         }
 
         @Test
+        void pendingMetadataRefreshDoesNotHoldUpReading() {
+            // given - the first lookup completes, and the refreshes after it never do
+            AtomicInteger lookups = new AtomicInteger();
+            KafkaPollingStream.PartitionLookup refreshNeverCompletes = () -> lookups.getAndIncrement() == 0
+                    ? partitions()
+                    : new CompletableFuture<>();
+            consumer.schedulePollTask(() -> {
+            });
+            consumer.schedulePollTask(() -> {
+            });
+            consumer.schedulePollTask(() -> consumer.addRecord(record(P0, 0)));
+
+            // when
+            MessageStream<EventMessage> stream = open(
+                    configuration().metadataRefreshInterval(Duration.ofMillis(1)), codec, KafkaTrackingToken.empty(),
+                    EventCriteria.havingAnyTag(), new RecordingEntitlementManager(), refreshNeverCompletes
+            );
+
+            // then
+            next(stream);
+            assertThat(lookups).hasValue(2);
+        }
+
+        @Test
+        void failedFirstPartitionLookupFailsTheStream() {
+            // when
+            MessageStream<EventMessage> stream = open(
+                    configuration(), codec, KafkaTrackingToken.empty(), EventCriteria.havingAnyTag(),
+                    new RecordingEntitlementManager(),
+                    () -> CompletableFuture.failedFuture(new TimeoutException("metadata not available"))
+            );
+
+            // then
+            await().atMost(Duration.ofSeconds(5)).until(() -> stream.next().isEmpty() && stream.error().isPresent());
+            assertThat(stream.error()).containsInstanceOf(TimeoutException.class);
+        }
+
+        @Test
         void errorWhileReadingFailsTheStream() {
             // given - a codec that depends on a class that is missing at runtime
             KafkaEventCodec<byte[]> broken = CodecTestFixtures.decodingWith(codec, record -> {
@@ -481,6 +532,24 @@ class KafkaPollingStreamTest {
 
             // then
             stream.terminated().get(5, TimeUnit.SECONDS);
+            assertThat(consumer.closed()).isTrue();
+        }
+
+        @Test
+        void closingTheStreamDoesNotWaitForAPartitionLookupInProgress() {
+            // given - a lookup that never completes
+            KafkaPollingStream<byte[]> stream = new KafkaPollingStream<>(
+                    consumer, CompletableFuture::new, configuration(), codec,
+                    new KafkaPollingStream.StartPosition(KafkaTrackingToken.empty(), false),
+                    EventCriteria.havingAnyTag(), new RecordingEntitlementManager()
+            );
+            MessageStream<EventMessage> started = stream.start();
+
+            // when
+            started.close();
+
+            // then
+            assertThat(stream.terminated()).succeedsWithin(Duration.ofSeconds(1));
             assertThat(consumer.closed()).isTrue();
         }
     }
