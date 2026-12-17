@@ -408,6 +408,10 @@ public final class KafkaSubscribableEventSourceConfiguration {
      * that names its threads {@code KafkaSubscribableEventSource-<groupId>-<number>}.
      * <p>
      * Records are not processed on these threads; see {@link #executor(Executor)}.
+     * <p>
+     * Like the threads of the framework's event processors, the default threads are not daemon threads: they keep the
+     * JVM running until the source stops, which shutting down the configuration does. Give a factory that creates
+     * daemon threads to let the JVM exit without that.
      *
      * @param threadFactory the factory of the consumers' polling threads
      * @return the current instance, for fluent interfacing

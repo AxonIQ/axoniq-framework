@@ -99,6 +99,8 @@ The sink sets the record timestamp to the event's timestamp, unless the topic is
 Every event stream that a processor opens polls Kafka on a thread of its own, for as long as the stream is open.
 The source creates these threads with its `ThreadFactory`, by default an `AxonThreadFactory` named after the source.
 Set another one with `threadFactory(...)` on the source's configuration, for example to control the names or the priority of the threads.
+The default threads are not daemon threads, like those of Axon Framework's event processors: they keep the JVM running until the source stops, which shutting down the configuration does.
+To let the JVM exit without that, give a `ThreadFactory` that creates daemon threads.
 
 A streamable source combines with other sources, such as the event store, in a `MultiStreamableEventSource`, see xref:events:event-processors/streaming.adoc#_multiple_event_sources[Multiple event sources].
 
@@ -117,6 +119,8 @@ A slow handler does not get its consumer evicted from the group: while the event
 
 Every consumer polls Kafka on a thread of its own, which the source creates with its `ThreadFactory`, by default an `AxonThreadFactory` named after the consumer group.
 Set another one with `threadFactory(...)` on the source's configuration.
+The default threads are not daemon threads, like those of Axon Framework's event processors: they keep the JVM running until the source stops, which shutting down the configuration does.
+To let the JVM exit without that, give a `ThreadFactory` that creates daemon threads.
 The polling threads never process events.
 
 The source processes events on virtual threads.

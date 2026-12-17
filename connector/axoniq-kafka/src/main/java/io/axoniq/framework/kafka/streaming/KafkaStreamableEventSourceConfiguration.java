@@ -196,6 +196,10 @@ public final class KafkaStreamableEventSourceConfiguration {
      * Sets the factory of the threads that poll Kafka, one for each open stream, which exits when the stream is closed
      * or the source shut down. Defaults to an {@link AxonThreadFactory} with thread group
      * {@value #DEFAULT_THREAD_GROUP_NAME}.
+     * <p>
+     * Like the threads of the framework's event processors, the default threads are not daemon threads: they keep the
+     * JVM running until the source stops, which shutting down the configuration does. Give a factory that creates
+     * daemon threads to let the JVM exit without that.
      *
      * @param threadFactory the factory of the polling threads
      * @return the current instance, for fluent interfacing

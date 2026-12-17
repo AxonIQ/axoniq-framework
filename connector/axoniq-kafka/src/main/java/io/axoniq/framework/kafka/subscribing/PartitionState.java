@@ -23,10 +23,10 @@ import java.util.concurrent.CompletableFuture;
  * <p>
  * Its transitions keep one invariant for the offset to commit: <b>it never passes a record that was not processed
  * successfully or skipped</b>. Every transition that moves it says why the records before the new offset are done:
- * {@link #processedBefore(long)} and {@link #movedTo(long)} take the offset after the records that were processed or
- * skipped, {@link #startsAt(long)} the position a partition without a
- * committed offset starts consuming from, and {@link #retrying} and {@link #rejectedAt} the offset of the record the
- * partition is held at, never one past it.
+ * {@link #processedBefore(long, Optional)} and {@link #movedTo(long, Optional)} take the offset after the records
+ * that were processed or skipped, {@link #startsAt(long)} the position a partition without a committed offset starts
+ * consuming from, and {@link #retrying} and {@link #rejectedAt} the offset of the record the partition is held at,
+ * never one past it.
  * <p>
  * Thread confinement: the state is created, changed and discarded on the polling thread of its
  * {@link ConsumerGroupMember}, with three exceptions. {@link #stopped()} may be read from any thread, to report the

@@ -39,8 +39,9 @@ import java.util.concurrent.TimeoutException;
  * An {@link EventSink} that publishes events to Kafka topics.
  * <p>
  * Events are published to the sink explicitly, typically from an event handler. The
- * {@link io.axoniq.framework.kafka.configuration.KafkaConnector} registers the sink as an {@link EventSink} component
- * under its name. Inject it into a handler method with
+ * {@link io.axoniq.framework.kafka.configuration.KafkaConnector} registers each sink as an {@link EventSink} component
+ * under the sink's name, separate from the application's own event sink. The registered component may be decorated:
+ * depend on {@link EventSink}, not on {@code KafkaEventSink}. Inject it into a handler method with
  * {@link org.axonframework.messaging.core.annotation.InjectComponent @InjectComponent}, which works with plain
  * configuration and in Spring alike (Spring ignores a {@code @Qualifier} on a handler parameter), and append to it
  * with a {@link KafkaEventAppender}:
@@ -81,14 +82,9 @@ import java.util.concurrent.TimeoutException;
  * in the processing context's transaction, as the JPA and JDBC token stores do with a transaction manager. Otherwise, a
  * failed confirmation can lose that context's events.
  * <p>
- * The {@link io.axoniq.framework.kafka.configuration.KafkaConnector} registers each sink as an {@link EventSink}
- * component under the sink's name, separate from the application's own event sink. The registered component may be
- * decorated: depend on {@link EventSink}, not on {@code KafkaEventSink}. Call {@link #shutdown()} to close the sink's
- * producers when the application stops.
- * <p>
  * The sink creates its producers when it first needs them. In the {@link ConfirmationMode#TRANSACTIONAL} mode, the
  * first transactional publication therefore also waits for the producer to initialize its transactions with the
- * broker.
+ * broker. Call {@link #shutdown()} to close the sink's producers when the application stops.
  *
  * @author Allard Buijze
  * @since 5.5.0
