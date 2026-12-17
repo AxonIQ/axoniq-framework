@@ -19,16 +19,23 @@ import java.util.Objects;
  * <p>
  * The source creates these; applications read them, for example to report them in a health check.
  *
+ * @param partition the partition that does not progress
+ * @param offset    the offset of the record the partition stopped at: the rejected or retried record, or the
+ *                  committed offset that no longer exists
+ * @param reason    why the partition does not progress
+ * @param cause     the failure that made the partition stop: the rejection of an undecodable record, the failure of
+ *                  the last attempt to process a retried record, or the exception that reported a retention gap; or
+ *                  {@code null} when there is none
+ * @param attempts  the number of failed attempts to process the record, for a partition whose record is
+ *                  {@link Reason#RETRYING retried}, or 0 for the other reasons
  * @author Allard Buijze
  * @since 5.5.0
  */
-public final class StoppedPartition {
-
-    private final TopicPartition partition;
-    private final long offset;
-    private final Reason reason;
-    private final @Nullable Throwable cause;
-    private final int attempts;
+public record StoppedPartition(TopicPartition partition,
+                               long offset,
+                               Reason reason,
+                               @Nullable Throwable cause,
+                               int attempts) {
 
     /**
      * Why a partition does not progress.
@@ -58,91 +65,9 @@ public final class StoppedPartition {
     /**
      * Constructs a report of the given {@code partition}, stopped at the given {@code offset} for the given
      * {@code reason}.
-     *
-     * @param partition the partition that does not progress
-     * @param offset    the offset of the record the partition stopped at
-     * @param reason    why the partition does not progress
-     * @param cause     the failure that made the partition stop, or {@code null} when there is none
-     * @param attempts  the number of failed attempts to process the record, for {@link Reason#RETRYING}, or 0
      */
-    StoppedPartition(TopicPartition partition,
-                     long offset,
-                     Reason reason,
-                     @Nullable Throwable cause,
-                     int attempts) {
-        this.partition = Objects.requireNonNull(partition, "The partition must not be null.");
-        this.offset = offset;
-        this.reason = Objects.requireNonNull(reason, "The reason must not be null.");
-        this.cause = cause;
-        this.attempts = attempts;
-    }
-
-    /**
-     * Returns the partition that does not progress.
-     *
-     * @return the partition that does not progress
-     */
-    public TopicPartition partition() {
-        return partition;
-    }
-
-    /**
-     * Returns the offset of the record the partition stopped at: the rejected or retried record, or the committed
-     * offset that no longer exists.
-     *
-     * @return the offset the partition stopped at
-     */
-    public long offset() {
-        return offset;
-    }
-
-    /**
-     * Returns why the partition does not progress.
-     *
-     * @return why the partition does not progress
-     */
-    public Reason reason() {
-        return reason;
-    }
-
-    /**
-     * Returns the failure that made the partition stop: the rejection of an undecodable record, the failure of the
-     * last attempt to process a retried record, or the exception that reported a retention gap.
-     *
-     * @return the failure that made the partition stop, or {@code null} when there is none
-     */
-    public @Nullable Throwable cause() {
-        return cause;
-    }
-
-    /**
-     * Returns the number of failed attempts to process the record, for a partition whose record is
-     * {@link Reason#RETRYING retried}.
-     *
-     * @return the number of failed attempts, or 0 for the other reasons
-     */
-    public int attempts() {
-        return attempts;
-    }
-
-    @Override
-    public boolean equals(Object o) {
-        return o instanceof StoppedPartition that
-                && offset == that.offset
-                && attempts == that.attempts
-                && partition.equals(that.partition)
-                && reason == that.reason
-                && Objects.equals(cause, that.cause);
-    }
-
-    @Override
-    public int hashCode() {
-        return Objects.hash(partition, offset, reason, cause, attempts);
-    }
-
-    @Override
-    public String toString() {
-        return "StoppedPartition{partition=" + partition + ", offset=" + offset + ", reason=" + reason
-                + ", attempts=" + attempts + ", cause=" + cause + "}";
+    public StoppedPartition {
+        Objects.requireNonNull(partition, "The partition must not be null.");
+        Objects.requireNonNull(reason, "The reason must not be null.");
     }
 }

@@ -232,7 +232,8 @@ public final class KafkaTrackingToken implements TrackingToken {
             partitions.retainAll(other.positions.keySet());
         }
         Map<TopicPartition, Long> combined = new HashMap<>();
-        partitions.forEach(p -> combined.put(p, operator.apply(offsetOf(p), other.offsetOf(p))));
+        partitions.forEach(partition -> combined.put(partition,
+                                                    operator.apply(offsetOf(partition), other.offsetOf(partition))));
         return create(combined);
     }
 
@@ -244,7 +245,7 @@ public final class KafkaTrackingToken implements TrackingToken {
         if (!(LegacyKafkaTrackingToken.normalize(other) instanceof KafkaTrackingToken kafkaToken)) {
             return false;
         }
-        return kafkaToken.positions.entrySet().stream().allMatch(e -> offsetOf(e.getKey()) >= e.getValue());
+        return kafkaToken.positions.entrySet().stream().allMatch(entry -> offsetOf(entry.getKey()) >= entry.getValue());
     }
 
     @Override
@@ -264,14 +265,14 @@ public final class KafkaTrackingToken implements TrackingToken {
         // They are read differently, though: only a mentioned partition is subject to the retention gap policy.
         Set<TopicPartition> partitions = new HashSet<>(positions.keySet());
         partitions.addAll(that.positions.keySet());
-        return partitions.stream().allMatch(p -> offsetOf(p) == that.offsetOf(p));
+        return partitions.stream().allMatch(partition -> offsetOf(partition) == that.offsetOf(partition));
     }
 
     @Override
     public int hashCode() {
         return positions.entrySet().stream()
-                        .filter(e -> e.getValue() != 0L)
-                        .mapToInt(e -> e.getKey().hashCode() ^ Long.hashCode(e.getValue()))
+                        .filter(entry -> entry.getValue() != 0L)
+                        .mapToInt(entry -> entry.getKey().hashCode() ^ Long.hashCode(entry.getValue()))
                         .sum();
     }
 

@@ -169,7 +169,9 @@ public class LegacyKafkaEventCodec implements KafkaEventCodec<byte[]> {
         Objects.requireNonNull(record, "The record must not be null.");
         Optional<DecodedRecord> decoded = delegate.decode(record);
         if (decoded.isPresent()) {
-            return decoded.map(d -> new DecodedRecord(d.event(), withAggregate(d.resources(), record.headers())));
+            return decoded.map(decodedRecord -> new DecodedRecord(
+                    decodedRecord.event(), withAggregate(decodedRecord.resources(), record.headers())
+            ));
         }
         Headers headers = record.headers();
         String identifier = textValue(headers, MESSAGE_ID);

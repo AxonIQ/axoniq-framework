@@ -41,7 +41,7 @@ final class PublishingSupport {
      */
     static void onPrepareCommit(ProcessingContext context, Supplier<CompletableFuture<?>> action) {
         try {
-            context.onPrepareCommit(c -> action.get());
+            context.onPrepareCommit(commitContext -> action.get());
         } catch (IllegalStateException e) {
             throw new IllegalStateException(
                     "Events can no longer be published to Kafka in this processing context: it is already "

@@ -101,13 +101,13 @@ final class TopicMetadata {
                         return CompletableFuture.completedFuture(Map.of());
                     }
                     Map<TopicPartition, OffsetSpec> request =
-                            partitions.stream().collect(Collectors.toMap(p -> p, p -> spec));
+                            partitions.stream().collect(Collectors.toMap(partition -> partition, partition -> spec));
                     return client.listOffsets(request, listOffsetsOptions())
                                  .all().toCompletionStage().toCompletableFuture();
                 })
                 .thenApply(result -> result.entrySet().stream()
                                            .collect(Collectors.toMap(Map.Entry::getKey,
-                                                                     e -> e.getValue().offset())));
+                                                                     entry -> entry.getValue().offset())));
     }
 
     private CompletableFuture<Set<TopicPartition>> partitions(Admin client) {
@@ -127,7 +127,7 @@ final class TopicMetadata {
         List<CompletableFuture<List<TopicPartition>>> lookups =
                 client.describeTopics(topics).topicNameValues().values().stream()
                       .map(description -> description.toCompletionStage().toCompletableFuture()
-                                                     .thenApply(d -> partitionsOf(d).toList())
+                                                     .thenApply(topic -> partitionsOf(topic).toList())
                                                      .exceptionally(TopicMetadata::noPartitionsIfMissing))
                       .toList();
         return CompletableFuture.allOf(lookups.toArray(CompletableFuture[]::new))
@@ -146,7 +146,8 @@ final class TopicMetadata {
     }
 
     private static Stream<TopicPartition> partitionsOf(TopicDescription description) {
-        return description.partitions().stream().map(p -> new TopicPartition(description.name(), p.partition()));
+        return description.partitions().stream()
+                          .map(partition -> new TopicPartition(description.name(), partition.partition()));
     }
 
     private Admin admin() {
