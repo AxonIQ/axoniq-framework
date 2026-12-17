@@ -876,6 +876,61 @@ class KafkaEventSinkTest {
                                                 .isEqualTo(2);
             assertThat(entitlementManager.claims()).hasSize(1);
         }
+
+        @ParameterizedTest
+        @EnumSource(value = ConfirmationMode.class, names = {"WAIT_FOR_ACK", "TRANSACTIONAL"})
+        void entitlementIsNotClaimedForAPublicationTheCommittingContextRejects(ConfirmationMode confirmationMode) {
+            // given
+            RecordingEntitlementManager entitlementManager = new RecordingEntitlementManager();
+            KafkaEventSink testSubject = new KafkaEventSink(
+                    clientFactory,
+                    baseConfiguration().confirmationMode(confirmationMode).transactionalIdPrefix("parcels-3-"),
+                    entitlementManager
+            );
+            AtomicReference<@Nullable CompletableFuture<Void>> late = new AtomicReference<>();
+
+            // when
+            UnitOfWorkTestUtils.aUnitOfWork().executeWithResult(ctx -> {
+                ctx.runOnAfterCommit(c -> late.set(testSubject.publish(c, parcel("late"))));
+                return testSubject.publish(ctx, parcel("p-1"));
+            }).orTimeout(5, TimeUnit.SECONDS).join();
+
+            // then - only the event published before the commit is claimed
+            assertThat(late.get()).failsWithin(Duration.ofSeconds(5))
+                                  .withThrowableThat()
+                                  .havingRootCause()
+                                  .isInstanceOf(IllegalStateException.class);
+            assertThat(entitlementManager.claims()).singleElement()
+                                                   .extracting(RecordingEntitlementManager.Claim::count)
+                                                   .isEqualTo(1);
+        }
+
+        @ParameterizedTest
+        @EnumSource(ConfirmationMode.class)
+        void entitlementIsNotClaimedForEventsThatCannotBeEncoded(ConfirmationMode confirmationMode) {
+            // given
+            RecordingEntitlementManager entitlementManager = new RecordingEntitlementManager();
+            IllegalArgumentException unencodable = new IllegalArgumentException("no key");
+            KafkaEventSink testSubject = new KafkaEventSink(
+                    clientFactory,
+                    baseConfiguration().confirmationMode(confirmationMode)
+                                       .transactionalIdPrefix("parcels-4-")
+                                       .recordKeyResolver((event, context) -> {
+                                           throw unencodable;
+                                       }),
+                    entitlementManager
+            );
+
+            // when
+            CompletableFuture<Void> result = testSubject.publish(null, parcel("p-1"));
+
+            // then
+            assertThat(result).failsWithin(Duration.ofSeconds(5))
+                              .withThrowableThat()
+                              .havingRootCause()
+                              .isSameAs(unencodable);
+            assertThat(entitlementManager.claims()).isEmpty();
+        }
     }
 
     @Nested

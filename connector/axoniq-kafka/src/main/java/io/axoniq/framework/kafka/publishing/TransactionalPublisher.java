@@ -84,10 +84,12 @@ class TransactionalPublisher<V> {
      *
      * @param context the processing context the records are published in
      * @param records the records to send
+     * @param claim   the action claiming the records against the entitlement, run once the context accepts them and
+     *                before the transaction is begun or anything is sent; a failure rejects the records
      * @throws IllegalStateException     if the context is already committing, or its transaction finished
      * @throws KafkaPublicationException if beginning the transaction or sending a record failed
      */
-    void send(ProcessingContext context, List<ProducerRecord<String, V>> records) {
+    void send(ProcessingContext context, List<ProducerRecord<String, V>> records, Runnable claim) {
         ContextTransaction transaction = context.computeResourceIfAbsent(transactionKey, () -> {
             ContextTransaction created = new ContextTransaction();
             // Registered before a producer is borrowed, so that a publish too late in the context leaks nothing.
@@ -95,7 +97,7 @@ class TransactionalPublisher<V> {
             context.onError((c, phase, error) -> created.abort());
             return created;
         });
-        transaction.send(records);
+        transaction.send(records, claim);
     }
 
     /**
@@ -125,7 +127,9 @@ class TransactionalPublisher<V> {
     private CompletableFuture<Void> sendAndCommit(List<ProducerRecord<String, V>> records) {
         ContextTransaction transaction = new ContextTransaction();
         try {
-            transaction.send(records);
+            // Outside a processing context, the sink claims the records before handing them to this publisher.
+            transaction.send(records, () -> {
+            });
         } catch (RuntimeException e) {
             transaction.abort();
             throw e;
@@ -166,7 +170,7 @@ class TransactionalPublisher<V> {
         private boolean beginFailed;
         private volatile @Nullable Throwable failure;
 
-        private synchronized void send(List<ProducerRecord<String, V>> records) {
+        private synchronized void send(List<ProducerRecord<String, V>> records, Runnable claim) {
             if (finished) {
                 throw new IllegalStateException(
                         beginFailed
@@ -176,6 +180,7 @@ class TransactionalPublisher<V> {
                                 + "transaction has already been committed or aborted."
                 );
             }
+            claim.run();
             Producer<String, V> current = producer != null ? producer : begin();
             for (ProducerRecord<String, V> record : records) {
                 PublishingSupport.send(current, record).whenComplete((result, error) -> {

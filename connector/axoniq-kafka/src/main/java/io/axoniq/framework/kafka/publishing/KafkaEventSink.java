@@ -155,7 +155,8 @@ public class KafkaEventSink implements EventSink {
     /**
      * Publishes the given {@code events} to Kafka, as the configured {@link ConfirmationMode} describes.
      * <p>
-     * The events are claimed against the entitlement, encoded and handed to a Kafka producer on the calling thread.
+     * The events are encoded, claimed against the entitlement and handed to a Kafka producer on the calling thread.
+     * Only events that are sent are claimed: events that cannot be encoded, or whose publication is rejected, are not.
      * Handing a record to a producer may block that thread for up to the producer's {@code max.block.ms}, while the
      * producer fetches topic metadata or waits for room in its buffer, in every confirmation mode. In the
      * {@link ConfirmationMode#TRANSACTIONAL} mode, the calling thread also begins the processing context's Kafka
@@ -239,14 +240,17 @@ public class KafkaEventSink implements EventSink {
             if (routed.isEmpty()) {
                 return FutureUtils.emptyCompletedFuture();
             }
-            // Claimed on the publishing thread before anything is encoded or sent, so that an exceeded entitlement
-            // rejects the publication instead of reporting events that are already on their way.
-            entitlementManager.claimMessage(KafkaAxoniqAddon.IDENTIFIER, EntitlementMessageType.EVENT, routed.size());
             List<ProducerRecord<String, V>> records = encode(context, routed);
+            // Claimed on the publishing thread once the publication is accepted, before anything is sent, so that an
+            // exceeded entitlement rejects the publication instead of reporting events that are already on their
+            // way, and events that are rejected or cannot be encoded are not claimed.
+            Runnable claim = () -> entitlementManager.claimMessage(
+                    KafkaAxoniqAddon.IDENTIFIER, EntitlementMessageType.EVENT, records.size()
+            );
             return switch (configuration.confirmationMode()) {
-                case NONE -> publishWithoutConfirmation(records);
-                case WAIT_FOR_ACK -> publishAwaitingAcks(context, records);
-                case TRANSACTIONAL -> publishTransactionally(context, records);
+                case NONE -> publishWithoutConfirmation(records, claim);
+                case WAIT_FOR_ACK -> publishAwaitingAcks(context, records, claim);
+                case TRANSACTIONAL -> publishTransactionally(context, records, claim);
             };
         }
 
@@ -269,7 +273,9 @@ public class KafkaEventSink implements EventSink {
             return records;
         }
 
-        private CompletableFuture<Void> publishWithoutConfirmation(List<ProducerRecord<String, V>> records) {
+        private CompletableFuture<Void> publishWithoutConfirmation(List<ProducerRecord<String, V>> records,
+                                                                   Runnable claim) {
+            claim.run();
             Producer<String, V> producer = sharedProducer();
             for (ProducerRecord<String, V> record : records) {
                 PublishingSupport.send(producer, record).whenComplete((result, error) -> {
@@ -282,8 +288,10 @@ public class KafkaEventSink implements EventSink {
         }
 
         private CompletableFuture<Void> publishAwaitingAcks(@Nullable ProcessingContext context,
-                                                            List<ProducerRecord<String, V>> records) {
+                                                            List<ProducerRecord<String, V>> records,
+                                                            Runnable claim) {
             if (context == null) {
+                claim.run();
                 Producer<String, V> producer = sharedProducer();
                 List<CompletableFuture<Void>> acks = records.stream()
                                                             .map(record -> PublishingSupport.send(producer, record))
@@ -296,7 +304,7 @@ public class KafkaEventSink implements EventSink {
                 PublishingSupport.onPrepareCommit(context, created::await);
                 return created;
             });
-            pending.sendAll(records);
+            pending.sendAll(records, claim);
             return FutureUtils.emptyCompletedFuture();
         }
 
@@ -324,13 +332,15 @@ public class KafkaEventSink implements EventSink {
         }
 
         private CompletableFuture<Void> publishTransactionally(@Nullable ProcessingContext context,
-                                                               List<ProducerRecord<String, V>> records) {
+                                                               List<ProducerRecord<String, V>> records,
+                                                               Runnable claim) {
             // The constructor rejects the TRANSACTIONAL mode without a transactional identifier prefix.
             TransactionalPublisher<V> transactionalPublisher = Objects.requireNonNull(transactional);
             if (context == null) {
+                claim.run();
                 return transactionalPublisher.publishOutsideContext(records);
             }
-            transactionalPublisher.send(context, records);
+            transactionalPublisher.send(context, records, claim);
             return FutureUtils.emptyCompletedFuture();
         }
 
@@ -391,13 +401,14 @@ public class KafkaEventSink implements EventSink {
             private final List<CompletableFuture<Void>> acks = new ArrayList<>();
             private boolean awaiting;
 
-            private synchronized void sendAll(List<ProducerRecord<String, V>> records) {
+            private synchronized void sendAll(List<ProducerRecord<String, V>> records, Runnable claim) {
                 if (awaiting) {
                     throw new IllegalStateException(
                             "Events can no longer be published to Kafka in this processing context: it is already "
                                     + "waiting for Kafka to acknowledge the events it published."
                     );
                 }
+                claim.run();
                 Producer<String, V> producer = sharedProducer();
                 for (ProducerRecord<String, V> record : records) {
                     acks.add(PublishingSupport.send(producer, record));

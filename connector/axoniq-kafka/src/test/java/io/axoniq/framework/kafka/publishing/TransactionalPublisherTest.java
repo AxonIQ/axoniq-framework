@@ -41,6 +41,8 @@ import static org.assertj.core.api.Assertions.*;
 class TransactionalPublisherTest {
 
     private static final String PREFIX = "parcels-1-";
+    private static final Runnable NOTHING_TO_CLAIM = () -> {
+    };
 
     private final RecordingKafkaClientFactory clientFactory = new RecordingKafkaClientFactory(true);
 
@@ -177,7 +179,7 @@ class TransactionalPublisherTest {
         void aSendFailingBeforeTheCommitAbortsTheTransactionAndReturnsTheProducer() {
             // when
             CompletableFuture<Void> result = UnitOfWorkTestUtils.aUnitOfWork().executeWithResult(ctx -> {
-                testSubject.send(ctx, records("p-1"));
+                testSubject.send(ctx, records("p-1"), NOTHING_TO_CLAIM);
                 unacknowledging.<byte[]>producers().getFirst().errorNext(new KafkaException("not acknowledged"));
                 return FutureUtils.emptyCompletedFuture();
             });
@@ -211,15 +213,16 @@ class TransactionalPublisherTest {
             CompletableFuture<Void> failing = CompletableFuture.supplyAsync(
                     () -> UnitOfWorkTestUtils.aUnitOfWork().executeWithResult(ctx -> {
                         context.set(ctx);
-                        testSubject.send(ctx, records("p-1"));
+                        testSubject.send(ctx, records("p-1"), NOTHING_TO_CLAIM);
                         return CompletableFuture.<Void>failedFuture(new IllegalStateException("handler failed"));
                     })
             ).thenCompose(Function.identity());
             assertThat(abortStarted).succeedsWithin(Duration.ofSeconds(5));
 
             // when
-            CompletableFuture<Void> lateSend =
-                    CompletableFuture.runAsync(() -> testSubject.send(context.get(), records("p-2")));
+            CompletableFuture<Void> lateSend = CompletableFuture.runAsync(
+                    () -> testSubject.send(context.get(), records("p-2"), NOTHING_TO_CLAIM)
+            );
 
             // then - the send is rejected while the abort still waits for the broker
             try {
@@ -266,7 +269,7 @@ class TransactionalPublisherTest {
         private static CompletableFuture<Void> publishInContext(TransactionalPublisher<byte[]> publisher,
                                                                 String value) {
             return UnitOfWorkTestUtils.aUnitOfWork().executeWithResult(ctx -> {
-                publisher.send(ctx, records(value));
+                publisher.send(ctx, records(value), NOTHING_TO_CLAIM);
                 return FutureUtils.emptyCompletedFuture();
             });
         }
@@ -348,7 +351,7 @@ class TransactionalPublisherTest {
         void contextFailingAfterTheCommitWasHandedOffLeavesTheProducerToTheCommit() {
             // given - another prepare-commit handler fails while the Kafka commit waits for the executor
             CompletableFuture<Void> result = UnitOfWorkTestUtils.aUnitOfWork().executeWithResult(ctx -> {
-                testSubject.send(ctx, records("p-1"));
+                testSubject.send(ctx, records("p-1"), NOTHING_TO_CLAIM);
                 ctx.onPrepareCommit(c -> CompletableFuture.failedFuture(new IllegalStateException("other failed")));
                 return FutureUtils.emptyCompletedFuture();
             });
@@ -370,7 +373,7 @@ class TransactionalPublisherTest {
             // given
             clientFactory.prepareProducers(p -> p.commitTransactionException = new KafkaException("commit failed"));
             CompletableFuture<Void> result = UnitOfWorkTestUtils.aUnitOfWork().executeWithResult(ctx -> {
-                testSubject.send(ctx, records("p-1"));
+                testSubject.send(ctx, records("p-1"), NOTHING_TO_CLAIM);
                 return FutureUtils.emptyCompletedFuture();
             });
 
@@ -467,9 +470,9 @@ class TransactionalPublisherTest {
 
             // when
             CompletableFuture<Void> result = UnitOfWorkTestUtils.aUnitOfWork().executeWithResult(ctx -> {
-                assertThatThrownBy(() -> testSubject.send(ctx, records("p-1")))
+                assertThatThrownBy(() -> testSubject.send(ctx, records("p-1"), NOTHING_TO_CLAIM))
                         .isInstanceOf(KafkaPublicationException.class);
-                assertThatThrownBy(() -> testSubject.send(ctx, records("p-2")))
+                assertThatThrownBy(() -> testSubject.send(ctx, records("p-2"), NOTHING_TO_CLAIM))
                         .isInstanceOf(IllegalStateException.class)
                         .hasMessageContaining("could not be begun");
                 return FutureUtils.emptyCompletedFuture();
@@ -502,9 +505,9 @@ class TransactionalPublisherTest {
         void aTransactionThatBeganStillSendsAndCommits() {
             // when
             CompletableFuture<Void> result = UnitOfWorkTestUtils.aUnitOfWork().executeWithResult(ctx -> {
-                testSubject.send(ctx, records("p-1"));
+                testSubject.send(ctx, records("p-1"), NOTHING_TO_CLAIM);
                 testSubject.rejectTransactions();
-                testSubject.send(ctx, records("p-2"));
+                testSubject.send(ctx, records("p-2"), NOTHING_TO_CLAIM);
                 return FutureUtils.emptyCompletedFuture();
             });
 
