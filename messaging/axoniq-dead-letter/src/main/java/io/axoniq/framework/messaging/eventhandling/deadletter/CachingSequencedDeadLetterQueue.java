@@ -10,6 +10,7 @@ package io.axoniq.framework.messaging.eventhandling.deadletter;
 
 import org.jspecify.annotations.Nullable;
 import org.axonframework.common.annotation.Internal;
+import org.axonframework.common.infra.ComponentDescriptor;
 import org.axonframework.messaging.core.Message;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import io.axoniq.framework.messaging.deadletter.DeadLetter;
@@ -326,5 +327,12 @@ public class CachingSequencedDeadLetterQueue<M extends Message> implements Seque
      */
     public int cacheNonEnqueuedSize() {
         return segmentCaches.values().stream().mapToInt(SequenceIdentifierCache::nonEnqueuedSize).sum();
+    }
+
+    @Override
+    public void describeTo(ComponentDescriptor descriptor) {
+        descriptor.describeWrapperOf(delegate);
+        descriptor.describeProperty("cacheMaxSize", cacheMaxSize);
+        descriptor.describeProperty("segmentCaches", segmentCaches);
     }
 }

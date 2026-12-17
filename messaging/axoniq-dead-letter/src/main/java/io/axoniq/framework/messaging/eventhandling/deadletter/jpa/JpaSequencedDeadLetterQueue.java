@@ -21,6 +21,7 @@ import jakarta.persistence.NoResultException;
 import org.axonframework.common.AxonConfigurationException;
 import org.axonframework.common.FutureUtils;
 import org.axonframework.common.TypeReference;
+import org.axonframework.common.infra.ComponentDescriptor;
 import org.axonframework.common.jpa.JpaCompatibility;
 import org.axonframework.common.tx.TransactionalExecutor;
 import org.axonframework.conversion.Converter;
@@ -655,6 +656,19 @@ public class JpaSequencedDeadLetterQueue<M extends EventMessage> implements Sequ
         return transactionalExecutorProvider.getTransactionalExecutor(processingContext);
     }
 
+
+    @Override
+    public void describeTo(ComponentDescriptor descriptor) {
+        descriptor.describeProperty("processingGroup", processingGroup);
+        descriptor.describeProperty("transactionalExecutorProvider", transactionalExecutorProvider);
+        descriptor.describeProperty("converter", converter);
+        descriptor.describeProperty("genericConverter", genericConverter);
+        descriptor.describeProperty("eventConverter", eventConverter);
+        descriptor.describeProperty("maxSequences", maxSequences);
+        descriptor.describeProperty("maxSequenceSize", maxSequenceSize);
+        descriptor.describeProperty("pageSize", queryPageSize);
+        descriptor.describeProperty("claimDuration", claimDuration);
+    }
 
     /**
      * Builder class to instantiate an {@link JpaSequencedDeadLetterQueue}.
