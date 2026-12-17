@@ -26,6 +26,7 @@ import io.axoniq.framework.workflow.runtime.execution.WorkflowConfigurationRegis
 import io.axoniq.framework.workflow.runtime.execution.WorkflowEngine;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowEngineCheckpointingSupport;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowExecutionRepository;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowScheduler;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowStore;
 import io.axoniq.framework.workflow.runtime.util.MetadataUtils;
 import org.axonframework.common.AxonConfigurationException;
@@ -53,6 +54,7 @@ import org.axonframework.messaging.eventstreaming.EventCriteria;
 import org.axonframework.messaging.eventstreaming.StreamableEventSource;
 import org.jspecify.annotations.Nullable;
 
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -101,6 +103,8 @@ class SimpleWorkflowModule<C extends WorkflowContext>
             psepConfig -> psepConfig;
     private boolean useHistory = true;
     private long checkpointInterval = 0L;
+    // Null while hibernation is disabled.
+    private @Nullable WorkflowHibernationConfiguration hibernation;
     private ComponentBuilder<MutableWorkflowHistoryRepository> historyRepository =
             config -> new InMemoryWorkflowHistoryRepository();
     private Function<PooledStreamingEventProcessorConfiguration, PooledStreamingEventProcessorConfiguration> historyConfigCustomizer =
@@ -206,6 +210,12 @@ class SimpleWorkflowModule<C extends WorkflowContext>
     }
 
     @Override
+    public OptionalPhase<C> withHibernation(WorkflowHibernationConfiguration configuration) {
+        this.hibernation = requireNonNull(configuration, "The WorkflowHibernationConfiguration must not be null.");
+        return this;
+    }
+
+    @Override
     public OptionalPhase<C> historyProcessorConfiguration(
             Function<PooledStreamingEventProcessorConfiguration, PooledStreamingEventProcessorConfiguration> historyProcessorConfiguration
     ) {
@@ -305,6 +315,17 @@ class SimpleWorkflowModule<C extends WorkflowContext>
                                       engine.setCheckpointingSupport(
                                               c.getComponent(WorkflowEngineCheckpointingSupport.class)
                                       );
+                                      var hibernationConfiguration = hibernation;
+                                      if (hibernationConfiguration != null) {
+                                          engine.enableHibernation(
+                                                  c.getComponent(WorkflowScheduler.class),
+                                                  c.getComponent(Clock.class),
+                                                  hibernationConfiguration.idleScanInterval(),
+                                                  hibernationConfiguration.awakenRetryInterval(),
+                                                  c.getComponent(ExecutorService.class,
+                                                                 WorkflowConfigurationDefaults.WORKFLOW_ENGINE_EXECUTOR)
+                                          );
+                                      }
                                   })
                                   .onShutdown(POST_PROCESSOR_SHUTDOWN_PHASE, WorkflowEngine::shutdown);
     }

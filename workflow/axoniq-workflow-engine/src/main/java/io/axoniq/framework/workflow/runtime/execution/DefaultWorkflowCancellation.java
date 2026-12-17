@@ -14,8 +14,10 @@ import io.axoniq.framework.workflow.runtime.util.WorkflowStateUtils;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -37,6 +39,8 @@ final class DefaultWorkflowCancellation implements WorkflowCancellation.Request 
     private final AtomicReference<WorkflowCancellation.PendingRequest> pendingWorkflowCancellation = new AtomicReference<>();
     private final AtomicBoolean workflowCancellationConsumed = new AtomicBoolean();
     private final Object workflowCancellationMonitor = new Object();
+    private final Set<CompletableFuture<?>> openStepRequests = ConcurrentHashMap.newKeySet();
+    private volatile @Nullable CancellationException closedReason;
 
     /**
      * Creates a cancellation coordinator for one workflow execution.
@@ -59,8 +63,14 @@ final class DefaultWorkflowCancellation implements WorkflowCancellation.Request 
         if (!WorkflowStateUtils.isStepActive(workflowExecution.state(), stepName)) {
             return CompletableFuture.completedFuture(false);
         }
-        var done = new CompletableFuture<Boolean>();
+        var done = trackStepRequest(new CompletableFuture<Boolean>());
+        if (done.isDone()) {
+            return done;
+        }
         workflowExecution.appendTask(ignored -> {
+            if (done.isDone()) {
+                return;
+            }
             try {
                 done.complete(workflowExecutionOperations.cancelStep(PrimitiveCommands.cancelStep(
                         stepName, cause, workflowExecution.workflowConfiguration().eventNameCustomizer()
@@ -76,10 +86,17 @@ final class DefaultWorkflowCancellation implements WorkflowCancellation.Request 
     public CompletableFuture<Integer> requestCancellationOfAllSteps(@Nullable Throwable cause) {
         var stepNames = runningSteps.stepNames();
         if (stepNames.isEmpty()) {
-            return CompletableFuture.completedFuture(0);
+            var reason = closedReason;
+            return reason != null ? CompletableFuture.failedFuture(reason) : CompletableFuture.completedFuture(0);
         }
-        var done = new CompletableFuture<Integer>();
+        var done = trackStepRequest(new CompletableFuture<Integer>());
+        if (done.isDone()) {
+            return done;
+        }
         workflowExecution.appendTask(ignored -> {
+            if (done.isDone()) {
+                return;
+            }
             try {
                 var cancelled = 0;
                 for (var stepName : stepNames) {
@@ -102,6 +119,10 @@ final class DefaultWorkflowCancellation implements WorkflowCancellation.Request 
         var cancellationCause = cancellationCause(cause);
         var request = new WorkflowCancellation.PendingRequest(cancellationCause, new CompletableFuture<>());
         synchronized (workflowCancellationMonitor) {
+            var reason = closedReason;
+            if (reason != null) {
+                return CompletableFuture.failedFuture(reason);
+            }
             var pending = pendingWorkflowCancellation.get();
             if (pending != null) {
                 return pending.callback();
@@ -136,8 +157,28 @@ final class DefaultWorkflowCancellation implements WorkflowCancellation.Request 
     }
 
     @Override
-    public void abortPendingWorkflowCancellation(CancellationException reason) {
+    public void close(CancellationException reason) {
         Objects.requireNonNull(reason, "Cancellation reason is mandatory");
+        closedReason = reason;
+        openStepRequests.forEach(request -> request.completeExceptionally(reason));
+        abortPendingWorkflowCancellation(reason);
+    }
+
+    /**
+     * Keeps the given step request until it completes, so {@link #close(CancellationException)} can fail it. Fails it
+     * at once when this coordinator is closed already.
+     */
+    private <T> CompletableFuture<T> trackStepRequest(CompletableFuture<T> request) {
+        openStepRequests.add(request);
+        request.whenComplete((result, failure) -> openStepRequests.remove(request));
+        var reason = closedReason;
+        if (reason != null) {
+            request.completeExceptionally(reason);
+        }
+        return request;
+    }
+
+    private void abortPendingWorkflowCancellation(CancellationException reason) {
         WorkflowCancellation.PendingRequest pending;
         synchronized (workflowCancellationMonitor) {
             pending = pendingWorkflowCancellation.get();

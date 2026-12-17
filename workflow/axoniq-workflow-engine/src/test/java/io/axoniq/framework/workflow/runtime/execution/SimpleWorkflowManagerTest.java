@@ -31,8 +31,10 @@ import org.reactivestreams.Subscription;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -156,6 +158,43 @@ class SimpleWorkflowManagerTest {
     }
 
     @Test
+    void cancelsEveryMatchingLiveInstanceWhileTheStoreCannotBeRead() {
+        // given: 2 workflows in memory, and a store that cannot be read
+        var executions = new InMemoryWorkflowExecutionRepository();
+        executions.save("order-42", () -> execution("order-42", "PaymentWorkflow"));
+        executions.save("order-43", () -> execution("order-43", "PaymentWorkflow"));
+        var cancellations = new WorkflowCancellationService();
+        cancellations.register("order-42", cancellation(false, 2));
+        cancellations.register("order-43", cancellation(true, 3));
+        var manager = manager(history(), executions, cancellations, unreadableStore());
+
+        // when
+        var instances = manager.findMany(WorkflowStateQuery.byWorkflowDefinitionId(
+                VersionedType.of("PaymentWorkflow", "1.0")
+        ));
+
+        // then
+        assertThat(instances.requestStepCancellation("reserve-funds", null).join()).isTrue();
+        assertThat(instances.requestCancellationOfAllSteps(null).join()).isEqualTo(5);
+        assertThat(instances.requestWorkflowCancellation(null)).isCompleted();
+    }
+
+    @Test
+    void cancelsNoStepOfARunningWorkflowThatIsNotLiveOnThisNode() {
+        // given: a running workflow that only the history knows, because another node runs it
+        var history = history(new WorkflowHistory("order-42", state("order-42", "PaymentWorkflow")));
+        var manager = manager(history);
+
+        // when
+        var instances = manager.findMany(WorkflowStateQuery.byWorkflowDefinitionId(
+                VersionedType.of("PaymentWorkflow", "1.0")
+        ));
+
+        // then
+        assertThat(instances.requestStepCancellation("reserve-funds", null).join()).isFalse();
+    }
+
+    @Test
     void returnsAStateThatDoesNotChangeWhenTheProjectedStateChangesLater() {
         var projectedState = state("order-42", "PaymentWorkflow");
         var history = history(new WorkflowHistory("order-42", projectedState));
@@ -238,23 +277,78 @@ class SimpleWorkflowManagerTest {
     private static SimpleWorkflowManager manager(WorkflowHistoryRepository history,
                                                  WorkflowExecutionRepository executions,
                                                  WorkflowCancellationService cancellations) {
+        return manager(history, executions, cancellations, storeMirroring(history));
+    }
+
+    private static SimpleWorkflowManager manager(WorkflowHistoryRepository history,
+                                                 WorkflowExecutionRepository executions,
+                                                 WorkflowCancellationService cancellations,
+                                                 WorkflowStore store) {
         return new SimpleWorkflowManager(history,
                                          executions,
                                          cancellations,
-                                         storeMirroring(history),
+                                         store,
                                          new SimpleUnitOfWorkFactory(EmptyApplicationContext.INSTANCE),
                                          Runnable::run);
     }
 
     /**
+     * A store that fails every read, the way an unreachable event store would.
+     */
+    private static WorkflowStore unreadableStore() {
+        var unreachable = new IllegalStateException("The event store is unreachable.");
+        return new WorkflowStore() {
+            @Override
+            public CompletableFuture<RunningWorkflows> loadRunningWorkflows(ProcessingContext processingContext) {
+                return CompletableFuture.failedFuture(unreachable);
+            }
+
+            @Override
+            public CompletableFuture<WaitAssociations> loadWaitAssociations(ProcessingContext processingContext) {
+                return CompletableFuture.failedFuture(unreachable);
+            }
+
+            @Override
+            public CompletableFuture<WorkflowState> loadWorkflow(String workflowId,
+                                                                 ProcessingContext processingContext) {
+                return CompletableFuture.failedFuture(unreachable);
+            }
+
+            @Override
+            public CompletableFuture<Optional<WorkflowState>> findWorkflow(String workflowId,
+                                                                           ProcessingContext processingContext) {
+                return CompletableFuture.failedFuture(unreachable);
+            }
+        };
+    }
+
+    /**
      * A store that answers what the history projection holds, and an empty state for anything else — the shape of a
      * store whose projection is fully caught up, so the tests keep judging the merge rules rather than the sourcing.
+     * Its running workflows are the history entries that have not reached a terminal status.
      */
     private static WorkflowStore storeMirroring(WorkflowHistoryRepository history) {
         return new WorkflowStore() {
             @Override
             public CompletableFuture<RunningWorkflows> loadRunningWorkflows(ProcessingContext processingContext) {
-                throw new UnsupportedOperationException("not used by the manager");
+                return history.findAll().thenApply(entries -> {
+                    var running = entries.stream()
+                                         .map(WorkflowHistory::state)
+                                         .filter(state -> !state.workflowStatus().isTerminal())
+                                         .map(WorkflowState::workflowId)
+                                         .collect(Collectors.toUnmodifiableSet());
+                    return new RunningWorkflows() {
+                        @Override
+                        public Set<String> workflowIds() {
+                            return running;
+                        }
+
+                        @Override
+                        public boolean contains(String workflowId) {
+                            return running.contains(workflowId);
+                        }
+                    };
+                });
             }
 
             @Override
