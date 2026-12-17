@@ -12,12 +12,16 @@ import io.axoniq.framework.kafka.codec.KafkaEventCodec;
 import io.axoniq.framework.kafka.codec.UndecodableRecordPolicy;
 import io.axoniq.framework.kafka.common.RetentionGapPolicy;
 import io.axoniq.framework.kafka.common.TopicSubscription;
+import org.axonframework.common.AxonConfigurationException;
+import org.axonframework.common.AxonThreadFactory;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Duration;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
 
 import static io.axoniq.framework.kafka.common.KafkaConnectorUtils.requirePositive;
 
@@ -38,6 +42,7 @@ import static io.axoniq.framework.kafka.common.KafkaConnectorUtils.requirePositi
  *     <li>a committed offset lost to retention stops consumption of its partition
  *     ({@link RetentionGapPolicy#FAIL});</li>
  *     <li>events are processed on virtual threads, one per task, which the source creates and stops itself;</li>
+ *     <li>the consumers poll on threads of an {@link AxonThreadFactory} named after the consumer group;</li>
  *     <li>no client settings besides those of the {@link io.axoniq.framework.kafka.common.KafkaClientFactory}.</li>
  * </ul>
  * <pre>{@code
@@ -106,6 +111,7 @@ public final class KafkaSubscribableEventSourceConfiguration {
     private RetentionGapPolicy retentionGapPolicy = DEFAULT_RETENTION_GAP_POLICY;
     private InitialPosition initialPosition = DEFAULT_INITIAL_POSITION;
     private @Nullable Executor executor;
+    private ThreadFactory threadFactory;
 
     private KafkaSubscribableEventSourceConfiguration(KafkaEventCodec<?> codec,
                                                       TopicSubscription subscription,
@@ -116,6 +122,7 @@ public final class KafkaSubscribableEventSourceConfiguration {
         if (groupId.isBlank()) {
             throw new IllegalArgumentException("The groupId must not be blank.");
         }
+        this.threadFactory = new AxonThreadFactory("KafkaSubscribableEventSource-" + groupId);
     }
 
     /**
@@ -309,20 +316,47 @@ public final class KafkaSubscribableEventSourceConfiguration {
      * retried after the retry backoff, without applying the {@link FailedRecordPolicy}: the offsets of the records
      * before it are committed, and processing continues at that record. The executor must run every task it is given,
      * or reject it by throwing a {@link java.util.concurrent.RejectedExecutionException}: an executor that discards
-     * tasks silently, such as a {@link java.util.concurrent.ThreadPoolExecutor} with a
-     * {@link java.util.concurrent.ThreadPoolExecutor.DiscardPolicy DiscardPolicy} or
-     * {@link java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy DiscardOldestPolicy}, leaves the record's
-     * partition paused, without reporting it as stopped, until Kafka assigns the partition anew. The polling threads
-     * never run on the executor.
+     * tasks silently would leave the record's partition paused, without reporting it as stopped, until Kafka assigns
+     * the partition anew. A {@link ThreadPoolExecutor} with a {@link ThreadPoolExecutor.DiscardPolicy DiscardPolicy}
+     * or {@link ThreadPoolExecutor.DiscardOldestPolicy DiscardOldestPolicy} is therefore rejected. The polling threads
+     * never run on the executor; see {@link #threadFactory(ThreadFactory)}.
      * <p>
      * The application owns the executor: the source does not shut it down when it stops, so shut it down after the
      * source has stopped.
      *
      * @param executor the executor that processes events
      * @return the current instance, for fluent interfacing
+     * @throws AxonConfigurationException if the {@code executor} is a {@link ThreadPoolExecutor} that discards tasks
+     *                                    it cannot run
      */
     public KafkaSubscribableEventSourceConfiguration executor(Executor executor) {
-        this.executor = Objects.requireNonNull(executor, "The executor must not be null.");
+        Objects.requireNonNull(executor, "The executor must not be null.");
+        if (executor instanceof ThreadPoolExecutor pool
+                && (pool.getRejectedExecutionHandler() instanceof ThreadPoolExecutor.DiscardPolicy
+                || pool.getRejectedExecutionHandler() instanceof ThreadPoolExecutor.DiscardOldestPolicy)) {
+            throw new AxonConfigurationException(
+                    "The executor of the Kafka source for consumer group [" + groupId + "] discards tasks it cannot "
+                            + "run, which would leave partitions paused without notice. Use a rejected-execution "
+                            + "policy that throws, such as ThreadPoolExecutor.AbortPolicy."
+            );
+        }
+        this.executor = executor;
+        return this;
+    }
+
+    /**
+     * Sets the factory of the threads on which the consumers poll Kafka, one thread per
+     * {@link #consumerCount(int) consumer}. A polling thread runs for as long as its consumer does, so it is created
+     * by a {@link ThreadFactory} rather than taken from a shared executor. Defaults to an {@link AxonThreadFactory}
+     * that names its threads {@code KafkaSubscribableEventSource-<groupId>-<number>}.
+     * <p>
+     * Records are not processed on these threads; see {@link #executor(Executor)}.
+     *
+     * @param threadFactory the factory of the consumers' polling threads
+     * @return the current instance, for fluent interfacing
+     */
+    public KafkaSubscribableEventSourceConfiguration threadFactory(ThreadFactory threadFactory) {
+        this.threadFactory = Objects.requireNonNull(threadFactory, "The threadFactory must not be null.");
         return this;
     }
 
@@ -453,6 +487,15 @@ public final class KafkaSubscribableEventSourceConfiguration {
         return executor;
     }
 
+    /**
+     * Returns the factory of the threads on which the consumers poll Kafka.
+     *
+     * @return the factory of the consumers' polling threads
+     */
+    public ThreadFactory threadFactory() {
+        return threadFactory;
+    }
+
     @Override
     public String toString() {
         return "KafkaSubscribableEventSourceConfiguration{subscription=" + subscription
@@ -468,6 +511,7 @@ public final class KafkaSubscribableEventSourceConfiguration {
                 + ", consumerProperties=" + consumerProperties.keySet()
                 + ", retentionGapPolicy=" + retentionGapPolicy
                 + ", initialPosition=" + initialPosition
-                + ", executor=" + executor + "}";
+                + ", executor=" + executor
+                + ", threadFactory=" + threadFactory + "}";
     }
 }

@@ -10,9 +10,17 @@ package io.axoniq.framework.kafka.subscribing;
 
 import io.axoniq.framework.kafka.codec.CodecTestFixtures;
 import io.axoniq.framework.kafka.common.TopicSubscription;
+import org.axonframework.common.AxonConfigurationException;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.time.Duration;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionHandler;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.*;
 
@@ -45,6 +53,8 @@ class KafkaSubscribableEventSourceConfigurationTest {
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("retentionGapPolicy");
         assertThatThrownBy(() -> defaults.consumerProperties(null))
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("consumerProperties");
+        assertThatThrownBy(() -> defaults.threadFactory(null))
+                .isInstanceOf(NullPointerException.class).hasMessageContaining("threadFactory");
     }
 
     @Test
@@ -82,5 +92,43 @@ class KafkaSubscribableEventSourceConfigurationTest {
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("pollTimeout");
         assertThatThrownBy(() -> defaults.revocationTimeout(Duration.ZERO))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("revocationTimeout");
+    }
+
+    @ParameterizedTest
+    @MethodSource("discardingPolicies")
+    void rejectsAnExecutorThatDiscardsTasks(RejectedExecutionHandler discardingPolicy) {
+        // given
+        ThreadPoolExecutor discarding = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
+                                                               new LinkedBlockingQueue<>(), discardingPolicy);
+
+        try {
+            // when / then
+            assertThatThrownBy(() -> defaults.executor(discarding))
+                    .isInstanceOf(AxonConfigurationException.class)
+                    .hasMessageContaining("discards tasks");
+        } finally {
+            discarding.shutdown();
+        }
+    }
+
+    @Test
+    void acceptsAnExecutorThatRejectsTasks() {
+        // given
+        ThreadPoolExecutor aborting = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
+                                                             new LinkedBlockingQueue<>());
+
+        try {
+            // when
+            defaults.executor(aborting);
+
+            // then
+            assertThat(defaults.executor()).isSameAs(aborting);
+        } finally {
+            aborting.shutdown();
+        }
+    }
+
+    static Stream<RejectedExecutionHandler> discardingPolicies() {
+        return Stream.of(new ThreadPoolExecutor.DiscardPolicy(), new ThreadPoolExecutor.DiscardOldestPolicy());
     }
 }

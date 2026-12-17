@@ -49,6 +49,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
@@ -471,6 +472,31 @@ class KafkaSubscribableEventSourceTest {
             } finally {
                 executor.shutdownNow();
             }
+        }
+
+        @Test
+        void pollsOnThreadsOfTheConfiguredThreadFactory() {
+            // given
+            List<Thread> created = new CopyOnWriteArrayList<>();
+            ThreadFactory threadFactory = runnable -> {
+                Thread thread = Thread.ofPlatform().name("application-poller-" + created.size()).unstarted(runnable);
+                created.add(thread);
+                return thread;
+            };
+            testSubject = source(configuration().consumerCount(2).threadFactory(threadFactory));
+
+            // when
+            subscribeAndStart();
+
+            // then
+            assertThat(created).hasSize(2);
+            await().atMost(Duration.ofSeconds(5)).until(() -> clientFactory.consumers().size() == 2);
+
+            // when
+            testSubject.shutdown().orTimeout(30, TimeUnit.SECONDS).join();
+
+            // then
+            await().atMost(Duration.ofSeconds(5)).until(() -> created.stream().noneMatch(Thread::isAlive));
         }
 
         @SuppressWarnings("unchecked")

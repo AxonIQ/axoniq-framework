@@ -104,6 +104,7 @@ class GroupConsumerTest {
             (partition, offset) -> handler.apply(offset);
     private KafkaEventCodec<byte[]> recordCodec = codec;
     private @Nullable GroupConsumer<byte[]> testSubject;
+    private volatile @Nullable Thread pollingThread;
 
     record ParcelDispatched(String parcelId) {
 
@@ -271,8 +272,7 @@ class GroupConsumerTest {
     @AfterEach
     void tearDown() {
         if (testSubject != null) {
-            testSubject.requestStop();
-            assertThat(testSubject.awaitStop(Duration.ofSeconds(10))).isTrue();
+            assertThat(testSubject.shutdown()).succeedsWithin(Duration.ofSeconds(10));
         }
         executor.shutdownNow();
     }
@@ -314,7 +314,16 @@ class GroupConsumerTest {
                 processingExecutor,
                 entitlementManager
         );
-        testSubject.start("group-consumer-test");
+        configuration.threadFactory(runnable -> {
+            Thread thread = Thread.ofPlatform().name("group-consumer-test").unstarted(runnable);
+            pollingThread = thread;
+            return thread;
+        });
+        testSubject.start();
+    }
+
+    private void awaitPollingThreadEnded() {
+        await().atMost(Duration.ofSeconds(5)).until(() -> !Objects.requireNonNull(pollingThread).isAlive());
     }
 
     @SafeVarargs
@@ -671,7 +680,7 @@ class GroupConsumerTest {
                                              .withThrowableThat()
                                              .havingRootCause()
                                              .isInstanceOf(ConfigException.class);
-            assertThat(testSubject.awaitStop(Duration.ofSeconds(5))).isTrue();
+            awaitPollingThreadEnded();
             assertThat(created).hasValue(1);
         }
 
@@ -695,7 +704,7 @@ class GroupConsumerTest {
                                              .withThrowableThat()
                                              .havingRootCause()
                                              .isInstanceOf(TopicAuthorizationException.class);
-            assertThat(testSubject.awaitStop(Duration.ofSeconds(5))).isTrue();
+            awaitPollingThreadEnded();
             assertThat(consumer.closed()).isTrue();
             assertThat(created).hasValue(1);
         }
@@ -720,7 +729,7 @@ class GroupConsumerTest {
                                              .withThrowableThat()
                                              .havingRootCause()
                                              .isInstanceOf(SaslAuthenticationException.class);
-            assertThat(testSubject.awaitStop(Duration.ofSeconds(5))).isTrue();
+            awaitPollingThreadEnded();
             assertThat(created).hasValue(1);
         }
 
@@ -784,7 +793,7 @@ class GroupConsumerTest {
                                              .withThrowableThat()
                                              .havingRootCause()
                                              .isInstanceOf(NoClassDefFoundError.class);
-            assertThat(testSubject.awaitStop(Duration.ofSeconds(5))).isTrue();
+            awaitPollingThreadEnded();
             assertThat(consumer.closed()).isTrue();
         }
 
@@ -794,7 +803,7 @@ class GroupConsumerTest {
             start(configuration());
 
             // when
-            testSubject.requestStop();
+            testSubject.shutdown();
 
             // then
             assertThat(testSubject.failure()).succeedsWithin(Duration.ofSeconds(5));
@@ -1132,11 +1141,11 @@ class GroupConsumerTest {
             await().atMost(Duration.ofSeconds(5)).until(() -> processed.equals(List.of(0L)));
 
             // when
-            testSubject.requestStop();
+            CompletableFuture<Void> stopped = testSubject.shutdown();
             processing.complete(null);
 
             // then
-            assertThat(testSubject.awaitStop(Duration.ofSeconds(10))).isTrue();
+            assertThat(stopped).succeedsWithin(Duration.ofSeconds(10));
             assertThat(consumer.commits).containsExactly(1L);
             assertThat(consumer.closed()).isTrue();
         }
@@ -1152,11 +1161,11 @@ class GroupConsumerTest {
             long stopRequested = System.nanoTime();
 
             // when
-            testSubject.requestStop();
+            CompletableFuture<Void> stopped = testSubject.shutdown();
 
             // then - one revocation timeout passes, not two, and the unfinished event is left for the next owner. The
             // margin between one wait (3 seconds) and two (6 seconds) leaves ample room for a slow build machine.
-            assertThat(testSubject.awaitStop(Duration.ofSeconds(15))).isTrue();
+            assertThat(stopped).succeedsWithin(Duration.ofSeconds(15));
             assertThat(Duration.ofNanos(System.nanoTime() - stopRequested)).isLessThan(Duration.ofMillis(5500));
             assertThat(consumer.commits).isEmpty();
             assertThat(processed).containsExactly(0L);
@@ -1182,7 +1191,7 @@ class GroupConsumerTest {
             consumer.assignmentGateReached.orTimeout(5, TimeUnit.SECONDS).join();
 
             // when - the stop request arrives after the polling thread decided to poll once more
-            testSubject.requestStop();
+            testSubject.shutdown();
             slowRecord.complete(null);
             await().atMost(Duration.ofSeconds(5)).until(processingExecutor::idle);
             release.complete(null);
@@ -1213,7 +1222,7 @@ class GroupConsumerTest {
             revoking.orTimeout(5, TimeUnit.SECONDS).join();
 
             // when - the member is asked to stop while it waits for the record of the revoked partition
-            testSubject.requestStop();
+            testSubject.shutdown();
             slowRecord.complete(null);
             await().atMost(Duration.ofSeconds(5)).until(processingExecutor::idle);
             otherRecord.complete(null);
@@ -1243,12 +1252,12 @@ class GroupConsumerTest {
             long stopRequested = System.nanoTime();
 
             // when
-            testSubject.requestStop();
+            CompletableFuture<Void> stopped = testSubject.shutdown();
 
             // then - the revocation and the final wait for the retained partition together take one revocation
             // timeout from the stop request, not the revocation's own timeout plus another one. The margin between the
             // two (3 and 6 seconds) leaves ample room for a slow build machine.
-            assertThat(testSubject.awaitStop(Duration.ofSeconds(15))).isTrue();
+            assertThat(stopped).succeedsWithin(Duration.ofSeconds(15));
             assertThat(Duration.ofNanos(System.nanoTime() - stopRequested)).isLessThan(Duration.ofMillis(4500));
             assertThat(consumer.commits).isEmpty();
         }
@@ -1285,7 +1294,7 @@ class GroupConsumerTest {
         }
 
         private void assertOnlyTheProcessedRecordsOfTheBatchAreCommitted() {
-            assertThat(testSubject.awaitStop(Duration.ofSeconds(10))).isTrue();
+            assertThat(testSubject.shutdown()).succeedsWithin(Duration.ofSeconds(10));
             assertThat(processedOf(PARTITION)).containsExactly(0L, 1L);
             // the records after the slow one are left for the partition's next owner
             assertThat(consumer.commitsByPartition.get(PARTITION)).containsExactly(2L);

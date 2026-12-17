@@ -38,6 +38,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 
 /**
@@ -337,9 +338,7 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
                 });
                 members.add(member);
             }
-            for (int i = 0; i < members.size(); i++) {
-                members.get(i).start("KafkaSubscribableEventSource-" + configuration.groupId() + "-" + i);
-            }
+            members.forEach(GroupConsumer::start);
         }
 
         /**
@@ -365,29 +364,27 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
                           .toList();
         }
 
-        private CompletableFuture<Void> stop() {
-            members.forEach(GroupConsumer::requestStop);
-            Duration timeout = GroupConsumer.stopTimeout(configuration.revocationTimeout());
-            long deadline = System.nanoTime() + timeout.toNanos();
-            return CompletableFuture.runAsync(() -> {
-                for (GroupConsumer<V> member : members) {
-                    if (!member.awaitStop(remainingUntil(deadline, timeout))) {
-                        logger.warn("A consumer of consumer group [{}] did not stop within {}.",
-                                    configuration.groupId(), timeout);
-                    }
-                }
-                if (ownedExecutor != null) {
-                    ownedExecutor.shutdown();
-                }
-            }, Thread.ofVirtual().name("KafkaSubscribableEventSource-stop-" + configuration.groupId())::start);
-        }
-
         /**
-         * Returns the time left until the given {@code deadline}, a {@link System#nanoTime()} value, at most the given
-         * {@code cap}.
+         * Asks all consumers to stop at once, and returns a future that completes when they have stopped, or have
+         * been given up on after their stop timeout. The executor the source created is shut down afterwards.
          */
-        private static Duration remainingUntil(long deadline, Duration cap) {
-            return Duration.ofNanos(Math.clamp(deadline - System.nanoTime(), 0L, cap.toNanos()));
+        private CompletableFuture<Void> stop() {
+            Duration timeout = GroupConsumer.stopTimeout(configuration.revocationTimeout());
+            CompletableFuture<?>[] stopped = members.stream()
+                                                    .map(GroupConsumer::shutdown)
+                                                    .toArray(CompletableFuture<?>[]::new);
+            return CompletableFuture.allOf(stopped)
+                                    .orTimeout(timeout.toMillis(), TimeUnit.MILLISECONDS)
+                                    .handle((result, exception) -> {
+                                        if (exception != null) {
+                                            logger.warn("Consumers of consumer group [{}] did not stop within {}.",
+                                                        configuration.groupId(), timeout);
+                                        }
+                                        if (ownedExecutor != null) {
+                                            ownedExecutor.shutdown();
+                                        }
+                                        return null;
+                                    });
         }
     }
 
@@ -409,5 +406,6 @@ public class KafkaSubscribableEventSource implements SubscribableEventSource, De
         if (executor != null) {
             descriptor.describeProperty("executor", executor);
         }
+        descriptor.describeProperty("threadFactory", configuration.threadFactory());
     }
 }

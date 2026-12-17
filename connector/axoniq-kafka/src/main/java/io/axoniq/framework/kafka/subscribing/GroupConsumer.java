@@ -131,6 +131,7 @@ class GroupConsumer<V> implements Runnable {
     private final Map<TopicPartition, PartitionState> partitionStates = new ConcurrentHashMap<>();
     private final Queue<BatchResult> completions = new ConcurrentLinkedQueue<>();
     private final CompletableFuture<Void> failure = new CompletableFuture<>();
+    private final CompletableFuture<Void> terminated = new CompletableFuture<>();
     private final StopSignal stop = new StopSignal();
     private volatile boolean running = true;
     private volatile @Nullable Consumer<String, V> consumer;
@@ -168,12 +169,13 @@ class GroupConsumer<V> implements Runnable {
     }
 
     /**
-     * Starts the polling thread.
-     *
-     * @param name the name of the thread
+     * Starts the polling thread, created by the configured
+     * {@link KafkaSubscribableEventSourceConfiguration#threadFactory() thread factory}.
      */
-    void start(String name) {
-        thread = Thread.ofPlatform().name(name).daemon(true).start(this);
+    void start() {
+        Thread pollingThread = configuration.threadFactory().newThread(this);
+        thread = pollingThread;
+        pollingThread.start();
     }
 
     /**
@@ -181,8 +183,10 @@ class GroupConsumer<V> implements Runnable {
      * most the configured revocation timeout from now, also when it was already waiting for them because Kafka takes
      * partitions away, commits their offsets and leaves the consumer group. Events that did not finish in time are
      * left for the partitions' next owners. Stopping takes at most {@link #stopTimeout(Duration)}.
+     *
+     * @return a future that completes when the polling thread has stopped
      */
-    void requestStop() {
+    CompletableFuture<Void> shutdown() {
         stop.request(configuration.revocationTimeout());
         running = false;
         Consumer<String, V> current = consumer;
@@ -190,9 +194,12 @@ class GroupConsumer<V> implements Runnable {
             current.wakeup();
         }
         Thread pollingThread = thread;
-        if (pollingThread != null) {
+        if (pollingThread == null) {
+            terminated.complete(null);
+        } else {
             LockSupport.unpark(pollingThread);
         }
+        return terminated;
     }
 
     /**
@@ -230,25 +237,6 @@ class GroupConsumer<V> implements Runnable {
                               .toList();
     }
 
-    /**
-     * Waits until the polling thread has stopped, or the given {@code timeout} expires.
-     *
-     * @param timeout the longest time to wait
-     * @return {@code true} if the thread has stopped
-     */
-    boolean awaitStop(Duration timeout) {
-        Thread pollingThread = thread;
-        if (pollingThread == null || pollingThread == Thread.currentThread()) {
-            return true;
-        }
-        try {
-            return pollingThread.join(timeout);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return false;
-        }
-    }
-
     @Override
     public void run() {
         try {
@@ -264,6 +252,8 @@ class GroupConsumer<V> implements Runnable {
             if (e instanceof VirtualMachineError error) {
                 throw error;
             }
+        } finally {
+            terminated.complete(null);
         }
     }
 
