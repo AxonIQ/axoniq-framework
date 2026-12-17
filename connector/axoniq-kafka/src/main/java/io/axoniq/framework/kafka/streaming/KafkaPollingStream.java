@@ -333,8 +333,12 @@ class KafkaPollingStream<V> implements Runnable {
     }
 
     private void lookUpPartitions() {
-        partitionLookupInProgress = partitionLookup.partitions()
-                                                   .orTimeout(METADATA_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+        Thread poller = Thread.currentThread();
+        CompletableFuture<Set<TopicPartition>> lookup =
+                partitionLookup.partitions().orTimeout(METADATA_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+        // Ends the wait for partitions to read, so that the stream starts reading as soon as the lookup completes.
+        lookup.whenComplete((partitions, failure) -> LockSupport.unpark(poller));
+        partitionLookupInProgress = lookup;
     }
 
     /**

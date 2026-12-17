@@ -43,6 +43,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
@@ -377,6 +378,25 @@ class KafkaPollingStreamTest {
             // then
             next(stream);
             assertThat(lookups).hasValue(2);
+        }
+
+        @Test
+        void startsReadingAsSoonAsTheFirstPartitionLookupCompletes() {
+            // given - a first lookup that completes while the stream waits for partitions to read, and a poll timeout
+            // far longer than the test waits
+            CompletableFuture<Set<TopicPartition>> lookup = new CompletableFuture<>();
+            consumer.schedulePollTask(() -> consumer.addRecord(record(P0, 0)));
+            MessageStream<EventMessage> stream = open(
+                    configuration().pollTimeout(Duration.ofMinutes(1)), codec, KafkaTrackingToken.empty(),
+                    EventCriteria.havingAnyTag(), new RecordingEntitlementManager(), () -> lookup
+            );
+
+            // when
+            CompletableFuture.delayedExecutor(200, TimeUnit.MILLISECONDS)
+                             .execute(() -> partitions().thenAccept(lookup::complete));
+
+            // then
+            assertThat(token(next(stream)).positions()).containsEntry(P0, 1L);
         }
 
         @Test
