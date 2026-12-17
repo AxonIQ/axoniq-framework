@@ -19,8 +19,9 @@ import static org.axonframework.common.BuilderUtils.assertNonBlank;
 import static org.axonframework.common.BuilderUtils.assertThat;
 
 /**
- * The topics a Kafka event source consumes: either a fixed set of topics, or every topic whose name matches a
- * pattern.
+ * The topics a Kafka event source consumes: either a fixed set of {@link Topics topics}, created with
+ * {@link #topics(String...)}, or every topic whose name matches a {@link TopicPattern pattern}, created with
+ * {@link #pattern(Pattern)}.
  * <p>
  * With a pattern, topics created later are picked up as well, once the source next refreshes its view of the
  * cluster.
@@ -32,7 +33,7 @@ import static org.axonframework.common.BuilderUtils.assertThat;
  * @author Allard Buijze
  * @since 5.5.0
  */
-public sealed interface TopicSubscription {
+public sealed interface TopicSubscription permits TopicSubscription.Topics, TopicSubscription.TopicPattern {
 
     /**
      * Returns a subscription to the given {@code topics}.

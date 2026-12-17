@@ -66,6 +66,12 @@ import java.util.Set;
  * own timestamp, or the current time when the record has none. A malformed {@value #TIMESTAMP_HEADER} header is
  * rejected with an {@link UndecodableRecordException}.
  * <p>
+ * Kafka allows a record to carry several headers with the same key, for example when a producer interceptor adds a
+ * header that this codec writes as well. This codec writes each of its headers once. When a record carries one of
+ * them more than once, decoding uses the last one, as {@link Headers#lastHeader(String)} returns it, so that a header
+ * added after the event was encoded takes precedence. Tag headers are the exception: every one of them is decoded,
+ * as an event may carry several tags with the same key.
+ * <p>
  * Example usage:
  * <pre>{@code
  * KafkaEventCodec<byte[]> codec = new DefaultKafkaEventCodec(eventConverter)

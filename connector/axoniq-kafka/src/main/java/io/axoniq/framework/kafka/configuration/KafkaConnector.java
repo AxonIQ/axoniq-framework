@@ -537,17 +537,17 @@ public final class KafkaConnector implements ConfigurationEnhancer {
     }
 
     /**
-     * Publishes the events with the given payload {@code eventTypes}, as they are, through the sink with the given
+     * Exposes the events with the given payload {@code eventTypes} on Kafka, as they are, through the sink named
      * {@code sinkName}, by a pooled streaming event processor with the given {@code processorName} that starts at the
      * end of the event store. The names of the events are resolved with the application's
      * {@link MessageTypeResolver}, so that the
      * {@link org.axonframework.messaging.eventhandling.annotation.Event @Event} annotation is honored. See
      * {@link #exposeEvents(String, String, Collection, BiFunction)} for the processor, and to adjust its
-     * configuration, for example to publish the events stored before as well.
+     * configuration, for example to expose the events stored before as well.
      *
-     * @param processorName the name of the processor that publishes the events
+     * @param processorName the name of the processor that exposes the events
      * @param sinkName      the name of the sink to publish through, configured with {@link #sink}
-     * @param eventTypes    the payload types of the events to publish
+     * @param eventTypes    the payload types of the events to expose
      * @return this connector, for chaining
      * @throws AxonConfigurationException if no event types are given
      */
@@ -559,7 +559,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
     }
 
     /**
-     * Publishes the events with the given payload {@code eventTypes}, as they are, through the sink with the given
+     * Exposes the events with the given payload {@code eventTypes} on Kafka, as they are, through the sink named
      * {@code sinkName}, by configuring a pooled streaming event processor with the given {@code processorName} that
      * reads the application's event store. The names of the events are resolved with the application's
      * {@link MessageTypeResolver}, so that the
@@ -567,10 +567,10 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      * {@code sinkName} without a configured sink fails with an {@link AxonConfigurationException} when the
      * configuration is built.
      * <p>
-     * The processor does not support resets: resetting it would publish every event again.
+     * The processor does not support resets: resetting it would expose every event again.
      * <p>
      * The given {@code customization} receives a configuration whose initial token is the end of the event store when
-     * the processor first starts: events stored before then are not published. To publish them as well, set the
+     * the processor first starts: events stored before then are not exposed. To expose them as well, set the
      * initial token to the start:
      * <pre>{@code
      * connector.exposeEvents("parcel-exposure", "outbound", List.of(ParcelDispatched.class),
@@ -587,9 +587,9 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      * {@code axon.eventhandling.processors} properties do not apply to it; adjust it with the {@code customization}
      * instead.
      *
-     * @param processorName the name of the processor that publishes the events
+     * @param processorName the name of the processor that exposes the events
      * @param sinkName      the name of the sink to publish through, configured with {@link #sink}
-     * @param eventTypes    the payload types of the events to publish
+     * @param eventTypes    the payload types of the events to expose
      * @param customization adjusts the processor's configuration, such as its initial token or segment count
      * @return this connector, for chaining
      * @throws AxonConfigurationException if no event types are given
@@ -614,15 +614,15 @@ public final class KafkaConnector implements ConfigurationEnhancer {
     }
 
     /**
-     * Publishes the events with the given {@code eventNames}, as they are, through the sink with the given
+     * Exposes the events with the given {@code eventNames} on Kafka, as they are, through the sink with the given
      * {@code sinkName}, by a pooled streaming event processor with the given {@code processorName} that starts at the
      * end of the event store. Use this variant for events that have no payload class in the application; see
      * {@link #exposeEvents(String, String, Collection, BiFunction)} for the processor, and
      * {@link #exposeEvents(String, String, Set, BiFunction)} to adjust its configuration.
      *
-     * @param processorName the name of the processor that publishes the events
+     * @param processorName the name of the processor that exposes the events
      * @param sinkName      the name of the sink to publish through, configured with {@link #sink}
-     * @param eventNames    the names of the events to publish
+     * @param eventNames    the names of the events to expose
      * @return this connector, for chaining
      * @throws AxonConfigurationException if no event names are given
      */
@@ -631,15 +631,15 @@ public final class KafkaConnector implements ConfigurationEnhancer {
     }
 
     /**
-     * Publishes the events with the given {@code eventNames}, as they are, through the sink with the given
+     * Exposes the events with the given {@code eventNames} on Kafka, as they are, through the sink with the given
      * {@code sinkName}, by a pooled streaming event processor with the given {@code processorName}, whose
      * configuration the given {@code customization} adjusts. Use this variant for events that have no payload class
      * in the application; see {@link #exposeEvents(String, String, Collection, BiFunction)} for the processor and the
      * {@code customization}.
      *
-     * @param processorName the name of the processor that publishes the events
+     * @param processorName the name of the processor that exposes the events
      * @param sinkName      the name of the sink to publish through, configured with {@link #sink}
-     * @param eventNames    the names of the events to publish
+     * @param eventNames    the names of the events to expose
      * @param customization adjusts the processor's configuration, such as its initial token or segment count
      * @return this connector, for chaining
      * @throws AxonConfigurationException if no event names are given

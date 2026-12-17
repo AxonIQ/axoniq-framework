@@ -14,9 +14,12 @@ package io.axoniq.framework.kafka.subscribing;
  * The records of a partition are processed in order, so a failing record holds up the records after it in the same
  * partition until the policy has dealt with it. Other partitions are not affected.
  * <p>
- * The policy only sees the failures that the subscribing processor's error handler propagates, as its default
- * {@link org.axonframework.messaging.eventhandling.processing.errorhandling.PropagatingErrorHandler} does. With an
- * error handler that logs failures instead, the event counts as processed and its offset is committed.
+ * The policy only sees the failures that the
+ * {@link org.axonframework.messaging.eventhandling.processing.errorhandling.ErrorHandler} of the
+ * {@link org.axonframework.messaging.eventhandling.processing.subscribing.SubscribingEventProcessor} propagates, as its
+ * default {@link org.axonframework.messaging.eventhandling.processing.errorhandling.PropagatingErrorHandler} does. With
+ * an {@link org.axonframework.messaging.eventhandling.processing.errorhandling.ErrorHandler} that logs failures
+ * instead, the event counts as processed and its offset is committed.
  * <p>
  * Records that carry no event, or that cannot be deserialized or decoded, are not subject to this policy, but to the
  * {@link io.axoniq.framework.kafka.codec.UndecodableRecordPolicy}.

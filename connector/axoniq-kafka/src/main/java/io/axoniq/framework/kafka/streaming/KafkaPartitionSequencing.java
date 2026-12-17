@@ -21,12 +21,14 @@ import java.lang.annotation.Target;
  * concurrently across partitions. See {@link KafkaPartitionSequencingPolicy}. Other events are sequenced as the
  * framework does by default: per aggregate, and otherwise one at a time.
  * <p>
- * Pooled streaming event processors sequence events from Kafka per partition by default, so this annotation is only
+ * {@link org.axonframework.messaging.eventhandling.processing.streaming.pooled.PooledStreamingEventProcessor Pooled
+ * streaming event processors} sequence events from Kafka per partition by default, so this annotation is only
  * needed to override another policy: a sequencing policy configured on the processor, or per-aggregate sequencing of
  * events published in the legacy format, which carry an aggregate identifier. See
  * {@link KafkaPartitionSequencingConfigurationEnhancer}.
  * <p>
- * Place it on an event handler method, or on a class to apply it to all its event handler methods.
+ * Place it on an event handler method, or on a class. When placed on a class, it applies to <b>all</b> event handler
+ * methods of that class.
  * <pre>{@code
  * @KafkaPartitionSequencing
  * @EventHandler

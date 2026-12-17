@@ -18,9 +18,9 @@ import java.util.Optional;
 import java.util.function.Supplier;
 
 /**
- * Reports the status of the subscribable sources that the {@link KafkaConnector KafkaConnectors} configure, by name, so that the
- * application can notice a source whose consumers stopped because of a failure that retrying cannot resolve, such as
- * invalid settings or failed authentication or authorization.
+ * Reports the status of the subscribable sources that the {@link KafkaConnector KafkaConnectors} configure, by name,
+ * so that the application can notice a source whose consumers stopped because of a failure that retrying cannot
+ * resolve, such as invalid settings or failed authentication or authorization.
  * <p>
  * A subscribable source handles such failures itself: it logs them and stops all its consumers, and the subscribing
  * processor that reads it does not report an error. This component is where that failure surfaces. It reports the
@@ -30,8 +30,7 @@ import java.util.function.Supplier;
  * Streamable sources are not reported: their failures fail the event stream of the pooled streaming processor that
  * reads them, and the processor reports and retries them according to its error handling.
  * <p>
- * The connector registers this component. Obtain it from the configuration, or, in
- * Spring, inject it; the Spring Boot autoconfiguration reports it through an Actuator health indicator.
+ * The connector registers this component; obtain it from the configuration:
  * <pre>{@code
  * KafkaConnectorStatus status = configuration.getComponent(KafkaConnectorStatus.class);
  * if (!status.healthy()) {

@@ -13,9 +13,9 @@ package io.axoniq.framework.kafka.common;
  * deleted the records at that position under the topic's retention settings.
  * <p>
  * The {@link io.axoniq.framework.kafka.streaming.KafkaStreamableEventSource} applies it to the position in a
- * processor's token, including a position of {@code 0} in a partition whose first records were deleted, the
- * {@link io.axoniq.framework.kafka.subscribing.KafkaSubscribableEventSource} to the committed offset of its consumer
- * group.
+ * processor's token, including a position of {@code 0} in a partition whose first records were deleted. The
+ * {@link io.axoniq.framework.kafka.subscribing.KafkaSubscribableEventSource} applies it to the committed offset of its
+ * consumer group.
  *
  * @author Allard Buijze
  * @since 5.5.0

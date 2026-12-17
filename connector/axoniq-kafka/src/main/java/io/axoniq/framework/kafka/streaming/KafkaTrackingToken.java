@@ -51,6 +51,8 @@ import java.util.function.BinaryOperator;
  * {@link TrackingToken#FIRST} and {@link TrackingToken#LATEST}; a token of another type is rejected with an
  * {@link IllegalArgumentException}, and is never covered.
  *
+ * @author Nakul Mishra
+ * @author Steven van Beelen
  * @author Allard Buijze
  * @since 5.5.0
  */

@@ -33,14 +33,18 @@ import java.util.function.BiFunction;
 
 /**
  * A {@link SubscribableEventSource} that consumes events from Kafka topics in a consumer group, for use by a
- * subscribing event processor.
+ * {@link org.axonframework.messaging.eventhandling.processing.subscribing.SubscribingEventProcessor}.
  * <p>
  * Kafka divides the work: it assigns the partitions of the subscribed topics to the members of the consumer group,
  * and moves them when members join or leave. Events of a partition are processed in order, and partitions are
  * processed concurrently, so the parallelism is the number of partitions, spread over all consumers of all
  * application instances. Progress is kept as committed offsets in Kafka: the offset after a record is committed only
  * once its event has been processed. A crash before the commit processes the event again, so events are delivered at
- * least once. Axon's sequencing policies, segments, token stores and processor resets do not apply.
+ * least once. Axon's sequencing policies, segments, token stores and processor resets do not apply, since all of
+ * those are concerns of a
+ * {@link org.axonframework.messaging.eventhandling.processing.streaming.StreamingEventProcessor}, which reads a
+ * {@link org.axonframework.messaging.eventstreaming.StreamableEventSource} instead of a
+ * {@link SubscribableEventSource}.
  * <p>
  * By default, every event is processed in a unit of work of its own, whose context carries the
  * {@link io.axoniq.framework.kafka.common.KafkaResources} of the record it came from. To process the events of
