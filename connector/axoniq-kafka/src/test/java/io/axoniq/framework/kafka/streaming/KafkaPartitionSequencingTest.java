@@ -11,6 +11,7 @@ package io.axoniq.framework.kafka.streaming;
 import io.axoniq.framework.kafka.common.KafkaResources;
 import org.apache.kafka.common.TopicPartition;
 import org.axonframework.conversion.PassThroughConverter;
+import org.axonframework.messaging.core.LegacyResources;
 import org.axonframework.messaging.core.annotation.AnnotationMessageTypeResolver;
 import org.axonframework.messaging.core.annotation.ClasspathHandlerDefinition;
 import org.axonframework.messaging.core.annotation.ClasspathParameterResolverFactory;
@@ -49,6 +50,17 @@ class KafkaPartitionSequencingTest {
 
         // when / then
         assertThat(component.sequenceIdentifierFor(event, context)).isEqualTo(partition);
+    }
+
+    @Test
+    void sequencesOtherEventsOfAnAnnotatedHandlerPerAggregate() {
+        // given - an event from another source, such as the event store
+        EventHandlingComponent component = annotatedComponent(new AnnotatedMethodHandler());
+        ProcessingContext eventStoreContext =
+                new StubProcessingContext().withResource(LegacyResources.AGGREGATE_IDENTIFIER_KEY, "parcel-1");
+
+        // when / then
+        assertThat(component.sequenceIdentifierFor(event, eventStoreContext)).isEqualTo("parcel-1");
     }
 
     private static <T> EventHandlingComponent annotatedComponent(T handler) {

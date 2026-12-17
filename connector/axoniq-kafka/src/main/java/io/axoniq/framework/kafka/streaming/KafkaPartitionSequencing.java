@@ -18,7 +18,8 @@ import java.lang.annotation.Target;
 
 /**
  * Processes the events an event handler receives from Kafka per partition: in order within a partition, and
- * concurrently across partitions. See {@link KafkaPartitionSequencingPolicy}.
+ * concurrently across partitions. See {@link KafkaPartitionSequencingPolicy}. Other events are sequenced as the
+ * framework does by default: per aggregate, and otherwise one at a time.
  * <p>
  * Pooled streaming event processors sequence events from Kafka per partition by default, so this annotation is only
  * needed to override another policy: a sequencing policy configured on the processor, or per-aggregate sequencing of
@@ -40,7 +41,7 @@ import java.lang.annotation.Target;
 @Target({ElementType.METHOD, ElementType.TYPE, ElementType.ANNOTATION_TYPE})
 @Retention(RetentionPolicy.RUNTIME)
 @Documented
-@SequencingPolicy(type = KafkaPartitionSequencingPolicy.class)
+@SequencingPolicy(type = KafkaPartitionSequencingPolicy.PerPartitionOrFrameworkDefault.class)
 public @interface KafkaPartitionSequencing {
 
 }

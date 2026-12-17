@@ -11,7 +11,6 @@ package io.axoniq.framework.kafka.streaming;
 import io.axoniq.framework.kafka.common.KafkaResources;
 import org.apache.kafka.common.TopicPartition;
 import org.axonframework.messaging.core.LegacyResources;
-import org.axonframework.messaging.core.sequencing.SequentialPolicy;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.core.unitofwork.StubProcessingContext;
 import org.axonframework.messaging.eventhandling.EventMessage;
@@ -38,24 +37,13 @@ class KafkaPartitionSequencingPolicyTest {
     }
 
     @Test
-    void sequencesEventsWithoutPartitionByTheirAggregate() {
+    void resolvesNoSequenceForEventsThatDidNotComeFromKafka() {
         // given - an event from another source, such as the event store
         ProcessingContext context = new StubProcessingContext()
                 .withResource(LegacyResources.AGGREGATE_IDENTIFIER_KEY, "parcel-1");
 
         // when / then
-        assertThat(testSubject.sequenceIdentifierFor(event, context)).contains("parcel-1");
-    }
-
-    @Test
-    void sequencesOtherEventsSequentially() {
-        // given
-        ProcessingContext context = new StubProcessingContext();
-
-        // when / then
-        assertThat(testSubject.sequenceIdentifierFor(event, context))
-                .isEqualTo(SequentialPolicy.INSTANCE.sequenceIdentifierFor(event, context));
-        assertThat(testSubject.sequenceIdentifierFor(event, null))
-                .isEqualTo(SequentialPolicy.INSTANCE.sequenceIdentifierFor(event, null));
+        assertThat(testSubject.sequenceIdentifierFor(event, context)).isEmpty();
+        assertThat(testSubject.sequenceIdentifierFor(event, null)).isEmpty();
     }
 }

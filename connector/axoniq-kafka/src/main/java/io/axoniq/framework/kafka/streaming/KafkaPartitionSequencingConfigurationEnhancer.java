@@ -15,6 +15,7 @@ import org.axonframework.common.configuration.DecoratorDefinition;
 import org.axonframework.messaging.core.sequencing.HierarchicalSequencingPolicy;
 import org.axonframework.messaging.core.sequencing.SequencingPolicy;
 import org.axonframework.messaging.core.sequencing.SequentialPerAggregatePolicy;
+import org.axonframework.messaging.core.sequencing.SequentialPolicy;
 import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventhandling.processing.streaming.pooled.PooledStreamingEventProcessorConfiguration;
 
@@ -60,7 +61,8 @@ public class KafkaPartitionSequencingConfigurationEnhancer implements Configurat
     public static final int DECORATION_ORDER = Integer.MAX_VALUE;
 
     private static final SequencingPolicy<EventMessage> DEFAULT_POLICY = new HierarchicalSequencingPolicy<>(
-            SequentialPerAggregatePolicy.INSTANCE, KafkaPartitionSequencingPolicy.INSTANCE
+            SequentialPerAggregatePolicy.INSTANCE,
+            new HierarchicalSequencingPolicy<>(KafkaPartitionSequencingPolicy.INSTANCE, SequentialPolicy.INSTANCE)
     );
 
     /**
