@@ -19,6 +19,9 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.KafkaException;
 import org.apache.kafka.common.errors.ProducerFencedException;
 import org.apache.kafka.common.errors.RecordTooLargeException;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.test.appender.ListAppender;
 import org.axonframework.common.FutureUtils;
 import org.axonframework.messaging.core.annotation.AnnotationMessageTypeResolver;
 import org.axonframework.messaging.core.unitofwork.UnitOfWorkTestUtils;
@@ -914,6 +917,57 @@ class KafkaEventSinkTest {
 
             // then
             assertRejectedWithoutSending(result);
+        }
+    }
+
+    @Nested
+    class Warnings {
+
+        private final RecordingKafkaClientFactory clientFactory = new RecordingKafkaClientFactory(true);
+        private Logger sinkLogger;
+        private ListAppender appender;
+
+        @BeforeEach
+        void attachAppender() {
+            sinkLogger = (Logger) LogManager.getLogger(KafkaEventSink.class);
+            appender = new ListAppender("KafkaEventSinkTest");
+            appender.start();
+            sinkLogger.addAppender(appender);
+        }
+
+        @AfterEach
+        void detachAppender() {
+            sinkLogger.removeAppender(appender);
+            appender.stop();
+        }
+
+        private List<String> warnings() {
+            return appender.getEvents().stream()
+                           .map(event -> event.getMessage().getFormattedMessage())
+                           .toList();
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = ConfirmationMode.class, names = {"NONE", "WAIT_FOR_ACK"})
+        void warnsAboutATransactionalIdentifierPrefixOutsideTheTransactionalMode(ConfirmationMode confirmationMode) {
+            // when
+            new KafkaEventSink(clientFactory, baseConfiguration().confirmationMode(confirmationMode)
+                                                                 .transactionalIdPrefix("shipping-1-"));
+
+            // then
+            assertThat(warnings()).singleElement().asString()
+                                  .contains("prefix [shipping-1-]")
+                                  .contains(confirmationMode.name());
+        }
+
+        @Test
+        void doesNotWarnAboutATransactionalIdentifierPrefixInTheTransactionalMode() {
+            // when
+            new KafkaEventSink(clientFactory, baseConfiguration().confirmationMode(ConfirmationMode.TRANSACTIONAL)
+                                                                 .transactionalIdPrefix("shipping-1-"));
+
+            // then
+            assertThat(warnings()).isEmpty();
         }
     }
 

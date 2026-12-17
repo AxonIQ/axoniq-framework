@@ -130,6 +130,13 @@ public class KafkaEventSink implements EventSink {
                     "The TRANSACTIONAL confirmation mode requires a transactional identifier prefix."
             );
         }
+        if (configuration.confirmationMode() != ConfirmationMode.TRANSACTIONAL
+                && configuration.transactionalIdPrefix() != null) {
+            logger.warn("The transactional identifier prefix [{}] of the Kafka sink is not used: only the "
+                                + "TRANSACTIONAL confirmation mode publishes in Kafka transactions, and the sink "
+                                + "uses {}.",
+                        configuration.transactionalIdPrefix(), configuration.confirmationMode());
+        }
         this.publisher = new Publisher<>(clientFactory, configuration, configuration.codec());
     }
 
