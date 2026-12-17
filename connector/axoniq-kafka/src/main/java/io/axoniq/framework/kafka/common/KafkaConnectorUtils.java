@@ -9,6 +9,7 @@
 package io.axoniq.framework.kafka.common;
 
 import org.apache.kafka.clients.consumer.Consumer;
+import org.axonframework.common.AxonConfigurationException;
 import org.axonframework.common.annotation.Internal;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -58,13 +59,13 @@ public final class KafkaConnectorUtils {
      * @param duration the duration to check
      * @param name     the name of the setting, for the exception messages
      * @return the given {@code duration}
-     * @throws NullPointerException     if the {@code duration} is {@code null}
-     * @throws IllegalArgumentException if the {@code duration} is zero or negative
+     * @throws NullPointerException       if the {@code duration} is {@code null}
+     * @throws AxonConfigurationException if the {@code duration} is zero or negative
      */
     public static Duration requirePositive(Duration duration, String name) {
         Objects.requireNonNull(duration, "The " + name + " must not be null.");
         if (duration.isNegative() || duration.isZero()) {
-            throw new IllegalArgumentException("The " + name + " must be positive.");
+            throw new AxonConfigurationException("The " + name + " must be positive.");
         }
         return duration;
     }

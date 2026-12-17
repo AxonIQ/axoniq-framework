@@ -10,6 +10,7 @@ package io.axoniq.framework.kafka.streaming;
 
 import io.axoniq.framework.kafka.codec.CodecTestFixtures;
 import io.axoniq.framework.kafka.common.TopicSubscription;
+import org.axonframework.common.AxonConfigurationException;
 import org.junit.jupiter.api.*;
 
 import java.time.Duration;
@@ -47,15 +48,15 @@ class KafkaStreamableEventSourceConfigurationTest {
     void rejectsABufferSizeBelowOne() {
         // when / then
         assertThatThrownBy(() -> defaults.bufferSize(0))
-                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("bufferSize");
+                .isInstanceOf(AxonConfigurationException.class).hasMessageContaining("bufferSize");
     }
 
     @Test
     void rejectsNonPositiveDurations() {
         // when / then
         assertThatThrownBy(() -> defaults.pollTimeout(Duration.ZERO))
-                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("pollTimeout");
+                .isInstanceOf(AxonConfigurationException.class).hasMessageContaining("pollTimeout");
         assertThatThrownBy(() -> defaults.metadataRefreshInterval(Duration.ofSeconds(-1)))
-                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("metadataRefreshInterval");
+                .isInstanceOf(AxonConfigurationException.class).hasMessageContaining("metadataRefreshInterval");
     }
 }

@@ -13,6 +13,7 @@ import io.axoniq.framework.kafka.codec.UndecodableRecordPolicy;
 import io.axoniq.framework.kafka.common.RetentionGapPolicy;
 import io.axoniq.framework.kafka.common.TopicSubscription;
 
+import org.axonframework.common.AxonConfigurationException;
 import org.axonframework.common.AxonThreadFactory;
 
 import java.time.Duration;
@@ -21,6 +22,7 @@ import java.util.Objects;
 import java.util.concurrent.ThreadFactory;
 
 import static io.axoniq.framework.kafka.common.KafkaConnectorUtils.requirePositive;
+import static org.axonframework.common.BuilderUtils.assertStrictPositive;
 
 /**
  * The settings of a {@link KafkaStreamableEventSource}: which topics it reads, how it decodes records, and how it
@@ -138,12 +140,10 @@ public final class KafkaStreamableEventSourceConfiguration {
      *
      * @param bufferSize the number of events buffered between the consumer and the processor, at least 1
      * @return the current instance, for fluent interfacing
-     * @throws IllegalArgumentException if the {@code bufferSize} is less than 1
+     * @throws AxonConfigurationException if the {@code bufferSize} is less than 1
      */
     public KafkaStreamableEventSourceConfiguration bufferSize(int bufferSize) {
-        if (bufferSize < 1) {
-            throw new IllegalArgumentException("The bufferSize must be at least 1.");
-        }
+        assertStrictPositive(bufferSize, "The bufferSize must be at least 1.");
         this.bufferSize = bufferSize;
         return this;
     }
@@ -154,7 +154,7 @@ public final class KafkaStreamableEventSourceConfiguration {
      *
      * @param pollTimeout the longest time a single poll of the consumer waits for records, which must be positive
      * @return the current instance, for fluent interfacing
-     * @throws IllegalArgumentException if the {@code pollTimeout} is zero or negative
+     * @throws AxonConfigurationException if the {@code pollTimeout} is zero or negative
      */
     public KafkaStreamableEventSourceConfiguration pollTimeout(Duration pollTimeout) {
         this.pollTimeout = requirePositive(pollTimeout, "pollTimeout");
@@ -168,7 +168,7 @@ public final class KafkaStreamableEventSourceConfiguration {
      *
      * @param metadataRefreshInterval how often to look for new partitions and topics, which must be positive
      * @return the current instance, for fluent interfacing
-     * @throws IllegalArgumentException if the {@code metadataRefreshInterval} is zero or negative
+     * @throws AxonConfigurationException if the {@code metadataRefreshInterval} is zero or negative
      */
     public KafkaStreamableEventSourceConfiguration metadataRefreshInterval(Duration metadataRefreshInterval) {
         this.metadataRefreshInterval = requirePositive(metadataRefreshInterval, "metadataRefreshInterval");

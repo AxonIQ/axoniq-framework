@@ -62,28 +62,28 @@ class KafkaSubscribableEventSourceConfigurationTest {
         // when / then
         assertThatThrownBy(() -> KafkaSubscribableEventSourceConfiguration.create(
                 CodecTestFixtures.defaultCodec(), TopicSubscription.topics("parcels"), " "
-        )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("groupId");
+        )).isInstanceOf(AxonConfigurationException.class).hasMessageContaining("groupId");
     }
 
     @Test
     void rejectsAConsumerCountBelowOne() {
         // when / then
         assertThatThrownBy(() -> defaults.consumerCount(0))
-                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("consumerCount");
+                .isInstanceOf(AxonConfigurationException.class).hasMessageContaining("consumerCount");
     }
 
     @Test
     void rejectsAMaxBatchSizeBelowOne() {
         // when / then
         assertThatThrownBy(() -> defaults.maxBatchSize(0))
-                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("maxBatchSize");
+                .isInstanceOf(AxonConfigurationException.class).hasMessageContaining("maxBatchSize");
     }
 
     @Test
     void rejectsAnInitialRetryBackoffAboveTheMaximum() {
         // when / then
         assertThatThrownBy(() -> defaults.retryBackoff(Duration.ofMinutes(1), Duration.ofSeconds(30)))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(AxonConfigurationException.class)
                 .hasMessageContaining("retryInitialBackoff")
                 .hasMessageContaining("retryMaxBackoff");
     }
@@ -92,13 +92,13 @@ class KafkaSubscribableEventSourceConfigurationTest {
     void rejectsNonPositiveDurations() {
         // when / then
         assertThatThrownBy(() -> defaults.retryBackoff(Duration.ZERO, Duration.ofSeconds(1)))
-                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("retryInitialBackoff");
+                .isInstanceOf(AxonConfigurationException.class).hasMessageContaining("retryInitialBackoff");
         assertThatThrownBy(() -> defaults.retryBackoff(Duration.ofSeconds(1), Duration.ZERO))
-                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("retryMaxBackoff");
+                .isInstanceOf(AxonConfigurationException.class).hasMessageContaining("retryMaxBackoff");
         assertThatThrownBy(() -> defaults.pollTimeout(Duration.ofMillis(-1)))
-                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("pollTimeout");
+                .isInstanceOf(AxonConfigurationException.class).hasMessageContaining("pollTimeout");
         assertThatThrownBy(() -> defaults.revocationTimeout(Duration.ZERO))
-                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("revocationTimeout");
+                .isInstanceOf(AxonConfigurationException.class).hasMessageContaining("revocationTimeout");
     }
 
     @ParameterizedTest

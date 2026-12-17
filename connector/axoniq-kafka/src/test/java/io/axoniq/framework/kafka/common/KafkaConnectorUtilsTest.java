@@ -11,6 +11,7 @@ package io.axoniq.framework.kafka.common;
 import org.apache.kafka.clients.consumer.MockConsumer;
 import org.apache.kafka.clients.consumer.OffsetResetStrategy;
 import org.apache.kafka.common.KafkaException;
+import org.axonframework.common.AxonConfigurationException;
 import org.junit.jupiter.api.*;
 
 import java.time.Duration;
@@ -71,10 +72,10 @@ class KafkaConnectorUtilsTest {
         @Test
         void rejectsZeroAndNegativeDurationsNamingTheSetting() {
             // when / then
-            assertThatIllegalArgumentException()
+            assertThatExceptionOfType(AxonConfigurationException.class)
                     .isThrownBy(() -> KafkaConnectorUtils.requirePositive(Duration.ZERO, "poll timeout"))
                     .withMessage("The poll timeout must be positive.");
-            assertThatIllegalArgumentException()
+            assertThatExceptionOfType(AxonConfigurationException.class)
                     .isThrownBy(() -> KafkaConnectorUtils.requirePositive(Duration.ofMillis(-1), "poll timeout"))
                     .withMessage("The poll timeout must be positive.");
         }

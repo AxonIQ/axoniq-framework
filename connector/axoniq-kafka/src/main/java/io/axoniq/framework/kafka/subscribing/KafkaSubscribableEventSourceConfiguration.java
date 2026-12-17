@@ -24,6 +24,8 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 
 import static io.axoniq.framework.kafka.common.KafkaConnectorUtils.requirePositive;
+import static org.axonframework.common.BuilderUtils.assertNonBlank;
+import static org.axonframework.common.BuilderUtils.assertStrictPositive;
 
 /**
  * The settings of a {@link KafkaSubscribableEventSource}: which topics it consumes in which consumer group, how it
@@ -125,10 +127,8 @@ public final class KafkaSubscribableEventSourceConfiguration {
                                                       String groupId) {
         this.codec = Objects.requireNonNull(codec, "The codec must not be null.");
         this.subscription = Objects.requireNonNull(subscription, "The subscription must not be null.");
-        this.groupId = Objects.requireNonNull(groupId, "The groupId must not be null.");
-        if (groupId.isBlank()) {
-            throw new IllegalArgumentException("The groupId must not be blank.");
-        }
+        Objects.requireNonNull(groupId, "The groupId must not be null.");
+        this.groupId = assertNonBlank(groupId, "The groupId must not be blank.");
         this.threadFactory = new AxonThreadFactory("KafkaSubscribableEventSource-" + groupId);
     }
 
@@ -140,7 +140,7 @@ public final class KafkaSubscribableEventSourceConfiguration {
      * @param subscription the topics to consume
      * @param groupId      the consumer group to join
      * @return a configuration with the given settings, and defaults otherwise
-     * @throws IllegalArgumentException if the {@code groupId} is blank
+     * @throws AxonConfigurationException if the {@code groupId} is blank
      */
     public static KafkaSubscribableEventSourceConfiguration create(KafkaEventCodec<?> codec,
                                                                    TopicSubscription subscription,
@@ -155,12 +155,10 @@ public final class KafkaSubscribableEventSourceConfiguration {
      *
      * @param consumerCount the number of consumers per application instance, at least 1
      * @return the current instance, for fluent interfacing
-     * @throws IllegalArgumentException if the {@code consumerCount} is less than 1
+     * @throws AxonConfigurationException if the {@code consumerCount} is less than 1
      */
     public KafkaSubscribableEventSourceConfiguration consumerCount(int consumerCount) {
-        if (consumerCount < 1) {
-            throw new IllegalArgumentException("The consumerCount must be at least 1.");
-        }
+        assertStrictPositive(consumerCount, "The consumerCount must be at least 1.");
         this.consumerCount = consumerCount;
         return this;
     }
@@ -196,12 +194,10 @@ public final class KafkaSubscribableEventSourceConfiguration {
      *
      * @param maxBatchSize the largest number of records whose events are processed in one unit of work, at least 1
      * @return the current instance, for fluent interfacing
-     * @throws IllegalArgumentException if the {@code maxBatchSize} is less than 1
+     * @throws AxonConfigurationException if the {@code maxBatchSize} is less than 1
      */
     public KafkaSubscribableEventSourceConfiguration maxBatchSize(int maxBatchSize) {
-        if (maxBatchSize < 1) {
-            throw new IllegalArgumentException("The maxBatchSize must be at least 1.");
-        }
+        assertStrictPositive(maxBatchSize, "The maxBatchSize must be at least 1.");
         this.maxBatchSize = maxBatchSize;
         return this;
     }
@@ -227,14 +223,14 @@ public final class KafkaSubscribableEventSourceConfiguration {
      *                       {@code maxBackoff}
      * @param maxBackoff     the longest delay between retries, which must be positive
      * @return the current instance, for fluent interfacing
-     * @throws IllegalArgumentException if a delay is zero or negative, or the {@code initialBackoff} exceeds the
-     *                                  {@code maxBackoff}
+     * @throws AxonConfigurationException if a delay is zero or negative, or the {@code initialBackoff} exceeds the
+     *                                    {@code maxBackoff}
      */
     public KafkaSubscribableEventSourceConfiguration retryBackoff(Duration initialBackoff, Duration maxBackoff) {
         requirePositive(initialBackoff, "retryInitialBackoff");
         requirePositive(maxBackoff, "retryMaxBackoff");
         if (initialBackoff.compareTo(maxBackoff) > 0) {
-            throw new IllegalArgumentException(
+            throw new AxonConfigurationException(
                     "The retryInitialBackoff (" + initialBackoff + ") must not exceed the retryMaxBackoff ("
                             + maxBackoff + ")."
             );
@@ -298,7 +294,7 @@ public final class KafkaSubscribableEventSourceConfiguration {
      *
      * @param pollTimeout the longest time a single poll waits for records, which must be positive
      * @return the current instance, for fluent interfacing
-     * @throws IllegalArgumentException if the {@code pollTimeout} is zero or negative
+     * @throws AxonConfigurationException if the {@code pollTimeout} is zero or negative
      */
     public KafkaSubscribableEventSourceConfiguration pollTimeout(Duration pollTimeout) {
         this.pollTimeout = requirePositive(pollTimeout, "pollTimeout");
@@ -319,7 +315,7 @@ public final class KafkaSubscribableEventSourceConfiguration {
      *
      * @param revocationTimeout how long to wait for events in progress, which must be positive
      * @return the current instance, for fluent interfacing
-     * @throws IllegalArgumentException if the {@code revocationTimeout} is zero or negative
+     * @throws AxonConfigurationException if the {@code revocationTimeout} is zero or negative
      */
     public KafkaSubscribableEventSourceConfiguration revocationTimeout(Duration revocationTimeout) {
         this.revocationTimeout = requirePositive(revocationTimeout, "revocationTimeout");
