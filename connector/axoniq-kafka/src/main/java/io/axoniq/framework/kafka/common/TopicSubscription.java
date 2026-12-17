@@ -8,10 +8,15 @@
 
 package io.axoniq.framework.kafka.common;
 
+import org.axonframework.common.AxonConfigurationException;
+
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
+
+import static org.axonframework.common.BuilderUtils.assertNonBlank;
+import static org.axonframework.common.BuilderUtils.assertThat;
 
 /**
  * The topics a Kafka event source consumes: either a fixed set of topics, or every topic whose name matches a
@@ -34,7 +39,7 @@ public sealed interface TopicSubscription {
      *
      * @param topics the names of the topics to consume, at least one
      * @return a subscription to the given {@code topics}
-     * @throws IllegalArgumentException if no topics are given
+     * @throws AxonConfigurationException if no topics are given, or a topic name is blank
      */
     static TopicSubscription topics(String... topics) {
         return new Topics(Set.copyOf(Arrays.asList(topics)));
@@ -66,14 +71,17 @@ public sealed interface TopicSubscription {
     record Topics(Set<String> names) implements TopicSubscription {
 
         /**
-         * Compact constructor validating that at least one topic is given.
+         * Compact constructor validating that at least one topic is given, and that no topic name is blank, such as
+         * the empty name a trailing comma in a comma-separated list of topics yields.
          *
          * @param names the names of the topics
+         * @throws AxonConfigurationException if no topics are given, or a topic name is blank
          */
         public Topics {
             names = Set.copyOf(Objects.requireNonNull(names, "The topic names must not be null."));
-            if (names.isEmpty()) {
-                throw new IllegalArgumentException("At least one topic is required.");
+            assertThat(names, topics -> !topics.isEmpty(), "At least one topic is required.");
+            for (String name : names) {
+                assertNonBlank(name, "Topic names must not be blank, but got " + names + ".");
             }
         }
 

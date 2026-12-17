@@ -601,6 +601,23 @@ class KafkaAutoConfigurationTest {
         }
 
         @Test
+        void blankTopicNameFailsTheContext() {
+            // given - Spring binds the trailing comma to an empty topic name
+            ApplicationContextRunner trailingComma =
+                    testContext.withPropertyValues("axon.kafka.subscribable-sources.group.topics=parcels,",
+                                                   "axon.kafka.subscribable-sources.group.group-id=billing");
+
+            // when
+            trailingComma.run(context -> {
+                // then
+                assertThat(context).hasFailed()
+                                   .getFailure()
+                                   .rootCause()
+                                   .hasMessageContaining("blank");
+            });
+        }
+
+        @Test
         void sourceNameUsedForBothKindsFailsTheContext() {
             // given
             ApplicationContextRunner duplicate =
