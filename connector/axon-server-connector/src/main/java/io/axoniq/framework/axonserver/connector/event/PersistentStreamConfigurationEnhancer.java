@@ -99,7 +99,7 @@ public class PersistentStreamConfigurationEnhancer implements ConfigurationEnhan
             PersistentStreamEventSourceFactory eventSourceFactory
     ) {
         this.serverConfigSupplier = Objects.requireNonNull(
-                serverConfigSupplier, "axonServerConfigSupplier must not be null"
+                serverConfigSupplier, "serverConfigSupplier must not be null"
         );
         this.schedulerBuilder = Objects.requireNonNull(schedulerBuilder, "schedulerBuilder must not be null");
         this.factory = Objects.requireNonNull(eventSourceFactory, "eventSourceFactory must not be null");
