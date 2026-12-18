@@ -266,6 +266,8 @@ public interface WorkflowModule<C extends WorkflowContext> extends Module {
      *         {@link PooledStreamingEventProcessorConfiguration} backing this module's event processor.</li>
      *     <li>{@link #withHistory(ComponentBuilder)} / {@link #withoutHistory()} - enable or disable workflow history
      *         tracking.</li>
+     *     <li>{@link #withHibernation()} / {@link #withHibernation(WorkflowHibernationConfiguration)} - unload idle
+     *         workflows from memory while they wait, with the default or the given settings.</li>
      *     <li>{@link #historyProcessorConfiguration(Function)} - customize the
      *         {@link PooledStreamingEventProcessorConfiguration} backing the history projector's own event
      *         processor.</li>
@@ -320,6 +322,28 @@ public interface WorkflowModule<C extends WorkflowContext> extends Module {
         );
 
         /**
+         * Sets the minimum time, in milliseconds, between two checkpoint requests of one segment of this module's
+         * event processor.
+         * <p>
+         * The engine requests a checkpoint after every event it handles, and every request asks all workflows of the
+         * segment to reach a safe point before the event processor stores the position. A positive interval forwards
+         * at most one request per segment within that time, so the workflows are asked less often under load.
+         * The stored position then lags further behind, and events after it are processed again after a restart.
+         * <p>
+         * Defaults to {@code 0}, which forwards every request.
+         *
+         * @param checkpointInterval the minimum time, in milliseconds, between two checkpoint requests of one segment,
+         *                           where {@code 0} forwards every request
+         * @return this phase, for further optional configuration
+         * @throws org.axonframework.common.AxonConfigurationException if {@code checkpointInterval} is negative
+         * @throws UnsupportedOperationException                       if this phase does not support a checkpoint
+         *                                                             interval
+         */
+        default OptionalPhase<C> checkpointInterval(long checkpointInterval) {
+            throw new UnsupportedOperationException();
+        }
+
+        /**
          * Enables workflow history tracking, storing collected history in the given
          * {@link MutableWorkflowHistoryRepository}.
          * <p>
@@ -340,6 +364,45 @@ public interface WorkflowModule<C extends WorkflowContext> extends Module {
          * @return this phase, for further optional configuration
          */
         OptionalPhase<C> withoutHistory();
+
+        /**
+         * Enables hibernation of the workflows in this module. Disabled by default.
+         * <p>
+         * A hibernated workflow is removed from memory while it only waits for an external event or a deadline. It is
+         * restored from the event store when that event arrives or that deadline expires, and replays its history to
+         * the point where it waited. A workflow hibernates only at a safe point: its body waits on a step result, and
+         * every active step is an open {@code waitForEvent} or {@code sleep}. A running {@code execute} step keeps it
+         * in memory.
+         * <p>
+         * Enable it for workflows that wait for days or months. Keep it disabled for many short-lived workflows: every
+         * wake replays the workflow history, and so does every restart of the application. Workflows that need
+         * different settings go into separate workflow modules.
+         * <p>
+         * Give the waits of hibernating workflows associations. A wait with a custom predicate and no associations
+         * wakes every hibernated workflow that waits for the same event name, because each one is loaded to check the
+         * predicate.
+         * <p>
+         * Uses the {@link WorkflowHibernationConfiguration#defaults() default settings}. Use
+         * {@link #withHibernation(WorkflowHibernationConfiguration)} to change them.
+         *
+         * @return this phase, for further optional configuration
+         * @throws UnsupportedOperationException if this phase does not support hibernation
+         */
+        default OptionalPhase<C> withHibernation() {
+            return withHibernation(WorkflowHibernationConfiguration.defaults());
+        }
+
+        /**
+         * Enables hibernation of the workflows in this module with the given settings, like {@link #withHibernation()}
+         * does with the default ones.
+         *
+         * @param configuration the hibernation settings of this module
+         * @return this phase, for further optional configuration
+         * @throws UnsupportedOperationException if this phase does not support hibernation
+         */
+        default OptionalPhase<C> withHibernation(WorkflowHibernationConfiguration configuration) {
+            throw new UnsupportedOperationException();
+        }
 
         /**
          * Applies the given {@code historyProcessorConfiguration} function to the

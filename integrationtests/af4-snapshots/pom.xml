@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  ~ Copyright (c) 2010-2026. Axoniq B.V.
+  ~
+  ~ Licensed under the Axoniq Terms of Service (the "Terms"). You may not
+  ~ use this file except in compliance with the Terms, available at
+  ~ https://www.axoniq.io/legal/terms-of-service
+  -->
+
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>io.axoniq.framework</groupId>
+        <artifactId>axoniq-integrationtests</artifactId>
+        <version>${revision}</version>
+    </parent>
+
+    <artifactId>axoniq-integrationtests-af4-snapshots</artifactId>
+    <packaging>pom</packaging>
+
+    <name>Axoniq Framework - Integration Tests - Axon Framework 4 Snapshots</name>
+    <description>
+        Aggregator for the integration test proving that an Axon Framework 5 application starts from the snapshots
+        an Axon Framework 4 application takes on an Axon Server DCB context, while both run side by side. Does not
+        contain any production code.
+    </description>
+
+    <modules>
+        <module>events</module>
+        <module>af4-application</module>
+        <module>tests</module>
+    </modules>
+</project>

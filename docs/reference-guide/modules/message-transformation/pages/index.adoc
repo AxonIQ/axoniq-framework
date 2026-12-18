@@ -55,6 +55,7 @@ From here:
 * xref:message-transformation:configuring-transformations.adoc[] shows how to assemble them into a chain, register it, and test it.
 * xref:message-transformation:demo.adoc[] is a runnable example that exercises every technique on a course catalog end to end.
 
+[#adding_the_module]
 == Adding the module
 
 Event transformation ships in the `axoniq-message-transformation` module:

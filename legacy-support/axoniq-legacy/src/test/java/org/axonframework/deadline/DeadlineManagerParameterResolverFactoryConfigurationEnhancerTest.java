@@ -8,6 +8,7 @@
 
 package org.axonframework.deadline;
 
+import io.axoniq.framework.axonserver.connector.configuration.AxonServerConfigurationEnhancer;
 import org.axonframework.common.FutureUtils;
 import org.axonframework.common.configuration.AxonConfiguration;
 import org.axonframework.common.configuration.ComponentRegistry;
@@ -86,8 +87,7 @@ class DeadlineManagerParameterResolverFactoryConfigurationEnhancerTest {
         void anEventHandlerComponentDefersItsDeadlineCallsToTheContextOfTheEvent() {
             // given
             SchedulingEventHandler handler = new SchedulingEventHandler(deadlineManager);
-            configuration = MessagingConfigurer
-                    .create()
+            configuration = messagingConfigurer()
                     .componentRegistry(cr -> cr.registerComponent(DeadlineManager.class, c -> deadlineManager))
                     .eventProcessing(processing -> processing.subscribing(
                             subscribing -> subscribing.defaultProcessor(
@@ -116,8 +116,7 @@ class DeadlineManagerParameterResolverFactoryConfigurationEnhancerTest {
         void aCommandHandlerComponentFailingAfterSchedulingSchedulesNoDeadline() {
             // given
             FailingCommandHandler handler = new FailingCommandHandler(deadlineManager);
-            configuration = MessagingConfigurer
-                    .create()
+            configuration = messagingConfigurer()
                     .componentRegistry(cr -> cr.registerComponent(DeadlineManager.class, c -> deadlineManager))
                     .registerCommandHandlingModule(
                             CommandHandlingModule.named("commandHandling")
@@ -196,7 +195,7 @@ class DeadlineManagerParameterResolverFactoryConfigurationEnhancerTest {
         @Test
         void withoutADeadlineManagerTheParameterIsNotResolved() {
             // given
-            configuration = MessagingConfigurer.create().start();
+            configuration = messagingConfigurer().start();
 
             // when
             ParameterResolver<?> resolver = createResolver("handle");
@@ -207,7 +206,7 @@ class DeadlineManagerParameterResolverFactoryConfigurationEnhancerTest {
     }
 
     private ParameterResolver<?> resolverFor(String methodName, Consumer<ComponentRegistry> registration) {
-        configuration = MessagingConfigurer.create().componentRegistry(registration::accept).start();
+        configuration = messagingConfigurer().componentRegistry(registration::accept).start();
         ParameterResolver<?> resolver = createResolver(methodName);
         assertThat(resolver).isNotNull();
         return resolver;
@@ -316,5 +315,14 @@ class DeadlineManagerParameterResolverFactoryConfigurationEnhancerTest {
         @Override
         public void cancelAllWithinScope(String deadlineName, ScopeDescriptor scope) {
         }
+    }
+
+    /**
+     * Creates a configurer without the Axon Server connector's enhancer, which this module's test class path holds
+     * for the Axon Server event scheduler: these tests run without Axon Server.
+     */
+    private static MessagingConfigurer messagingConfigurer() {
+        return MessagingConfigurer.create()
+                                  .componentRegistry(cr -> cr.disableEnhancer(AxonServerConfigurationEnhancer.class));
     }
 }

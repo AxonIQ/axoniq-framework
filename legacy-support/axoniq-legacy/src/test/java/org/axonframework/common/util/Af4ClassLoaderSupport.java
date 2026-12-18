@@ -29,6 +29,12 @@ public final class Af4ClassLoaderSupport {
 
     private static final Path AF4_MESSAGING_JAR = Path.of("target", "af4-serializer", "axon-messaging-af4.jar");
     private static final Path AF4_MODELLING_JAR = Path.of("target", "af4-serializer", "axon-modelling-af4.jar");
+    private static final Path AF4_EVENTSOURCING_JAR =
+            Path.of("target", "af4-serializer", "axon-eventsourcing-af4.jar");
+    private static final Path AF4_CONFIGURATION_JAR =
+            Path.of("target", "af4-serializer", "axon-configuration-af4.jar");
+    private static final Path AF4_AXON_SERVER_CONNECTOR_JAR =
+            Path.of("target", "af4-serializer", "axon-server-connector-af4.jar");
 
     private Af4ClassLoaderSupport() {
         // Utility class
@@ -61,6 +67,26 @@ public final class Af4ClassLoaderSupport {
         Assertions.assertThat(AF4_MESSAGING_JAR).isRegularFile();
         Assertions.assertThat(AF4_MODELLING_JAR).isRegularFile();
         return new AxonFramework4ClassLoader(AF4_MESSAGING_JAR.toUri().toURL(), AF4_MODELLING_JAR.toUri().toURL());
+    }
+
+    /**
+     * Opens a class loader like {@link #newAf4ClassLoader()} that also resolves Axon Framework 4's Axon Server
+     * connector, with the event sourcing and configuration jars it needs, for tests that run Axon Framework 4's Axon
+     * Server clients. The Axon Server connector library and gRPC come from the parent class loader. The caller closes
+     * it.
+     *
+     * @return the Axon Framework 4 class loader with the Axon Server connector
+     * @throws MalformedURLException if the jars' paths cannot be turned into URLs
+     */
+    public static URLClassLoader newAf4AxonServerClassLoader() throws MalformedURLException {
+        Path[] jars = {AF4_MESSAGING_JAR, AF4_MODELLING_JAR, AF4_EVENTSOURCING_JAR, AF4_CONFIGURATION_JAR,
+                AF4_AXON_SERVER_CONNECTOR_JAR};
+        URL[] urls = new URL[jars.length];
+        for (int i = 0; i < jars.length; i++) {
+            Assertions.assertThat(jars[i]).isRegularFile();
+            urls[i] = jars[i].toUri().toURL();
+        }
+        return new AxonFramework4ClassLoader(urls);
     }
 
     /**
@@ -152,6 +178,22 @@ public final class Af4ClassLoaderSupport {
                 }
                 return loadedClass;
             }
+        }
+
+        /**
+         * Finds Axon Framework 4's resources first, as its classes, so that a library reading the bytecode of an Axon
+         * Framework 4 class, such as JobRunr analyzing a job lambda, reads that class rather than the Axon Framework 5
+         * class of the same name.
+         */
+        @Override
+        public URL getResource(String name) {
+            if (name.startsWith("org/axonframework/")) {
+                URL resource = findResource(name);
+                if (resource != null) {
+                    return resource;
+                }
+            }
+            return super.getResource(name);
         }
     }
 }

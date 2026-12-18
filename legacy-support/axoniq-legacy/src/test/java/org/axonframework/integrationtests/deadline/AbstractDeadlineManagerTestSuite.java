@@ -8,6 +8,7 @@
 
 package org.axonframework.integrationtests.deadline;
 
+import io.axoniq.framework.axonserver.connector.configuration.AxonServerConfigurationEnhancer;
 import org.axonframework.common.Registration;
 import org.axonframework.common.configuration.AxonConfiguration;
 import org.axonframework.deadline.AbstractDeadlineManager;
@@ -528,7 +529,10 @@ public abstract class AbstractDeadlineManagerTestSuite {
                     .messaging(messaging -> messaging.registerCommandHandlerInterceptor(
                             config -> this::recordCommitPhasesOfScheduleCommands
                     ))
+                    // The Axon Server connector is on this module's test class path, for the Axon Server event
+                    // scheduler tests; this suite runs without Axon Server
                     .componentRegistry(registry -> registry
+                            .disableEnhancer(AxonServerConfigurationEnhancer.class)
                             .registerComponent(
                                     DeadlineManager.class,
                                     config -> buildDeadlineManager(config.getComponent(ScopeAwareProvider.class),

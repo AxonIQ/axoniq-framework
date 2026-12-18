@@ -76,13 +76,45 @@ Without Spring, create the `QuartzDeadlineManager` before calling `scheduler.sta
 A deadline that fires before the manager exists fails without a retry, and Quartz deletes it, as in Axon Framework 4.
 * *JobRunr cannot cancel all deadlines within a scope.* `JobRunrDeadlineManager.cancelAllWithinScope` throws an
 `UnsupportedOperationException`, as it did in Axon Framework 4. Cancel JobRunr deadlines by their schedule identifier instead.
-* *db-scheduler drops the scheduled events of Axon Framework 4.* Axon Framework 4's db-scheduler auto-configuration
-also registered the event scheduler's `AxonScheduledEvent` task, which `axoniq-legacy` does not provide yet.
-On a db-scheduler table shared with Axon Framework 4 nodes, db-scheduler deletes all executions of a task no node
-knows, once the first one has been unresolved for `deleteUnresolvedAfter` (14 days by default).
-To keep your scheduled events, either let them fire before the last Axon Framework 4 node stops, or set a large
-finite `deleteUnresolvedAfter` on the scheduler, such as `Duration.ofDays(36500)`.
-They then wait, unfired, until `axoniq-legacy` supports them.
+* *db-scheduler also holds the scheduled events of Axon Framework 4.* Axon Framework 4's db-scheduler
+auto-configuration also registered the event scheduler's `AxonScheduledEvent` task.
+db-scheduler deletes all executions of a task no node knows, once the first one has been unresolved for
+`deleteUnresolvedAfter` (14 days by default).
++
+With `axoniq-legacy`, Spring Boot registers this task as well, as the `eventDataTask` bean, whichever event scheduler
+your application uses.
+The events fire through your application's `DbSchedulerEventScheduler` bean.
+If your application's `EventScheduler` is another one, db-scheduler retries the events every five minutes, without
+firing them, until you define a `DbSchedulerEventScheduler` bean.
++
+Without Spring Boot, create your `Scheduler` with the event task next to the deadline task.
+Use `DbSchedulerEventScheduler.binaryTask` when your Axon Framework 4 event scheduler used the default binary task
+data, and `humanReadableTask` when it was built with `useBinaryPojo(false)`.
+In that case, build the new event scheduler with `useBinaryPojo(false)` as well.
+The task needs the event scheduler, and the event scheduler needs the `Scheduler`.
+A `DbSchedulerEventSchedulerSupplier` breaks this cycle: set the event scheduler on it once you have built it.
++
+[source,java]
+----
+DbSchedulerDeadlineManagerSupplier deadlineManagerSupplier = new DbSchedulerDeadlineManagerSupplier();
+DbSchedulerEventSchedulerSupplier eventSchedulerSupplier = new DbSchedulerEventSchedulerSupplier();
+Scheduler scheduler = Scheduler.create(dataSource,
+                                       DbSchedulerDeadlineManager.binaryTask(deadlineManagerSupplier),
+                                       DbSchedulerEventScheduler.binaryTask(eventSchedulerSupplier))
+                               .build();
+
+DbSchedulerEventScheduler eventScheduler =
+        DbSchedulerEventScheduler.builder()
+                                 .scheduler(scheduler)
+                                 // the counterpart of the serializer your Axon Framework 4 event scheduler used
+                                 .converter(new JacksonConverter())
+                                 .eventSink(configuration.getComponent(EventSink.class))
+                                 .unitOfWorkFactory(configuration.getComponent(UnitOfWorkFactory.class))
+                                 .build();
+eventSchedulerSupplier.set(eventScheduler);
+----
++
+Until the supplier holds an event scheduler, db-scheduler retries the events every five minutes, without firing them.
 
 [#saga-deadlines]
 == Saga deadlines

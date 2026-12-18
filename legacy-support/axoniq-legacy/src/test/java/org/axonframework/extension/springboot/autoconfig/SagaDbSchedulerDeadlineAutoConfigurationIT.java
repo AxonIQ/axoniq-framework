@@ -31,8 +31,10 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.EnableMBeanExport;
+import org.springframework.context.annotation.Import;
 import org.springframework.jmx.support.RegistrationPolicy;
 import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.context.TestPropertySource;
 
 import java.time.Duration;
 import java.util.List;
@@ -58,6 +60,7 @@ import static org.axonframework.common.util.DbSchedulerTestUtil.reCreateTable;
         classes = {SagaDbSchedulerDeadlineAutoConfigurationIT.TestContext.class, ReminderSaga.class},
         webEnvironment = SpringBootTest.WebEnvironment.NONE
 )
+@TestPropertySource(properties = "axon.axonserver.enabled=false")
 class SagaDbSchedulerDeadlineAutoConfigurationIT {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
@@ -84,6 +87,7 @@ class SagaDbSchedulerDeadlineAutoConfigurationIT {
 
     @ContextConfiguration
     @EnableAutoConfiguration(exclude = {HibernateJpaAutoConfiguration.class, DataSourceAutoConfiguration.class})
+    @Import(WithoutAxonServer.class)
     @EnableMBeanExport(registration = RegistrationPolicy.IGNORE_EXISTING)
     static class TestContext {
 

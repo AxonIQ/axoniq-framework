@@ -8,11 +8,12 @@
 
 package io.axoniq.framework.messaging.deadletter;
 
-import org.jspecify.annotations.Nullable;
 import org.axonframework.common.FutureUtils;
 import org.axonframework.common.StringUtils;
+import org.axonframework.common.infra.ComponentDescriptor;
 import org.axonframework.messaging.core.Message;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -380,6 +381,14 @@ public class InMemorySequencedDeadLetterQueue<M extends Message> implements Sequ
             logger.info("Cleared out all dead letters for sequence [{}].", sequenceId);
         });
         return FutureUtils.emptyCompletedFuture();
+    }
+
+    @Override
+    public void describeTo(ComponentDescriptor descriptor) {
+        descriptor.describeProperty("maxSequences", maxSequences);
+        descriptor.describeProperty("maxSequenceSize", maxSequenceSize);
+        descriptor.describeProperty("deadLetters", deadLetters);
+        descriptor.describeProperty("takenSequences", takenSequences);
     }
 
     /**

@@ -10,15 +10,15 @@ The workflow engine currently couples durable workflow restoration to event-proc
 current up to a segment's stored token. Events after that token can start, complete, or otherwise change a workflow
 before the segment reaches the head of the stream.
 
-Starting a restored workflow body before that catch-up completes is unsafe. It can execute a workflow whose later event
-is already present in the backlog and terminal. `WorkflowReplayPreparedStateTest` demonstrates this case.
+Holding workflow bodies until a segment catches up makes a quiet segment hang. A segment notices catch-up only when it
+handles one of its own events at or past the startup head, and its backlog may hold only events of other segments.
 
 ## Decision
 
 The library deletes `WorkflowEngineReplaySupport` and replaces it with the smaller internal
 `WorkflowEngineCatchUpSupport`. The replacement retains only per-segment token catch-up state, with no replay-status
 listener, processor-token scanning, or checkpoint responsibility. A segment restores durable workflow state when claimed
-and starts workflow bodies only after that segment has processed its startup backlog.
+and starts workflow bodies at once, also while it still processes its startup backlog.
 
 ```mermaid
 flowchart LR
@@ -26,23 +26,22 @@ flowchart LR
     B --> C[Capture stream head token]
     C --> D[Segment claimed]
     D --> E[Restore durable workflow state]
-    E --> F{Segment caught up\nto startup head?}
-    F -- no --> G[Process backlog events]
-    G --> F
-    F -- yes --> H[Start restored and newly-created\nworkflow bodies]
+    E --> F[Start restored workflow bodies]
+    F --> G[Process backlog events]
 ```
 
-At startup the engine captures the stream head once. Each event delivery supplies the owning segment's token; when that
-token covers the captured head, the engine atomically starts that segment's pending workflow bodies. The gate must track
-progress per segment. It must not treat an empty in-memory execution repository as proof that a segment is caught up:
-the backlog can still contain a start event followed by a terminal event.
+This is safe without a gate. Restore reads the store head, so a workflow that is terminal in the backlog is not
+restored; `WorkflowReplayPreparedStateTest` demonstrates this case. A backlog start event for a used workflow id is
+rejected by the `ORIGIN`-anchored first append before the body runs ([ADR-015](./015-dcb-append-conditions.md)). A
+running workflow now also receives its own older events, so status listeners are notified only on a status change.
+
+Per-segment catch-up state remains for event routing: until a segment's token covers the startup head, each event goes
+to every workflow the segment owns, because the wait index may miss a wait.
 
 ### Concurrency and ordering
 
 The startup head is captured before processor delivery starts. A segment claim restores its workflows before that
-segment begins event delivery. The claim path and the delivery path can both observe that a segment is caught up, so the
-transition to the caught-up state must be an atomic add. Only the caller that performs that transition starts pending
-workflow bodies. This prevents duplicate body starts when claim completion races the first delivered event.
+segment begins event delivery. Only the claim path starts restored bodies, so a body never starts twice.
 
 Segment release removes its caught-up state. A later claim therefore repeats restoration and token-based catch-up for
 the new owner.

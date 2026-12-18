@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -47,6 +48,23 @@ class WorkflowExecutionCheckpointingSupportTest {
         support.runTask(taskQueue.tasks.remove(), mock(WorkflowExecution.class));
 
         assertThat(callbacks).hasValue(2);
+        assertThat(support.hasUnsafeCheckpointWork()).isFalse();
+    }
+
+    @Test
+    void staysUnsafeWhileATaskIsTakenFromTheQueueButNotRunYet() {
+        // given
+        var taskQueue = new InlineExecutionTaskQueue();
+        var support = new WorkflowExecutionCheckpointingSupport(taskQueue, CheckpointWorkStateListener.NO_OP);
+        support.appendTask(ignored -> {
+        });
+
+        // when
+        var taken = taskQueue.tasks.remove();
+
+        // then
+        assertThat(support.hasUnsafeCheckpointWork()).isTrue();
+        support.runTask(taken, mock(WorkflowExecution.class));
         assertThat(support.hasUnsafeCheckpointWork()).isFalse();
     }
 
@@ -197,11 +215,34 @@ class WorkflowExecutionCheckpointingSupportTest {
     class QueueLockContention {
 
         @Test
-        void safetyChecksOnVirtualThreadsCompleteWhenTheWorkflowThreadIsNextInLineForTheQueueLock() throws Exception {
-            // Threads of other workflows check this execution's checkpoint safety, as a crossed latch does.
-            completesWhenTheWorkflowThreadIsNextInLineForTheQueueLock(
-                    WorkflowExecutionCheckpointingSupport::hasUnsafeCheckpointWork
+        void safetyChecksAnswerWhileTheQueueLockIsHeld() throws Exception {
+            // given
+            // The queue type SimpleWorkflowExecution uses: every read and write takes the queue's lock.
+            var tasks = new ArrayBlockingQueue<Consumer<WorkflowExecution>>(1000);
+            var support = new WorkflowExecutionCheckpointingSupport(
+                    new InlineExecutionTaskQueue(tasks), CheckpointWorkStateListener.NO_OP
             );
+            support.appendTask(ignored -> {
+            });
+            var queueLockHeld = new CountDownLatch(1);
+            var releaseQueueLock = new CountDownLatch(1);
+            Thread.ofPlatform().daemon().start(() -> tasks.forEach(task -> {
+                queueLockHeld.countDown();
+                try {
+                    releaseQueueLock.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }));
+            assertThat(queueLockHeld.await(5, TimeUnit.SECONDS)).isTrue();
+
+            // when
+            var answer = CompletableFuture.supplyAsync(support::hasUnsafeCheckpointWork);
+
+            // then
+            // The answer comes from the reported state, so it does not wait for the queue lock.
+            assertThat(answer.get(5, TimeUnit.SECONDS)).isTrue();
+            releaseQueueLock.countDown();
         }
 
         @Test

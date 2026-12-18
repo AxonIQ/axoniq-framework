@@ -143,7 +143,10 @@ public class ExecuteDelegate extends AbstractStepExecutor implements ExecutePrim
 
         var step = workflowExecution.state().getStep(stepName);
         if (step.status() == StepStatus.STARTED || step.status() == StepStatus.RETRY_STARTED) {
-            var actualStartTime = step.timestamp();
+            // An attempt this execution just started is timed from now, so the time its STARTED event took to come back
+            // through the event processor does not count. An attempt started before a restart or by another node keeps
+            // its recorded start.
+            var actualStartTime = ownStartedSteps.contains(stepName) ? clock.instant() : step.timestamp();
             var timeoutDeadline = actualStartTime.plus(timeout);
             var remainingTimeout = Duration.between(clock.instant(), timeoutDeadline);
 
@@ -294,8 +297,9 @@ public class ExecuteDelegate extends AbstractStepExecutor implements ExecutePrim
      * @param publish  publishes this execution's start record for the attempt
      * @param expected the step status the start record evolves the step into
      * @return {@code true} when the store accepted this execution's append, so this execution owns the attempt and may
-     * run its action. {@code false} when the append was rejected, when the step reached the expected status before this
-     * execution's append ran, or when the wait was interrupted (the interrupt flag is restored)
+     * run its action. {@code false} when the append was rejected, or when the step reached the expected status before
+     * this execution's append ran
+     * @throws StepInterruptedException if the wait is interrupted, with the interrupt flag restored
      */
     private boolean tryStartStep(String stepName, Supplier<CompletableFuture<Void>> publish, StepStatus expected) {
         var ownStarted = new AtomicReference<CompletableFuture<Void>>();
@@ -304,7 +308,7 @@ public class ExecuteDelegate extends AbstractStepExecutor implements ExecutePrim
             workflowExecution.awaitStateChange(WorkflowStateUtils.stepStatus(stepName, expected));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return false;
+            throw new StepInterruptedException("Interrupted while awaiting step '" + stepName + "'", e);
         }
         var ownAppend = ownStarted.get();
         if (ownAppend == null) {

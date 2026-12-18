@@ -70,7 +70,9 @@ public class RecordingSnapshotResolvingEventStorageEngine extends RecordingEvent
                                         .orTimeout(5, TimeUnit.SECONDS)
                                         .join();
             if (snapshot != null) {
-                return MessageStream.<EventMessage>just(new SnapshotEventMessage(snapshot)).concatWith(sourced);
+                return MessageStream.<EventMessage>just(
+                        new SnapshotEventMessage(snapshotStrategy.qualifiedName(), snapshot)
+                ).concatWith(sourced);
             }
         }
         return sourced;

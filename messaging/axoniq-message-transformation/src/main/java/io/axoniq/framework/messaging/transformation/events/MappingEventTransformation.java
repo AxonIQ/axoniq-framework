@@ -9,6 +9,7 @@
 package io.axoniq.framework.messaging.transformation.events;
 
 import io.axoniq.framework.messaging.transformation.ChainConfigurationException;
+import io.axoniq.framework.messaging.transformation.DeclaredInputType;
 import io.axoniq.framework.messaging.transformation.FromMatcher;
 import io.axoniq.framework.messaging.transformation.TransformationContext;
 import org.axonframework.common.TypeReference;
@@ -72,7 +73,7 @@ final class MappingEventTransformation<T, U> implements EventTransformation {
     @Override
     public MessageStream<EventMessage> transform(EventMessage message, TransformationContext context) {
         requireNonNull(context, "context may not be null");
-        T typedPayload = inputType.resolvePayload(message, context);
+        T typedPayload = EventTransformationUtils.resolvePayload(inputType, message, context);
         U mappedPayload = mapper.apply(typedPayload, context.processingContext());
         verifyOutputIdentity(mappedPayload, message, context);
         EventMessage output = new GenericEventMessage(

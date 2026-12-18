@@ -9,6 +9,7 @@
 package workflows.configuration;
 
 import io.axoniq.framework.workflow.configuration.WorkflowConfigurer;
+import io.axoniq.framework.workflow.configuration.WorkflowHibernationConfiguration;
 import io.axoniq.framework.workflow.configuration.WorkflowModule;
 import io.axoniq.framework.workflow.dsl.api.EventConditions;
 import io.axoniq.framework.workflow.dsl.api.WorkflowStatus;
@@ -16,11 +17,14 @@ import io.axoniq.framework.workflow.dsl.simple.SimpleWorkflowContext;
 import io.axoniq.framework.workflow.dsl.simple.SimpleWorkflowContextFactory;
 import io.axoniq.framework.workflow.runtime.execution.PayloadPropertyWorkflowIdProvider;
 import org.axonframework.common.configuration.Configuration;
+import org.axonframework.eventsourcing.snapshot.api.SnapshotPolicy;
 import org.axonframework.messaging.core.correlation.MessageOriginProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
 import java.util.HashMap;
+import java.util.concurrent.Executors;
 
 import static io.axoniq.framework.workflow.dsl.api.EventAssociationsUtils.equalsTo;
 import static io.axoniq.framework.workflow.dsl.api.EventAssociationsUtils.payloadProperty;
@@ -178,6 +182,48 @@ public class ConfigurationExamples {
                       .definition(d -> d.autodetected(c -> new OrderFulfillmentWorkflow()))
                       .processorConfiguration(processor -> processor.initialSegmentCount(8));
         // end::processor-settings[]
+    }
+
+    public void snapshots() {
+        // tag::snapshots[]
+        WorkflowConfigurer.create()
+                          .snapshots(snapshots -> snapshots
+                                  .enabled(true)
+                                  .runningWorkflows(SnapshotPolicy.afterEvents(500))   // <1>
+                                  .workflowState(SnapshotPolicy.afterEvents(200))      // <2>
+                                  .waitAssociations(SnapshotPolicy.afterEvents(500))); // <3>
+        // end::snapshots[]
+    }
+
+    public void performanceTuning() {
+        // tag::performance-tuning[]
+        WorkflowModule.configure("order-workflows", SimpleWorkflowContext.class)
+                      .definition(d -> d.autodetected(c -> new OrderFulfillmentWorkflow()))
+                      .processorConfiguration(processor -> processor
+                              .initialSegmentCount(32)
+                              .workerExecutor(() -> Executors.newScheduledThreadPool(32))
+                              .batchSize(100))
+                      .checkpointInterval(1000);
+        // end::performance-tuning[]
+    }
+
+    public void hibernation() {
+        // tag::hibernation[]
+        WorkflowModule.configure("order-workflows", SimpleWorkflowContext.class)
+                      .definition(d -> d.autodetected(c -> new OrderFulfillmentWorkflow()))
+                      .withHibernation();
+        // end::hibernation[]
+    }
+
+    public void hibernationInterval() {
+        // tag::hibernation-interval[]
+        WorkflowModule.configure("order-workflows", SimpleWorkflowContext.class)
+                      .definition(d -> d.autodetected(c -> new OrderFulfillmentWorkflow()))
+                      .withHibernation(WorkflowHibernationConfiguration.builder()
+                                                                       .idleScanInterval(Duration.ofSeconds(10))
+                                                                       .awakenRetryInterval(Duration.ofSeconds(5))
+                                                                       .build());
+        // end::hibernation-interval[]
     }
 
     public void correlationBuiltIn(WorkflowConfigurer configurer) {

@@ -12,7 +12,6 @@ import io.axoniq.framework.workflow.history.api.WorkflowHistory;
 import io.axoniq.framework.workflow.history.api.WorkflowHistoryRepository;
 import io.axoniq.framework.workflow.query.api.WorkflowStateQuery;
 import io.axoniq.framework.workflow.query.utils.WorkflowStateQueryMatcher;
-import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowExecution;
 import io.axoniq.framework.workflow.runtime.api.manager.NonUniqueWorkflowInstanceMatchException;
 import io.axoniq.framework.workflow.runtime.api.manager.WorkflowInstance;
 import io.axoniq.framework.workflow.runtime.api.manager.WorkflowInstances;
@@ -164,11 +163,28 @@ public class SimpleWorkflowManager implements WorkflowManager {
                                 .executeWithResult(context -> workflowStore.findWorkflow(workflowId, context));
     }
 
+    /**
+     * Resolves the live workflows matching a query: the executions in memory, plus the workflows registered for
+     * cancellation that are not in memory, sourced from the {@link WorkflowStore}. A workflow that runs on another
+     * segment is not registered here, so it never matches.
+     */
     private CompletableFuture<List<WorkflowState>> matchingLive(WorkflowStateQuery query) {
-        return executionRepository.findAll(query)
-                                  .thenApply(executions -> executions.stream()
-                                                                     .map(WorkflowExecution::state)
-                                                                     .toList());
+        // TODO #872 - Source only the workflows the query can match, instead of every workflow that is not in memory.
+        return executionRepository.findAll(query).thenCompose(executions -> {
+            var byId = new LinkedHashMap<String, WorkflowState>();
+            executions.forEach(execution -> byId.putIfAbsent(execution.state().workflowId(), execution.state()));
+            var notInMemory = cancellationService.registeredWorkflowIds()
+                                                 .stream()
+                                                 .filter(workflowId -> executionRepository.findById(workflowId)
+                                                                                          .isEmpty())
+                                                 .toList();
+            return sourceAll(notInMemory).thenApply(sourced -> {
+                sourced.stream()
+                       .filter(state -> WorkflowStateQueryMatcher.matches(query, state))
+                       .forEach(state -> byId.putIfAbsent(state.workflowId(), state));
+                return List.copyOf(byId.values());
+            });
+        });
     }
 
     private CompletableFuture<Optional<WorkflowState>> singleMatch(WorkflowStateQuery query) {

@@ -9,12 +9,12 @@
 package org.axonframework.deadline.dbscheduler;
 
 import com.thoughtworks.xstream.XStream;
+import org.axonframework.common.util.AxonFramework4;
+import org.axonframework.common.util.AxonFramework4.Flavor;
+import org.axonframework.common.util.AxonFramework4.Payloads.CompatPayload;
 import org.axonframework.conversion.Converter;
 import org.axonframework.conversion.xstream.XStreamConverter;
-import org.axonframework.deadline.AxonFramework4;
-import org.axonframework.deadline.AxonFramework4.CompatScope;
-import org.axonframework.deadline.AxonFramework4.Flavor;
-import org.axonframework.deadline.AxonFramework4.Payloads.CompatPayload;
+import org.axonframework.deadline.AxonFramework4Deadlines.CompatScope;
 import org.axonframework.deadline.DeadlineMessage;
 import org.axonframework.deadline.GenericDeadlineMessage;
 import org.axonframework.deadline.StoredDeadlineConverter;
@@ -34,6 +34,8 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.axonframework.deadline.AxonFramework4Deadlines.aggregateScope;
+import static org.axonframework.deadline.AxonFramework4Deadlines.deadlineMessage;
 
 /**
  * Test class validating that the {@link DbSchedulerDeadlineManager} and Axon Framework 4.13.2's own db-scheduler
@@ -62,7 +64,7 @@ class DbSchedulerHumanReadableDeadlineDetailsAf4CompatibilityTest {
     }
 
     @ParameterizedTest
-    @MethodSource("org.axonframework.deadline.AxonFramework4#flavorsAndScopes")
+    @MethodSource("org.axonframework.deadline.AxonFramework4Deadlines#flavorsAndScopes")
     void detailsOfAxonFramework4AreReadByAxonFramework5(Flavor flavor, CompatScope scope) {
         // given
         Map<String, Object> metadata =
@@ -70,7 +72,7 @@ class DbSchedulerHumanReadableDeadlineDetailsAf4CompatibilityTest {
                        "nested", new LinkedHashMap<>(Map.of("key", "value")));
         Object af4Details = axonFramework4.callStatic(
                 DETAILS, "serialized", DEADLINE_NAME, scope.axonFramework4(axonFramework4),
-                axonFramework4.deadlineMessage(DEADLINE_NAME, PAYLOAD, metadata),
+                deadlineMessage(axonFramework4, DEADLINE_NAME, PAYLOAD, metadata),
                 flavor.axonFramework4Serializer(axonFramework4)
         );
         StoredDeadlineConverter converter = new StoredDeadlineConverter(flavor.axonFramework5Converter());
@@ -92,12 +94,12 @@ class DbSchedulerHumanReadableDeadlineDetailsAf4CompatibilityTest {
     }
 
     @ParameterizedTest
-    @MethodSource("org.axonframework.deadline.AxonFramework4#flavorsAndRawPayloads")
+    @MethodSource("org.axonframework.common.util.AxonFramework4#flavorsAndRawPayloads")
     void detailsOfAxonFramework4WithAStringOrBytesPayloadAreReadByAxonFramework5(Flavor flavor, Object payload) {
         // given
         Object af4Details = axonFramework4.callStatic(
                 DETAILS, "serialized", DEADLINE_NAME, CompatScope.SAGA.axonFramework4(axonFramework4),
-                axonFramework4.deadlineMessage(DEADLINE_NAME, payload, Map.of()),
+                deadlineMessage(axonFramework4, DEADLINE_NAME, payload, Map.of()),
                 flavor.axonFramework4Serializer(axonFramework4)
         );
         StoredDeadlineConverter converter = new StoredDeadlineConverter(flavor.axonFramework5Converter());
@@ -125,7 +127,7 @@ class DbSchedulerHumanReadableDeadlineDetailsAf4CompatibilityTest {
         af5XStream.alias("compatPayload", CompatPayload.class);
         Object af4Details = axonFramework4.callStatic(
                 DETAILS, "serialized", DEADLINE_NAME, CompatScope.SAGA.axonFramework4(axonFramework4),
-                axonFramework4.deadlineMessage(DEADLINE_NAME, PAYLOAD, Map.of()),
+                deadlineMessage(axonFramework4, DEADLINE_NAME, PAYLOAD, Map.of()),
                 axonFramework4.xStreamSerializer(af4XStream)
         );
         StoredDeadlineConverter converter = new StoredDeadlineConverter(new XStreamConverter(af5XStream));
@@ -140,7 +142,7 @@ class DbSchedulerHumanReadableDeadlineDetailsAf4CompatibilityTest {
     }
 
     @ParameterizedTest
-    @MethodSource("org.axonframework.deadline.AxonFramework4#flavorsAndScopes")
+    @MethodSource("org.axonframework.deadline.AxonFramework4Deadlines#flavorsAndScopes")
     void detailsOfAxonFramework5AreReadByAxonFramework4(Flavor flavor, CompatScope scope) {
         // given
         DeadlineMessage message = new GenericDeadlineMessage(
@@ -169,7 +171,7 @@ class DbSchedulerHumanReadableDeadlineDetailsAf4CompatibilityTest {
     }
 
     @ParameterizedTest
-    @MethodSource("org.axonframework.deadline.AxonFramework4#flavorsAndRawPayloads")
+    @MethodSource("org.axonframework.common.util.AxonFramework4#flavorsAndRawPayloads")
     void detailsOfAxonFramework5WithAStringOrBytesPayloadAreReadByAxonFramework4(Flavor flavor, Object payload) {
         // given
         DeadlineMessage message = new GenericDeadlineMessage(
@@ -225,7 +227,7 @@ class DbSchedulerHumanReadableDeadlineDetailsAf4CompatibilityTest {
         Map<ScopeDescriptor, Object> scopes = Map.of(
                 new SagaScopeDescriptor("MySaga", "sagaId"), CompatScope.SAGA.axonFramework4(axonFramework4),
                 new AggregateScopeDescriptor("MyAggregate", identifier),
-                axonFramework4.aggregateScope("MyAggregate", identifier)
+                aggregateScope(axonFramework4, "MyAggregate", identifier)
         );
 
         // when / then

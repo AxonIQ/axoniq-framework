@@ -8,6 +8,7 @@
 
 package org.axonframework.deadline;
 
+import io.axoniq.framework.axonserver.connector.configuration.AxonServerConfigurationEnhancer;
 import org.axonframework.common.FutureUtils;
 import org.axonframework.common.configuration.AxonConfiguration;
 import org.axonframework.common.configuration.ComponentBuilder;
@@ -218,9 +219,12 @@ class SagaDeadlineSchedulingTest {
     }
 
     private void startWith(ComponentBuilder<EventHandlingComponent> sagaComponent) {
+        // The Axon Server connector is on this module's test class path, for the Axon Server event scheduler tests;
+        // these tests run without Axon Server
         configuration = MessagingConfigurer
                 .create()
-                .componentRegistry(cr -> cr.registerComponent(SagaStore.class, c -> sagaStore)
+                .componentRegistry(cr -> cr.disableEnhancer(AxonServerConfigurationEnhancer.class)
+                                           .registerComponent(SagaStore.class, c -> sagaStore)
                                            .registerComponent(DeadlineManager.class, c -> deadlineManager))
                 .eventProcessing(processing -> processing.subscribing(
                         subscribing -> subscribing.defaultProcessor(

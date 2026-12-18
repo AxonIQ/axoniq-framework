@@ -8,6 +8,7 @@
 
 package org.axonframework.config;
 
+import io.axoniq.framework.axonserver.connector.configuration.AxonServerConfigurationEnhancer;
 import org.axonframework.common.AxonConfigurationException;
 import org.axonframework.common.FutureUtils;
 import org.axonframework.common.configuration.AxonConfiguration;
@@ -121,7 +122,7 @@ class SagaConfigurerTest {
         void reportsWhenNoSagaStoreIsConfigured() {
             // given
             SagaConfigurer<OrderSaga> sagaConfigurer = SagaConfigurer.forType(OrderSaga.class);
-            MessagingConfigurer configurer = MessagingConfigurer.create()
+            MessagingConfigurer configurer = messagingConfigurer()
                                                                   .eventProcessing(processing -> processing.subscribing(
                                                                           subscribing -> subscribing.defaultProcessor(
                                                                                   "sagas",
@@ -148,7 +149,7 @@ class SagaConfigurerTest {
         void oneProcessorCarriesTwoSagas() {
             // given
             InMemorySagaStore sagaStore = new InMemorySagaStore();
-            configuration = MessagingConfigurer.create()
+            configuration = messagingConfigurer()
                                                .componentRegistry(
                                                        registry -> registry.registerComponent(
                                                                SagaStore.class,
@@ -186,7 +187,7 @@ class SagaConfigurerTest {
             // given
             InMemorySagaStore sagaStore = new InMemorySagaStore();
             List<Throwable> handled = new CopyOnWriteArrayList<>();
-            configuration = MessagingConfigurer.create()
+            configuration = messagingConfigurer()
                                                .componentRegistry(
                                                        registry -> registry.registerComponent(
                                                                SagaStore.class,
@@ -364,7 +365,7 @@ class SagaConfigurerTest {
             // given
             SagaConfigurer<OrderSaga> sagaConfigurer = SagaConfigurer.forType(OrderSaga.class);
             InMemorySagaStore sagaStore = new InMemorySagaStore();
-            configuration = MessagingConfigurer.create()
+            configuration = messagingConfigurer()
                                                .componentRegistry(
                                                        registry -> registry.registerComponent(
                                                                SagaStore.class,
@@ -375,7 +376,7 @@ class SagaConfigurerTest {
 
             // when
             AbstractSagaManager<OrderSaga> first = sagaConfigurer.build(configuration);
-            AbstractSagaManager<OrderSaga> second = sagaConfigurer.build(MessagingConfigurer.create().build());
+            AbstractSagaManager<OrderSaga> second = sagaConfigurer.build(messagingConfigurer().build());
 
             // then
             assertThat(second).isSameAs(first);
@@ -412,7 +413,7 @@ class SagaConfigurerTest {
     }
 
     private <T> void startWith(SagaConfigurer<T> sagaConfigurer, SagaStore<?> sagaStore) {
-        configuration = MessagingConfigurer.create()
+        configuration = messagingConfigurer()
                                            .componentRegistry(
                                                    registry -> registry.registerComponent(
                                                            SagaStore.class,
@@ -429,7 +430,7 @@ class SagaConfigurerTest {
     }
 
     private <T> void startWith(SagaConfigurer<T> sagaConfigurer) {
-        configuration = MessagingConfigurer.create()
+        configuration = messagingConfigurer()
                                            .eventProcessing(processing -> processing.subscribing(
                                                    subscribing -> subscribing.defaultProcessor(
                                                            "sagas",
@@ -567,5 +568,14 @@ class SagaConfigurerTest {
         public void on(OrderPlaced event) {
             // Starting the saga is the behavior under test.
         }
+    }
+
+    /**
+     * Creates a configurer without the Axon Server connector's enhancer, which this module's test class path holds
+     * for the Axon Server event scheduler: these tests run without Axon Server.
+     */
+    private static MessagingConfigurer messagingConfigurer() {
+        return MessagingConfigurer.create()
+                                  .componentRegistry(cr -> cr.disableEnhancer(AxonServerConfigurationEnhancer.class));
     }
 }

@@ -28,6 +28,8 @@ import org.axonframework.eventsourcing.eventstore.StreamSpliterator;
 import org.axonframework.eventsourcing.eventstore.TaggedEventMessage;
 import org.axonframework.eventsourcing.eventstore.TerminalEventMessage;
 import org.axonframework.eventsourcing.snapshot.api.Snapshot;
+import org.axonframework.eventsourcing.snapshot.api.SnapshotMatch;
+import org.axonframework.eventsourcing.snapshot.api.SnapshotQuery;
 import org.axonframework.eventsourcing.snapshot.store.SnapshotStore;
 import org.axonframework.messaging.core.Context;
 import org.axonframework.messaging.core.DelayedMessageStream;
@@ -97,23 +99,36 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
      * An optional snapshot can be contained in the first batch if read with {@link SourcingStrategy.Snapshot}.
      * If the snapshot is present, the events following it are from the position given by the snapshot.
      *
-     * @param snapshot the snapshot found, or {@code null} if none was available (or none was compatible
-     *                 with the requested maximum position)
+     * @param snapshot the snapshot found and the name it was found under, or {@code null} if none was available
+     *                 (or none was compatible with the requested maximum position)
      * @param events   the events returned as part of this batch, cannot be {@code null}, but may be empty
      * @param highestGlobalIndex the highest global index observed in this batch
      */
-    private record Batch(@Nullable Snapshot snapshot, List<FinalizedEvent> events, long highestGlobalIndex) {}
+    private record Batch(@Nullable SnapshotMatch snapshot, List<FinalizedEvent> events, long highestGlobalIndex) {}
 
     /**
      * The parameters needed to bind one criterion's {@link #FILTER_SUB_QUERY} instance, in the
      * order its {@code ?} place-holders appear: the criterion's tag key/value pairs, then its
-     * type array (if it restricts by type), then the distinct key/value pair count for {@code HAVING}.
+     * type array (if it restricts by type), then the distinct key/value pair count for {@code HAVING}
+     * (only if it {@link #requiresGrouping() requires grouping}). The page size, which is not part
+     * of this record, is bound last.
      *
      * @param tagParameters    the criterion's tag keys and values, alternating, cannot be {@code null}, may be empty
      * @param typeParameters   the criterion's type names, cannot be {@code null}, empty if the criterion does not restrict by type
      * @param distinctTagCount the number of distinct tags required to match: one per tag, plus one more if typeParameters is non-empty
      */
-    private record CriterionFilter(List<String> tagParameters, List<String> typeParameters, int distinctTagCount) {}
+    private record CriterionFilter(List<String> tagParameters, List<String> typeParameters, int distinctTagCount) {
+
+        /**
+         * Tells whether the criterion has more than one condition. Only then its {@link #FILTER_SUB_QUERY}
+         * instance contains {@link #FILTER_GROUPING}, and only then {@code distinctTagCount} is bound.
+         *
+         * @return {@code true} if the criterion's sub query groups, {@code false} otherwise
+         */
+        boolean requiresGrouping() {
+            return distinctTagCount > 1;
+        }
+    }
 
     private record TagFilter(CharSequence sql, List<CriterionFilter> criterionFilters) {
         boolean isEmpty() {
@@ -166,14 +181,18 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
     private static final String RESUME_AT_POSITION =
         """
         WITH snap AS (
-          SELECT NULL::int8 AS snapshot_position, (?::int8) - 1 AS sort_index,
+          SELECT NULL::int8 AS snapshot_position, (?::int8) - 1 AS sort_index, NULL::varchar AS qualified_name,
                  NULL::varchar AS version, NULL::bytea AS payload, NULL::timestamptz AS timestamp, NULL::json AS metadata
         ),
         """;
 
     /**
-     * CTE prefix resolving {@code snap} to the latest snapshot compatible with the given maximum
-     * position, or to a row with no snapshot data if none is found. Exposes the same column shape
+     * CTE prefix resolving {@code snap} to the snapshot found under the given queries that is
+     * compatible with the given maximum position, or to a row with no snapshot data if none is
+     * found. The first query, by rank, with a snapshot of an acceptable version wins, and of its
+     * acceptable snapshots the one with the highest position; its name is exposed as
+     * {@code qualified_name}. The queries are bound by {@link PostgresqlSnapshotStore#bindQueries}.
+     * Exposes the same column shape
      * as {@link #RESUME_AT_POSITION}, so both can be used interchangeably as a prefix to {@link
      * #EVENTS_READ_MULTIPLE}.
      * <p>
@@ -187,22 +206,26 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
      * <p>
      * Used for the initial page of a {@link SourcingStrategy.Snapshot} sourcing condition.
      *
-     * <li>Parameter 1 {@code String}: the qualified name of the entity
-     * <li>Parameter 2 {@code String}: the identifier of the entity
-     * <li>Parameter 3 {@code long}: the maximum snapshot position to accept (use {@code Long.MAX_VALUE} for no maximum)
+     * <li>Parameter 1 {@code int[]}: the rank of each query entry
+     * <li>Parameter 2 {@code String[]}: the qualified name of each query entry
+     * <li>Parameter 3 {@code String[]}: an acceptable version of each query entry, or {@code null} for any
+     * <li>Parameter 4 {@code String}: the identifier of the entity
+     * <li>Parameter 5 {@code long}: the maximum snapshot position to accept (use {@code Long.MAX_VALUE} for no maximum)
      */
     private static final String RESUME_AT_SNAPSHOT =
         """
         WITH snap AS (
           SELECT sn.global_index AS snapshot_position,
                  COALESCE(sn.global_index, 1) - 1 AS sort_index,
-                 sn.version, sn.payload, sn.timestamp, sn.metadata
+                 sn.qualified_name, sn.version, sn.payload, sn.timestamp, sn.metadata
             FROM (VALUES (1)) AS d (x)
             LEFT JOIN (
-              SELECT position_value AS global_index, version, payload, timestamp, metadata
-                FROM snapshots
-                WHERE qualified_name = ? AND identifier = ? AND position_value <= ?
-                ORDER BY position_value DESC
+              SELECT s.position_value AS global_index, s.qualified_name, s.version, s.payload, s.timestamp, s.metadata
+                FROM snapshots s
+                JOIN unnest(?::int4[], ?::varchar[], ?::varchar[]) AS c (rank, qualified_name, version)
+                  ON s.qualified_name = c.qualified_name AND (c.version IS NULL OR s.version = c.version)
+                WHERE s.identifier = ? AND s.position_value <= ?
+                ORDER BY c.rank, s.position_value DESC
                 LIMIT 1
             ) sn ON true
         ),
@@ -234,7 +257,7 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
     private static final String EVENTS_READ_MULTIPLE =
         """
         page AS (
-          SELECT s.sort_index AS global_index, s.timestamp, NULL::varchar AS identifier, NULL::varchar AS type, s.payload, s.metadata, s.version, s.snapshot_position, NULL::varchar AS type_version
+          SELECT s.sort_index AS global_index, s.timestamp, NULL::varchar AS identifier, s.qualified_name AS type, s.payload, s.metadata, s.version, s.snapshot_position, NULL::varchar AS type_version
             FROM snap s
           UNION ALL
           SELECT e.global_index, e.timestamp, e.identifier, e.type, e.payload, e.metadata, NULL AS version, NULL::int8 AS snapshot_position, e.type_version
@@ -254,18 +277,46 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
      * table.
      * <p>
      * The {@code condition} place-holder must be replaced with the criterion's tag and/or type
-     * condition - see {@link #buildTagFilter(Set)}.
+     * condition, and the {@code grouping} place-holder with {@link #FILTER_GROUPING} or nothing -
+     * see {@link #buildTagFilter(Set)}.
+     * <p>
+     * The {@code ORDER BY ... LIMIT} must stay inside this sub query. It lets a page read about one
+     * page of {@code tags} rows in index order and stop; with only the limit of the outer query,
+     * every page reads all matching {@code tags} rows after the start position. The result stays
+     * the same because of two invariants:
+     * <ul>
+     *     <li>Criteria combine with OR, and the first N rows of a union always lie within the union
+     *     of the first N rows of each part.
+     *     <li>A criterion with a single condition matches at most one {@code tags} row per event, so
+     *     it needs no grouping: the {@code tags} primary key guarantees that for a tag, and the
+     *     {@code tags_type_unique} index for the type - see {@link PostgresqlSchemaInitializer}.
+     *     Without that guarantee a page would return duplicate events.
+     * </ul>
      *
-     * <li>Parameter 1 {@code long}: the number of distinct key/value pairs that must match (one per
-     * tag, plus one more for the reserved type tag if the criterion also restricts by type)
+     * <li>Parameters: the criterion's tag/type bind parameters, see {@link #buildCriterionSql(EventCriterion)}
+     * <li>Parameter {@code int}: the criterion's distinct tag count, only with {@link #FILTER_GROUPING}
+     * <li>Final parameter {@code long}: maximum number of rows to query, the page size
      */
     private static final String FILTER_SUB_QUERY =
         """
-        SELECT t.global_index
+        (SELECT t.global_index
           FROM tags t
           WHERE t.global_index > (SELECT sort_index FROM snap)
             AND ({condition})
-          GROUP BY t.global_index
+          {grouping}
+          ORDER BY t.global_index
+          LIMIT ?)
+        """;
+
+    /**
+     * The grouping {@link #FILTER_SUB_QUERY} needs for a criterion with more than one condition.
+     *
+     * <li>Parameter 1 {@code int}: the number of distinct key/value pairs that must match (one per
+     * tag, plus one more for the reserved type tag if the criterion also restricts by type)
+     */
+    private static final String FILTER_GROUPING =
+        """
+        GROUP BY t.global_index
           HAVING COUNT(DISTINCT (t.key, t.value)) = ?
         """;
 
@@ -325,23 +376,31 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
         """;
 
     /**
-     * Locks one or more attribute hashes for a single criterion using only the fast, same-row
-     * check - no fallback. This is the first of up to two round trips - see {@link #lockCriterion}
-     * for why the fallback-aware statement ({@link #CONSISTENCY_TAGS_LOCK}) must always be a
-     * separate, later round trip rather than be embedded here.
+     * Locks the attribute hashes of a whole append in ascending order using only the fast, same-row
+     * check - no fallback. It runs once per append, see {@link #fastLock}. The fallback-aware
+     * statement ({@link #CONSISTENCY_TAGS_LOCK}) must always be a separate, later round trip rather
+     * than be embedded here - see its Javadoc for why.
      * <p>
-     * The {@code {values}} place-holder must be replaced with one {@code (?, ?)} group per
-     * attribute hash to lock.
+     * A hash that is not part of the append condition is upserted unconditionally. Locking every
+     * hash of the append here, in the same ascending order {@link PostgresqlFinalizer} uses, is
+     * what keeps concurrent appends and the finalizer from deadlocking on this table. Verified
+     * empirically against PostgreSQL 16: the rows are locked in {@code ORDER BY} order, and a
+     * conflicting row is locked even when the {@code DO UPDATE ... WHERE} is false. Every later
+     * statement of the append therefore only touches rows this statement already locked.
      *
-     * <li>Parameter group, repeated once per attribute hash: {@code int} the tag hash, {@code long} the temporary global index
-     * <li>Final parameter {@code long}: the marker position
+     * <li>Parameter 1 {@code long}: the temporary global index
+     * <li>Parameter 2 {@code int[]}: the tag hashes to lock
+     * <li>Parameter 3 {@code long}: the marker position
+     * <li>Parameter 4 {@code int[]}: the tag hashes of the append condition
      */
     private static final String CONSISTENCY_TAGS_FAST_LOCK =
         """
-        INSERT INTO consistency_tags (tag_hash, global_index) VALUES {values}
+        INSERT INTO consistency_tags (tag_hash, global_index)
+          SELECT tag_hash, ? FROM unnest(?) AS tag_hash ORDER BY tag_hash
           ON CONFLICT (tag_hash) DO UPDATE
             SET global_index = LEAST(consistency_tags.global_index, EXCLUDED.global_index)
-            WHERE consistency_tags.global_index < ? AND consistency_tags.global_index >= 0
+            WHERE (consistency_tags.global_index < ? AND consistency_tags.global_index >= 0)
+               OR consistency_tags.tag_hash <> ALL(?)
           RETURNING tag_hash
         """;
 
@@ -552,15 +611,33 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
      */
     public PostgresqlEventStorageEngine(DataSource dataSource, EventConverter converter,
                                         SchemaInitialization schemaInitialization) {
-        this(dataSource, converter, schemaInitialization, EntitlementManager.INSTANCE);
+        this(dataSource, converter, schemaInitialization, SnapshotWriterExecutorFactory.defaultFactory());
+    }
+
+    /**
+     * Constructs a new instance, writing snapshots with the executor service that the given {@code writerFactory}
+     * creates.
+     *
+     * @param dataSource           a data source to connect to PostgreSQL, cannot be {@code null}
+     * @param converter            an event converter for converting the payload to bytes, cannot be {@code null}
+     * @param schemaInitialization how to handle a missing or incomplete schema, cannot be {@code null}
+     * @param writerFactory        creates the executor service that writes the snapshots, cannot be {@code null}
+     * @throws NullPointerException     if any argument is {@code null}
+     * @throws IllegalArgumentException if the executor service runs a task on the thread that submits it
+     */
+    public PostgresqlEventStorageEngine(DataSource dataSource, EventConverter converter,
+                                        SchemaInitialization schemaInitialization,
+                                        SnapshotWriterExecutorFactory writerFactory) {
+        this(dataSource, converter, schemaInitialization, EntitlementManager.INSTANCE, writerFactory);
         EntitlementManager.INSTANCE.registerAddon(PostgresAxoniqAddon.class);
     }
 
     /**
      * Package-private constructor for testing, allowing injection of an alternative {@link EntitlementManager}.
-     * Production code must use {@link #PostgresqlEventStorageEngine(DataSource, EventConverter)} or
-     * {@link #PostgresqlEventStorageEngine(DataSource, EventConverter, SchemaInitialization)}, which use
-     * {@link EntitlementManager#INSTANCE} directly.
+     * Production code must use {@link #PostgresqlEventStorageEngine(DataSource, EventConverter)},
+     * {@link #PostgresqlEventStorageEngine(DataSource, EventConverter, SchemaInitialization)} or
+     * {@link #PostgresqlEventStorageEngine(DataSource, EventConverter, SchemaInitialization,
+     * SnapshotWriterExecutorFactory)}, which use {@link EntitlementManager#INSTANCE} directly.
      *
      * @param dataSource           a data source to connect to PostgreSQL, cannot be {@code null}
      * @param converter            an event converter for converting the payload to bytes, cannot be {@code null}
@@ -570,12 +647,31 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
     @Internal
     PostgresqlEventStorageEngine(DataSource dataSource, EventConverter converter,
                                  SchemaInitialization schemaInitialization, EntitlementManager entitlementManager) {
+        this(dataSource, converter, schemaInitialization, entitlementManager,
+             SnapshotWriterExecutorFactory.defaultFactory());
+    }
+
+    /**
+     * Package-private constructor for testing, allowing injection of an alternative {@link EntitlementManager} and
+     * of the factory for the executor service that writes snapshots.
+     *
+     * @param dataSource           a data source to connect to PostgreSQL, cannot be {@code null}
+     * @param converter            an event converter for converting the payload to bytes, cannot be {@code null}
+     * @param schemaInitialization how to handle a missing or incomplete schema, cannot be {@code null}
+     * @param entitlementManager   the entitlement manager to use, cannot be {@code null}
+     * @param writerFactory        creates the executor service that writes the snapshots, cannot be {@code null}
+     */
+    @Internal
+    PostgresqlEventStorageEngine(DataSource dataSource, EventConverter converter,
+                                 SchemaInitialization schemaInitialization, EntitlementManager entitlementManager,
+                                 SnapshotWriterExecutorFactory writerFactory) {
         this.dataSource = Objects.requireNonNull(dataSource, "dataSource");
         this.converter = Objects.requireNonNull(converter, "converter");
         this.schemaInitialization = Objects.requireNonNull(schemaInitialization, "schemaInitialization");
         this.entitlementManager = Objects.requireNonNull(entitlementManager, "entitlementManager");
         this.transactionalExecutorProvider = new JdbcTransactionalExecutorProvider(dataSource);
-        this.snapshotStore = new PostgresqlSnapshotStore(dataSource, converter, transactionalExecutorProvider);
+        this.snapshotStore = new PostgresqlSnapshotStore(dataSource, converter, transactionalExecutorProvider,
+                                                         writerFactory);
 
         try {
             PostgresqlSchemaInitializer.initialize(dataSource, schemaInitialization);
@@ -591,10 +687,11 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
     void close() {  // for testing purposes, to avoid junk exceptions
         eventMonitor.close();
         finalizer.close();
+        snapshotStore.close();
     }
 
     /*
-     * These two methods are the only ones backed by snapshotStore (PostgresqlSnapshotStore).
+     * These methods are the only ones backed by snapshotStore (PostgresqlSnapshotStore).
      * Sourcing with SourcingStrategy.Snapshot instead reads the snapshots table directly via
      * RESUME_AT_SNAPSHOT, as part of the same query as the tail events - see load(Set, int,
      * SourcingStrategy). That duplication is intentional: it is what makes the single-round-trip
@@ -602,6 +699,25 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
      * mean a separate round trip before the events could be read.
      */
 
+    /**
+     * {@inheritDoc}
+     * <p>
+     * The snapshot is written in the background, on a connection of its own, so this method does not wait for a
+     * connection and the {@code context} is not used.
+     * <p>
+     * Callers should not wait for the returned future, for example by chaining it into a phase of a unit of work. That
+     * would make the unit of work wait until the snapshot is written, which the background writing is there to avoid.
+     * A snapshot is a cache of state that is already committed, so there is nothing to wait for. Use the future to
+     * report a failure at most.
+     * <p>
+     * A snapshot with an unsupported position type is refused by this method. Anything else that goes wrong is
+     * reported through the returned future: it completes exceptionally when writing failed, or with a
+     * {@link java.util.concurrent.RejectedExecutionException} when too many snapshots are waiting to be written. A
+     * snapshot that was rejected or failed is not written, and a snapshot that was stored before is kept, as it is only
+     * replaced when the new one is written.
+     *
+     * @throws IllegalArgumentException if the position of the snapshot is not supported
+     */
     @Override
     public CompletableFuture<Void> store(QualifiedName qualifiedName, Object identifier, Snapshot snapshot,
                                          @Nullable ProcessingContext context) {
@@ -609,6 +725,17 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
     }
 
     @Override
+    public CompletableFuture<@Nullable SnapshotMatch> load(List<SnapshotQuery> queries, Object identifier,
+                                                           @Nullable ProcessingContext context) {
+        return snapshotStore.load(queries, identifier, context);
+    }
+
+    /*
+     * Temporary: Axon Framework keeps this single-name load as a deprecated abstract method until Axoniq Framework
+     * has migrated. It deliberately carries no @Override, so Axon Framework can remove the method first without
+     * breaking this class; remove it afterwards.
+     */
+    @Deprecated(since = "5.4.3", forRemoval = true)
     public CompletableFuture<@Nullable Snapshot> load(QualifiedName qualifiedName, Object identifier,
                                                       @Nullable ProcessingContext context) {
         return snapshotStore.load(qualifiedName, identifier, context);
@@ -686,6 +813,7 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
             PreparedStatement tagInsert = connection.prepareStatement(TAG_INSERT);
         ) {
             Set<Integer> batchLockedHashes = new HashSet<>();
+            Set<Integer> fastLockedHashes = null;
 
             for (TaggedEventMessage<?> tem : events) {
                 EventMessage message = tem.event();
@@ -705,7 +833,15 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
                     }
 
                     long temporaryGlobalIndex = keys.getLong(1);
-                    Set<Integer> lockedHashes = lock(connection, condition, temporaryGlobalIndex, batchLockedHashes);
+                    boolean firstEvent = fastLockedHashes == null;
+
+                    // Not before the loop: fastLock writes a temporary index, which only exists after the first insert
+                    if (firstEvent) {
+                        fastLockedHashes = fastLock(connection, condition, events, temporaryGlobalIndex);
+                    }
+
+                    Set<Integer> lockedHashes =
+                        lock(connection, condition, temporaryGlobalIndex, batchLockedHashes, fastLockedHashes);
 
                     if (lockedHashes == null) {  // locking of some or all attributes failed, return that appending failed
                         return false;
@@ -713,11 +849,15 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
 
                     batchLockedHashes.addAll(lockedHashes);
 
-                    // Update unconditional tags (tags not part of the append condition):
+                    /*
+                     * Update unconditional tags (tags not part of the append condition). fastLock already wrote
+                     * the first event's index for them, so this only lowers a row a later event carries to that
+                     * event's index, through LEAST, on a row this transaction already holds.
+                     */
                     for (Tag tag : tem.tags()) {
                         int tagHash = consistencyHash(tag.key(), tag.value());
 
-                        if (!lockedHashes.contains(tagHash)) {
+                        if (!firstEvent && !lockedHashes.contains(tagHash)) {
                             unconditionalConsistencyTagsUpsert.setInt(1, tagHash);
                             unconditionalConsistencyTagsUpsert.setLong(2, temporaryGlobalIndex);
                             unconditionalConsistencyTagsUpsert.execute();
@@ -768,7 +908,9 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
 
         MessageStream<EventMessage> withSnapshot = initial.snapshot == null
             ? tail
-            : MessageStream.<EventMessage>just(new SnapshotEventMessage(initial.snapshot)).concatWith(tail);
+            : MessageStream.<EventMessage>just(
+                new SnapshotEventMessage(initial.snapshot.qualifiedName(), initial.snapshot.snapshot())
+            ).concatWith(tail);
 
         return withConsistencyMarkerTerminal(withSnapshot, lastGlobalIndex);
     }
@@ -952,7 +1094,8 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
                 int parameterIndex = 1;
 
                 if (sourcingStrategy instanceof SourcingStrategy.Snapshot s) {
-                    ps.setString(parameterIndex++, s.qualifiedName().fullName());
+                    parameterIndex =
+                        PostgresqlSnapshotStore.bindQueries(connection, ps, parameterIndex, s.queries());
                     ps.setString(parameterIndex++, String.valueOf(s.identifier()));
                 }
 
@@ -967,7 +1110,11 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
                         ps.setArray(parameterIndex++, connection.createArrayOf("varchar", criterionFilter.typeParameters().toArray()));
                     }
 
-                    ps.setInt(parameterIndex++, criterionFilter.distinctTagCount());  // HAVING COUNT in each subquery
+                    if (criterionFilter.requiresGrouping()) {
+                        ps.setInt(parameterIndex++, criterionFilter.distinctTagCount());  // HAVING COUNT in each grouped subquery
+                    }
+
+                    ps.setLong(parameterIndex++, limit);  // LIMIT ? in each subquery
                 }
 
                 ps.setLong(parameterIndex++, limit + 1L);  // LIMIT ?, +1 for the leading snap row
@@ -975,7 +1122,7 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
                 try (ResultSet resultSet = ps.executeQuery()) {
                     resultSet.next();  // always present, holds no event data in the plain (non-snapshot) case
 
-                    Snapshot snapshot = toSnapshot(resultSet);
+                    SnapshotMatch snapshot = toSnapshot(resultSet);
                     long lastSeen = resultSet.getLong(10);
                     List<FinalizedEvent> list = new ArrayList<>();
 
@@ -1009,27 +1156,32 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
     }
 
     /**
-     * Reconstructs the {@link Snapshot} from the leading row produced by {@link #EVENTS_READ_MULTIPLE}
-     * when prefixed with {@link #RESUME_AT_SNAPSHOT}, or returns {@code null} if that row carries no
-     * snapshot data (a {@code NULL} payload).
+     * Reconstructs the {@link Snapshot}, together with the name it was found under, from the leading
+     * row produced by {@link #EVENTS_READ_MULTIPLE} when prefixed with {@link #RESUME_AT_SNAPSHOT}, or
+     * returns {@code null} if that row carries no snapshot data (a {@code NULL} payload). The leading
+     * row carries the snapshot's name in its {@code type} column.
      *
      * @param resultSet the result set, positioned at the leading {@code snap} row, cannot be {@code null}
-     * @return the snapshot, or {@code null} if none was found
+     * @return the snapshot and the name it was found under, or {@code null} if none was found
      * @throws SQLException when a JDBC error occurred
      */
-    private static @Nullable Snapshot toSnapshot(ResultSet resultSet) throws SQLException {
+    private static @Nullable SnapshotMatch toSnapshot(ResultSet resultSet) throws SQLException {
         byte[] payload = resultSet.getBytes(5);
 
         if (payload == null) {
             return null;
         }
 
+        QualifiedName qualifiedName = new QualifiedName(resultSet.getString(4));
         long position = resultSet.getLong(8);
         String version = resultSet.getString(7);
         Instant timestamp = resultSet.getTimestamp(2).toInstant();
         Map<String, String> metadata = MetadataSerializer.fromJson(resultSet.getString(6));
 
-        return new Snapshot(new GlobalIndexPosition(position), version, payload, timestamp, metadata);
+        return new SnapshotMatch(
+            qualifiedName,
+            new Snapshot(new GlobalIndexPosition(position), version, payload, timestamp, metadata)
+        );
     }
 
     private static Context trackingTokenContext(FinalizedEvent event) {
@@ -1049,6 +1201,8 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
      *     <li>types only - {@code t.key = '__T' AND t.value = ANY(?)}, no tags to join on at all
      *     <li>both - the two conditions above, combined with {@code OR}
      * </ul>
+     * Every sub query is limited to the page size. It only groups when its criterion
+     * {@link CriterionFilter#requiresGrouping() requires grouping}, that is, has more than one condition.
      *
      * @param criterions the criteria to filter events on, cannot be {@code null}
      * @return the resulting filter, never {@code null}
@@ -1074,7 +1228,11 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
             CriterionSql criterionSql = buildCriterionSql(criterion);
 
             criterionFilters.add(criterionSql.filter());
-            sql.append(FILTER_SUB_QUERY.replace("{condition}", criterionSql.condition()));
+            sql.append(
+                FILTER_SUB_QUERY
+                    .replace("{condition}", criterionSql.condition())
+                    .replace("{grouping}", criterionSql.filter().requiresGrouping() ? FILTER_GROUPING : "")
+            );
 
             firstCriterion = false;
         }
@@ -1124,13 +1282,13 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
      * committed, any other transactions blocking on an overlapping attribute will fail. If this
      * transaction is rolled back, they may progress.
      * <p>
-     * Each real tag is its own independent attribute hash, batched into a single {@link
-     * #CONSISTENCY_TAGS_LOCK} statement per criterion, so one round trip locks all of a
-     * criterion's tags at once. That statement's embedded fallback resolves any hash that looks
-     * stale by precisely re-checking the criterion as a whole against the real data - tags and
-     * type together, via {@link #buildCriterionSql(EventCriterion)} - so a shared tag with a
-     * non-matching type, or an unrelated tag that merely collides on the same hash bucket,
-     * doesn't cause a false conflict.
+     * Each real tag is its own independent attribute hash. {@link #fastLock} already locked every
+     * hash of the append; a hash that failed its fast check is re-checked here, batched into a
+     * single {@link #CONSISTENCY_TAGS_LOCK} statement per criterion. That statement's embedded
+     * fallback resolves any hash that looks stale by precisely re-checking the criterion as a whole
+     * against the real data - tags and type together, via {@link #buildCriterionSql(EventCriterion)}
+     * - so a shared tag with a non-matching type, or an unrelated tag that merely collides on the
+     * same hash bucket, doesn't cause a false conflict.
      * <p>
      * A type restriction is never itself hash-locked: unlike tags, types are typically
      * low-cardinality, so every event of a common type would contend on the same handful of
@@ -1144,10 +1302,12 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
      * @param condition the append condition, cannot be {@code null}
      * @param temporaryGlobalIndex the (temporary) index of a newly inserted event, always negative
      * @param batchLockedHashes attribute hashes already locked in this batch, cannot be {@code null}
+     * @param fastLockedHashes the attribute hashes {@link #fastLock} resolved for this append, cannot be {@code null}
      * @return the attribute hashes that were locked (possibly empty), or {@code null} if locking failed
      * @throws SQLException when a JDBC error occurred
      */
-    private Set<Integer> lock(Connection connection, AppendCondition condition, long temporaryGlobalIndex, Set<Integer> batchLockedHashes) throws SQLException {
+    private Set<Integer> lock(Connection connection, AppendCondition condition, long temporaryGlobalIndex,
+                              Set<Integer> batchLockedHashes, Set<Integer> fastLockedHashes) throws SQLException {
 
         /*
          * The position in a consistency marker is the position just after the last event it was consistent with,
@@ -1156,7 +1316,7 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
          * having to adjust the marker position.
          */
 
-        long globalIndex = Math.max(0, GlobalIndexConsistencyMarker.position(condition.consistencyMarker()));
+        long globalIndex = markerPosition(condition);
 
         assert temporaryGlobalIndex < 0;
         assert globalIndex >= 0;
@@ -1172,16 +1332,7 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
                 continue;
             }
 
-            /*
-             * Sorted (rather than e.g. insertion order) so that any two transactions locking an
-             * overlapping set of hashes always attempt them in the same order - the standard fix
-             * for ABBA deadlocks between concurrent multi-row lock attempts.
-             */
-            Set<Integer> hashesToLock = new TreeSet<>();
-
-            for (Tag tag : criterion.tags()) {
-                hashesToLock.add(consistencyHash(tag.key(), tag.value()));
-            }
+            Set<Integer> hashesToLock = criterionHashes(criterion);
 
             hashesToLock.removeAll(batchLockedHashes);
             hashesToLock.removeAll(lockedHashes);
@@ -1190,13 +1341,16 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
                 continue;  // every tag of this criterion was already locked earlier in this batch
             }
 
-            Set<Integer> locked = lockCriterion(connection, criterion, hashesToLock, temporaryGlobalIndex, globalIndex);
+            Set<Integer> unresolved = new TreeSet<>(hashesToLock);
 
-            if (locked == null) {
+            unresolved.removeAll(fastLockedHashes);  // failed the fast check; fastLock holds the row all the same
+
+            if (!unresolved.isEmpty()
+                    && fallbackLock(connection, criterion, unresolved, temporaryGlobalIndex, globalIndex) == null) {
                 return null;
             }
 
-            lockedHashes.addAll(locked);
+            lockedHashes.addAll(hashesToLock);
         }
 
         return lockedHashes;
@@ -1244,73 +1398,47 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
     }
 
     /**
-     * Locks every given attribute hash for a single criterion, in at most two round trips - see
-     * {@link #lock}.
+     * Locks every attribute hash of the append in one {@link #CONSISTENCY_TAGS_FAST_LOCK} round trip,
+     * in ascending order: the hashes of the append condition with the cheap, same-row-only check,
+     * all other hashes unconditionally. A hash of the append condition that fails the check is
+     * re-checked by {@link #lock}.
      * <p>
-     * The first round trip ({@link #fastLock}) tries the cheap, same-row-only check for every
-     * hash at once. If that alone resolves them all - the common case for high-cardinality tags -
-     * this returns without a second round trip. Otherwise, a second, separate round trip ({@link
-     * #fallbackLock}) re-checks only the hashes still unresolved, now backed by the precise
-     * fallback. This second statement must never be merged into the first: see {@link
-     * #CONSISTENCY_TAGS_LOCK}'s Javadoc for why a fallback sharing a statement with a blocking
-     * write can observe a stale snapshot.
+     * Runs once per append, with the temporary index of its first event. Every row it writes must
+     * hold a temporary index of this append, so the finalizer renumbers it; later events lower it
+     * to their own index through {@code LEAST}.
      *
      * @param connection the connection to lock on, cannot be {@code null}
-     * @param criterion the criterion {@code hashesToLock} belongs to, used to build the fallback's condition, cannot be {@code null}
-     * @param hashesToLock the distinct attribute hashes to lock, cannot be {@code null} or empty
+     * @param condition the append condition, cannot be {@code null}
+     * @param events all events of the append, cannot be {@code null}
      * @param temporaryGlobalIndex the (temporary) index of a newly inserted event, always negative
-     * @param globalIndex the marker position to check consistency against, never negative
-     * @return the hashes that were locked, or {@code null} if a real conflict was confirmed
-     * @throws SQLException when a JDBC error occurred
-     */
-    private Set<Integer> lockCriterion(Connection connection, EventCriterion criterion, Set<Integer> hashesToLock, long temporaryGlobalIndex, long globalIndex) throws SQLException {
-        Set<Integer> resolved = fastLock(connection, hashesToLock, temporaryGlobalIndex, globalIndex);
-
-        if (resolved.size() == hashesToLock.size()) {
-            return resolved;
-        }
-
-        Set<Integer> remaining = new TreeSet<>(hashesToLock);
-
-        remaining.removeAll(resolved);
-
-        Set<Integer> fallbackResolved = fallbackLock(connection, criterion, remaining, temporaryGlobalIndex, globalIndex);
-
-        if (fallbackResolved == null) {
-            return null;
-        }
-
-        Set<Integer> allResolved = new HashSet<>(resolved);
-
-        allResolved.addAll(fallbackResolved);
-
-        return allResolved;
-    }
-
-    /**
-     * Attempts the cheap, same-row-only {@link #CONSISTENCY_TAGS_FAST_LOCK} for every given hash
-     * in one round trip - the first phase of {@link #lockCriterion}.
-     *
-     * @param connection the connection to lock on, cannot be {@code null}
-     * @param hashesToLock the distinct attribute hashes to attempt, cannot be {@code null} or empty
-     * @param temporaryGlobalIndex the (temporary) index of a newly inserted event, always negative
-     * @param globalIndex the marker position to check consistency against, never negative
      * @return the hashes that resolved via the fast check alone (possibly empty, never {@code null})
      * @throws SQLException when a JDBC error occurred
      */
-    private Set<Integer> fastLock(Connection connection, Set<Integer> hashesToLock, long temporaryGlobalIndex, long globalIndex) throws SQLException {
-        String values = String.join(", ", Collections.nCopies(hashesToLock.size(), "(?, ?)"));
-        String sql = CONSISTENCY_TAGS_FAST_LOCK.replace("{values}", values);
+    private Set<Integer> fastLock(Connection connection, AppendCondition condition,
+                                  List<TaggedEventMessage<?>> events, long temporaryGlobalIndex) throws SQLException {
+        Set<Integer> conditionHashes = new HashSet<>();
 
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
-            int parameterIndex = 1;
+        for (EventCriterion criterion : condition.criteria().flatten()) {
+            conditionHashes.addAll(criterionHashes(criterion));
+        }
 
-            for (int hash : hashesToLock) {
-                ps.setInt(parameterIndex++, hash);
-                ps.setLong(parameterIndex++, temporaryGlobalIndex);
+        Set<Integer> hashesToLock = new TreeSet<>(conditionHashes);
+
+        for (TaggedEventMessage<?> tem : events) {
+            for (Tag tag : tem.tags()) {
+                hashesToLock.add(consistencyHash(tag.key(), tag.value()));
             }
+        }
 
-            ps.setLong(parameterIndex, globalIndex);
+        if (hashesToLock.isEmpty()) {
+            return Set.of();  // neither the condition nor the events carry a tag, nothing to lock
+        }
+
+        try (PreparedStatement ps = connection.prepareStatement(CONSISTENCY_TAGS_FAST_LOCK)) {
+            ps.setLong(1, temporaryGlobalIndex);
+            ps.setArray(2, connection.createArrayOf("int4", hashesToLock.toArray()));
+            ps.setLong(3, markerPosition(condition));
+            ps.setArray(4, connection.createArrayOf("int4", conditionHashes.toArray()));
 
             try (ResultSet resultSet = ps.executeQuery()) {
                 Set<Integer> lockedHashes = new HashSet<>();
@@ -1325,9 +1453,37 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
     }
 
     /**
+     * Returns the attribute hashes of the tags of the given criterion, shared by {@link #fastLock}
+     * and {@link #lock} so both always lock the same hashes.
+     *
+     * @param criterion the criterion to hash the tags of, cannot be {@code null}
+     * @return the distinct attribute hashes, in ascending order, never {@code null}
+     */
+    private Set<Integer> criterionHashes(EventCriterion criterion) {
+        Set<Integer> hashes = new TreeSet<>();
+
+        for (Tag tag : criterion.tags()) {
+            hashes.add(consistencyHash(tag.key(), tag.value()));
+        }
+
+        return hashes;
+    }
+
+    /**
+     * Returns the marker position of the given append condition, shared by {@link #fastLock} and
+     * {@link #lock} - see {@link #lock} for why it needs no adjustment.
+     *
+     * @param condition the append condition, cannot be {@code null}
+     * @return the marker position to check consistency against, never negative
+     */
+    private static long markerPosition(AppendCondition condition) {
+        return Math.max(0, GlobalIndexConsistencyMarker.position(condition.consistencyMarker()));
+    }
+
+    /**
      * Re-checks and locks the given (still-unresolved after {@link #fastLock}) attribute hashes
      * for a single criterion in one round trip, using {@link #CONSISTENCY_TAGS_LOCK}'s fast-check-
-     * or-fallback logic - the second phase of {@link #lockCriterion}, run only when needed.
+     * or-fallback logic - run by {@link #lock} only when needed.
      *
      * @param connection the connection to lock on, cannot be {@code null}
      * @param criterion the criterion {@code hashesToLock} belongs to, used to build the fallback's condition, cannot be {@code null}

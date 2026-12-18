@@ -9,12 +9,12 @@
 package org.axonframework.deadline.quartz;
 
 import com.thoughtworks.xstream.XStream;
+import org.axonframework.common.util.AxonFramework4;
+import org.axonframework.common.util.AxonFramework4.Flavor;
+import org.axonframework.common.util.AxonFramework4.Payloads.CompatPayload;
 import org.axonframework.conversion.Converter;
 import org.axonframework.conversion.xstream.XStreamConverter;
-import org.axonframework.deadline.AxonFramework4;
-import org.axonframework.deadline.AxonFramework4.CompatScope;
-import org.axonframework.deadline.AxonFramework4.Flavor;
-import org.axonframework.deadline.AxonFramework4.Payloads.CompatPayload;
+import org.axonframework.deadline.AxonFramework4Deadlines.CompatScope;
 import org.axonframework.deadline.DeadlineMessage;
 import org.axonframework.deadline.GenericDeadlineMessage;
 import org.axonframework.deadline.StoredDeadlineConverter;
@@ -34,6 +34,8 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.axonframework.deadline.AxonFramework4Deadlines.aggregateScope;
+import static org.axonframework.deadline.AxonFramework4Deadlines.deadlineMessage;
 
 /**
  * Test class validating that the {@link QuartzDeadlineManager} and Axon Framework 4.13.2's own Quartz deadline manager
@@ -65,11 +67,11 @@ class QuartzDeadlineAf4CompatibilityTest {
     }
 
     @ParameterizedTest
-    @MethodSource("org.axonframework.deadline.AxonFramework4#flavorsAndScopes")
+    @MethodSource("org.axonframework.deadline.AxonFramework4Deadlines#flavorsAndScopes")
     void aJobOfAxonFramework4IsReadByAxonFramework5(Flavor flavor, CompatScope scope) {
         // given
         Object serializer = flavor.axonFramework4Serializer(axonFramework4);
-        Object af4Message = axonFramework4.deadlineMessage(DEADLINE_NAME, PAYLOAD, AF4_METADATA);
+        Object af4Message = deadlineMessage(axonFramework4, DEADLINE_NAME, PAYLOAD, AF4_METADATA);
         Object af4Scope = scope.axonFramework4(axonFramework4);
         JobDataMap jobData = (JobDataMap) axonFramework4.callStatic(BINDER, "toJobData",
                                                                     serializer, af4Message, af4Scope);
@@ -92,12 +94,12 @@ class QuartzDeadlineAf4CompatibilityTest {
     }
 
     @ParameterizedTest
-    @MethodSource("org.axonframework.deadline.AxonFramework4#flavorsAndRawPayloads")
+    @MethodSource("org.axonframework.common.util.AxonFramework4#flavorsAndRawPayloads")
     void aJobOfAxonFramework4WithAStringOrBytesPayloadIsReadByAxonFramework5(Flavor flavor, Object payload) {
         // given
         JobDataMap jobData = (JobDataMap) axonFramework4.callStatic(
                 BINDER, "toJobData", flavor.axonFramework4Serializer(axonFramework4),
-                axonFramework4.deadlineMessage(DEADLINE_NAME, payload, Map.of()),
+                deadlineMessage(axonFramework4, DEADLINE_NAME, payload, Map.of()),
                 CompatScope.SAGA.axonFramework4(axonFramework4)
         );
 
@@ -124,7 +126,7 @@ class QuartzDeadlineAf4CompatibilityTest {
         af5XStream.alias("compatPayload", CompatPayload.class);
         JobDataMap jobData = (JobDataMap) axonFramework4.callStatic(
                 BINDER, "toJobData", axonFramework4.xStreamSerializer(af4XStream),
-                axonFramework4.deadlineMessage(DEADLINE_NAME, PAYLOAD, Map.of()),
+                deadlineMessage(axonFramework4, DEADLINE_NAME, PAYLOAD, Map.of()),
                 CompatScope.SAGA.axonFramework4(axonFramework4)
         );
 
@@ -142,7 +144,7 @@ class QuartzDeadlineAf4CompatibilityTest {
     void aJobOfAxonFramework4WithoutPayloadIsReadWithoutPayload(Flavor flavor) {
         // given
         Object serializer = flavor.axonFramework4Serializer(axonFramework4);
-        Object af4Message = axonFramework4.deadlineMessage(DEADLINE_NAME, null, Map.of());
+        Object af4Message = deadlineMessage(axonFramework4, DEADLINE_NAME, null, Map.of());
         JobDataMap jobData = (JobDataMap) axonFramework4.callStatic(
                 BINDER, "toJobData", serializer, af4Message, CompatScope.SAGA.axonFramework4(axonFramework4)
         );
@@ -168,8 +170,8 @@ class QuartzDeadlineAf4CompatibilityTest {
         Object serializer = flavor.axonFramework4Serializer(axonFramework4);
         JobDataMap jobData = (JobDataMap) axonFramework4.callStatic(
                 BINDER, "toJobData", serializer,
-                axonFramework4.deadlineMessage(DEADLINE_NAME, PAYLOAD, Map.of()),
-                axonFramework4.aggregateScope("MyAggregate", identifier)
+                deadlineMessage(axonFramework4, DEADLINE_NAME, PAYLOAD, Map.of()),
+                aggregateScope(axonFramework4, "MyAggregate", identifier)
         );
         Converter converter = flavor.axonFramework5Converter();
         AggregateScopeDescriptor givenScope = new AggregateScopeDescriptor("MyAggregate", identifier);
@@ -185,7 +187,7 @@ class QuartzDeadlineAf4CompatibilityTest {
     }
 
     @ParameterizedTest
-    @MethodSource("org.axonframework.deadline.AxonFramework4#flavorsAndScopes")
+    @MethodSource("org.axonframework.deadline.AxonFramework4Deadlines#flavorsAndScopes")
     void aJobOfAxonFramework5IsReadByAxonFramework4(Flavor flavor, CompatScope scope) {
         // given
         DeadlineMessage message = new GenericDeadlineMessage(
@@ -213,7 +215,7 @@ class QuartzDeadlineAf4CompatibilityTest {
     }
 
     @ParameterizedTest
-    @MethodSource("org.axonframework.deadline.AxonFramework4#flavorsAndRawPayloads")
+    @MethodSource("org.axonframework.common.util.AxonFramework4#flavorsAndRawPayloads")
     void aJobOfAxonFramework5WithAStringOrBytesPayloadIsReadByAxonFramework4(Flavor flavor, Object payload) {
         // given
         DeadlineMessage message = new GenericDeadlineMessage(

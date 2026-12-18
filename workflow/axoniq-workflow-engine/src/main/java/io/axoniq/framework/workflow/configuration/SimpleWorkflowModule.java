@@ -26,7 +26,9 @@ import io.axoniq.framework.workflow.runtime.execution.WorkflowConfigurationRegis
 import io.axoniq.framework.workflow.runtime.execution.WorkflowEngine;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowEngineCheckpointingSupport;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowExecutionRepository;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowScheduler;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowStore;
+import io.axoniq.framework.workflow.runtime.util.MetadataUtils;
 import org.axonframework.common.AxonConfigurationException;
 import org.axonframework.common.annotation.Internal;
 import org.axonframework.common.configuration.BaseModule;
@@ -37,6 +39,9 @@ import org.axonframework.common.configuration.LifecycleRegistry;
 import org.axonframework.common.lifecycle.Phase;
 import org.axonframework.eventsourcing.eventstore.EventStore;
 import org.axonframework.messaging.core.QualifiedName;
+import org.axonframework.messaging.core.sequencing.FullConcurrencyPolicy;
+import org.axonframework.messaging.core.sequencing.HierarchicalSequencingPolicy;
+import org.axonframework.messaging.core.sequencing.MetadataSequencingPolicy;
 import org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory;
 import org.axonframework.messaging.eventhandling.EventHandlingComponent;
 import org.axonframework.messaging.eventhandling.configuration.EventProcessorModule;
@@ -49,6 +54,7 @@ import org.axonframework.messaging.eventstreaming.EventCriteria;
 import org.axonframework.messaging.eventstreaming.StreamableEventSource;
 import org.jspecify.annotations.Nullable;
 
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -56,6 +62,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.function.Function;
 
 import static java.util.Objects.requireNonNull;
+import static org.axonframework.common.BuilderUtils.assertPositive;
 
 /**
  * Workflow module used to create multiple {@link WorkflowConfiguration} (one per workflow definition) defined for the
@@ -95,6 +102,9 @@ class SimpleWorkflowModule<C extends WorkflowContext>
     private Function<PooledStreamingEventProcessorConfiguration, PooledStreamingEventProcessorConfiguration> engineConfigCustomizer =
             psepConfig -> psepConfig;
     private boolean useHistory = true;
+    private long checkpointInterval = 0L;
+    // Null while hibernation is disabled.
+    private @Nullable WorkflowHibernationConfiguration hibernation;
     private ComponentBuilder<MutableWorkflowHistoryRepository> historyRepository =
             config -> new InMemoryWorkflowHistoryRepository();
     private Function<PooledStreamingEventProcessorConfiguration, PooledStreamingEventProcessorConfiguration> historyConfigCustomizer =
@@ -178,6 +188,13 @@ class SimpleWorkflowModule<C extends WorkflowContext>
     }
 
     @Override
+    public OptionalPhase<C> checkpointInterval(long checkpointInterval) {
+        assertPositive(checkpointInterval, "The checkpoint interval must not be negative.");
+        this.checkpointInterval = checkpointInterval;
+        return this;
+    }
+
+    @Override
     public OptionalPhase<C> withHistory(
             ComponentBuilder<MutableWorkflowHistoryRepository> historyRepository
     ) {
@@ -189,6 +206,12 @@ class SimpleWorkflowModule<C extends WorkflowContext>
     @Override
     public OptionalPhase<C> withoutHistory() {
         this.useHistory = false;
+        return this;
+    }
+
+    @Override
+    public OptionalPhase<C> withHibernation(WorkflowHibernationConfiguration configuration) {
+        this.hibernation = requireNonNull(configuration, "The WorkflowHibernationConfiguration must not be null.");
         return this;
     }
 
@@ -244,7 +267,8 @@ class SimpleWorkflowModule<C extends WorkflowContext>
             cr.registerComponent(workflowCancellationService());
             cr.registerIfNotPresent(
                     WorkflowEngineCheckpointingSupport.class,
-                    c -> new WorkflowEngineCheckpointingSupport(c.getComponent(WorkflowEngine.class, engineName()))
+                    c -> new WorkflowEngineCheckpointingSupport(c.getComponent(WorkflowEngine.class, engineName()),
+                                                                checkpointInterval)
             );
             cr.registerComponent(workflowEngine());
             cr.registerComponent(workflowHistoryRepository());
@@ -291,6 +315,17 @@ class SimpleWorkflowModule<C extends WorkflowContext>
                                       engine.setCheckpointingSupport(
                                               c.getComponent(WorkflowEngineCheckpointingSupport.class)
                                       );
+                                      var hibernationConfiguration = hibernation;
+                                      if (hibernationConfiguration != null) {
+                                          engine.enableHibernation(
+                                                  c.getComponent(WorkflowScheduler.class),
+                                                  c.getComponent(Clock.class),
+                                                  hibernationConfiguration.idleScanInterval(),
+                                                  hibernationConfiguration.awakenRetryInterval(),
+                                                  c.getComponent(ExecutorService.class,
+                                                                 WorkflowConfigurationDefaults.WORKFLOW_ENGINE_EXECUTOR)
+                                          );
+                                      }
                                   })
                                   .onShutdown(POST_PROCESSOR_SHUTDOWN_PHASE, WorkflowEngine::shutdown);
     }
@@ -438,8 +473,12 @@ class SimpleWorkflowModule<C extends WorkflowContext>
 
     private EventHandlingComponent historyHandlingComponent(Configuration config) {
         return new SequenceOverridingEventHandlingComponent(
-                config.getComponent(WorkflowEngine.class, engineName())
-                      .segmentedRouting(),
+                // Sequences the events of a workflow, including the events it publishes, by its workflow id, and any
+                // other event by its own identifier.
+                new HierarchicalSequencingPolicy<>(
+                        new MetadataSequencingPolicy(MetadataUtils.METADATA_KEY_WORKFLOW_ID),
+                        FullConcurrencyPolicy.INSTANCE
+                ),
                 new EventHandlingComponentHandlingAny(
                         config.getComponent(WorkflowHistoryProjector.class, historyProjectorName())
                 )

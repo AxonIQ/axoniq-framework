@@ -40,6 +40,7 @@ import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventhandling.EventSink;
 import org.axonframework.messaging.eventhandling.GenericEventMessage;
 import org.axonframework.messaging.eventhandling.conversion.EventConverter;
+import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.TrackingToken;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.TokenStore;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.inmemory.InMemoryTokenStore;
@@ -48,6 +49,7 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.*;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -164,7 +166,7 @@ class WorkflowReplayPreparedStateTest {
         prepared.appendWarmupEvents();
         prepared.appendStartReplayWorkflowEvent("first", "wait-timeout");
         prepared.appendWorkflowStarted("first", payload("first", "wait-timeout"));
-        prepared.appendStepStarted("first", "waitForResume");
+        prepared.appendStepStarted("first", "waitForResume", Duration.ofMillis(200));
         prepared.seedProcessorToken(prepared.tokenAt(1));
 
         var executedWorkflowIds = new CopyOnWriteArrayList<String>();
@@ -180,6 +182,51 @@ class WorkflowReplayPreparedStateTest {
                             );
                         });
             });
+        }
+    }
+
+    @Test
+    void restoredWorkflowStartsWhenOnlyOtherSegmentsReceiveEventsAfterTheStoredToken() {
+        // given: "quiet" waits in segment 0, and every event after the stored token belongs to segment 1
+        assertThat(new Segment(0, 1).matches("quiet")).isTrue();
+        assertThat(new Segment(1, 1).matches("busy")).isTrue();
+        var prepared = new PreparedState();
+        prepared.appendWarmupEvents();
+        prepared.appendStartReplayWorkflowEvent("quiet", "wait");
+        prepared.appendWorkflowStarted("quiet", payload("quiet", "wait"));
+        prepared.appendStepStarted("quiet", "waitForResume");
+        prepared.appendWorkflowStarted("busy", payload("busy", "complete"));
+        prepared.appendWorkflowCompleted("busy");
+        prepared.seedProcessorToken(prepared.tokenAt(4), 2);
+
+        var executedWorkflowIds = new CopyOnWriteArrayList<String>();
+        try (var app = prepared.startApp(executedWorkflowIds)) {
+            // when / then: segment 0 handles no event after the stored token, and still starts "quiet"
+            await().atMost(Duration.ofSeconds(20)).untilAsserted(
+                    () -> assertThat(executedWorkflowIds).containsExactly("quiet")
+            );
+        }
+    }
+
+    @Test
+    void newWorkflowStartsWhenOnlyOtherSegmentsReceiveEventsAfterItsStartEvent() {
+        // given: the start event of "quiet" lies in the backlog of segment 0, and every later event belongs to
+        // segment 1
+        assertThat(new Segment(0, 1).matches("quiet")).isTrue();
+        assertThat(new Segment(1, 1).matches("busy")).isTrue();
+        var prepared = new PreparedState();
+        prepared.appendWarmupEvents();
+        prepared.appendStartReplayWorkflowEvent("quiet", "complete");
+        prepared.appendWorkflowStarted("busy", payload("busy", "complete"));
+        prepared.appendWorkflowCompleted("busy");
+        prepared.seedProcessorToken(prepared.tokenAt(1), 2);
+
+        var executedWorkflowIds = new CopyOnWriteArrayList<String>();
+        try (var app = prepared.startApp(executedWorkflowIds)) {
+            // when / then: segment 0 creates "quiet" from its backlog and runs it without a later event
+            await().atMost(Duration.ofSeconds(20)).untilAsserted(
+                    () -> assertThat(executedWorkflowIds).containsExactly("quiet")
+            );
         }
     }
 
@@ -286,11 +333,28 @@ class WorkflowReplayPreparedStateTest {
             appendEvent(workflowCompleted);
         }
 
+        /**
+         * Appends the STARTED event of the workflow's wait for its {@link ResumeReplayWorkflowEvent}, shaped as the
+         * engine writes it: marked as a wait, and naming the awaited event and its association, so the engine routes
+         * the resume event to the waiting workflow.
+         */
         private void appendStepStarted(String workflowId, String stepName) {
+            appendStepStarted(workflowId, stepName, Duration.ofSeconds(60));
+        }
+
+        /**
+         * Appends the STARTED event of a wait with the given timeout. A restored wait keeps the deadline this event
+         * stores, so it must match the timeout the workflow waits with.
+         */
+        private void appendStepStarted(String workflowId, String stepName, Duration timeout) {
+            var startTime = Instant.now();
             appendEvent(new GenericEventMessage(
                     new MessageType(stepName + "Started"),
-                    Map.of("stepName", stepName),
-                    MetadataUtils.create(workflowId, stepName, StepStatus.STARTED)
+                    Map.of("startTime", startTime,
+                           "eventName", new MessageType(ResumeReplayWorkflowEvent.class).qualifiedName().toString(),
+                           "associations", Set.of("payload:id=" + workflowId),
+                           "timeoutTime", startTime.plus(timeout)),
+                    MetadataUtils.markWaitForEventStep(MetadataUtils.create(workflowId, stepName, StepStatus.STARTED))
             ).withConverter(eventConverter));
         }
 
@@ -307,6 +371,10 @@ class WorkflowReplayPreparedStateTest {
         }
 
         private void seedProcessorToken(TrackingToken token) {
+            seedProcessorToken(token, 1);
+        }
+
+        private void seedProcessorToken(TrackingToken token, int segmentCount) {
             var unitOfWorkFactory = new SimpleUnitOfWorkFactory(EmptyApplicationContext.INSTANCE);
             var segments = unitOfWorkFactory.create()
                                             .executeWithResult(ctx -> processingTokenStore.fetchSegments(MODULE_NAME,
@@ -315,7 +383,10 @@ class WorkflowReplayPreparedStateTest {
                                             .join();
             unitOfWorkFactory.create()
                              .executeWithResult(ctx -> segments.isEmpty()
-                                     ? processingTokenStore.initializeTokenSegments(MODULE_NAME, 1, token, ctx)
+                                     ? processingTokenStore.initializeTokenSegments(MODULE_NAME,
+                                                                                    segmentCount,
+                                                                                    token,
+                                                                                    ctx)
                                                            .thenApply(initialized -> (Object) initialized)
                                      : processingTokenStore.storeToken(token, MODULE_NAME, 0, ctx)
                                                            .thenApply(stored -> (Object) stored))

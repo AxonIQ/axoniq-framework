@@ -12,6 +12,7 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.axonframework.common.AxonConfigurationException;
 import org.axonframework.common.FutureUtils;
+import org.axonframework.common.infra.ComponentDescriptor;
 import org.axonframework.common.jdbc.JdbcException;
 import org.axonframework.common.tx.TransactionalExecutor;
 import org.axonframework.conversion.Converter;
@@ -672,6 +673,19 @@ public class JdbcSequencedDeadLetterQueue<E extends EventMessage> implements Seq
 
     private TransactionalExecutor<Connection> connectionExecutor(@Nullable ProcessingContext context) {
         return transactionalExecutorProvider.getTransactionalExecutor(context);
+    }
+
+    @Override
+    public void describeTo(ComponentDescriptor descriptor) {
+        descriptor.describeProperty("processingGroup", processingGroup);
+        descriptor.describeProperty("transactionalExecutorProvider", transactionalExecutorProvider);
+        descriptor.describeProperty("schema", schema);
+        descriptor.describeProperty("statementFactory", statementFactory);
+        descriptor.describeProperty("converter", converter);
+        descriptor.describeProperty("maxSequences", maxSequences);
+        descriptor.describeProperty("maxSequenceSize", maxSequenceSize);
+        descriptor.describeProperty("pageSize", pageSize);
+        descriptor.describeProperty("claimDuration", claimDuration);
     }
 
     /**
