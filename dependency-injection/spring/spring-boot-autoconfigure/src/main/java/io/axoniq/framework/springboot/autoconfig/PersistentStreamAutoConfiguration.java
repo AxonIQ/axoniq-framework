@@ -83,7 +83,6 @@ public class PersistentStreamAutoConfiguration {
      * {@link org.axonframework.extension.spring.config.SpringComponentRegistry} promotes these components to named
      * Spring beans, which enables wiring through
      * {@code axon.eventhandling.processors.&lt;name&gt;.source=&lt;stream-name&gt;}.
-     * <p>
      *
      * @param configProvider   provider for the Axon Server configuration containing persistent stream settings;
      *                         resolved lazily during {@link PersistentStreamConfigurationEnhancer#enhance} to avoid
