@@ -153,8 +153,16 @@ However, due to the nature of subscribing processors and the server-side impleme
 
 == Persistent streams and the dead letter queue
 
-[NOTE]
-.Dead letter queues not supported for persistent streams in Axon Framework 5.2
-====
-The dead letter queue support for persistent streams is not yet available in Axon Framework 5.2. It will be introduced in a later version of the Framework.
-====
+A persistent stream is consumed by a subscribing event processor, and a xref:dead-letter-queue:index.adoc[dead-letter queue] can be enabled on such a processor like any other event processor.
+When an event fails, it is parked in the queue and the stream is acknowledged, so later events keep flowing.
+
+Keep the following in mind when you combine a persistent stream with a dead-letter queue:
+
+* The dead-letter queue keeps events of one sequence in order, based on the sequencing policy of the event handling component.
+The persistent stream distributes events over its segments based on its own, server-side sequencing policy.
+Make sure the policy of the persistent stream is at least as strict as the one of the component.
+Otherwise, two events of the same sequence may be handled at the same time on different segments, which breaks the guarantee that a failed event blocks later events of its sequence.
+* `clearOnReset` has no effect, as persistent streams do not deliver a reset.
+* The sequence identifier cache (`cacheMaxSize`) is not used, since a subscribing processor does not claim segments.
+* A replay position reported at the point of a reset is the _next_ position, as described above.
+This can cause the replay handling of dead letters to be off by one for events right at the reset point.
