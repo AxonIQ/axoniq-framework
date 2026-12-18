@@ -68,6 +68,7 @@
         <module>axoniq-framework-bom</module>
 
         <module>connector/axon-server-connector</module>
+        <module>connector/axoniq-kafka</module>
         <module>connector/axoniq-mongo</module>
         <module>connector/axoniq-postgresql</module>
         <module>connector/axoniq-springcloud</module>
@@ -239,6 +240,7 @@
                         <excludeArtifact>axoniq-integrationtests-support</excludeArtifact>
                         <excludeArtifact>axoniq-integrationtests-connector</excludeArtifact>
                         <excludeArtifact>axoniq-integrationtests-connector-axon-server</excludeArtifact>
+                        <excludeArtifact>axoniq-integrationtests-connector-kafka</excludeArtifact>
                         <excludeArtifact>axoniq-integrationtests-connector-spring-cloud</excludeArtifact>
                         <excludeArtifact>axoniq-integrationtests-conformance</excludeArtifact>
                         <excludeArtifact>axoniq-integrationtests-tracing</excludeArtifact>

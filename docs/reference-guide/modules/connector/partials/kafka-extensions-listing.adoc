@@ -1,0 +1,3 @@
+|xref:connector:kafka/index.adoc[Kafka]
+|Publishes events to Apache Kafka topics through named event sinks, and lets streaming and subscribing event processors consume events from Kafka topics, with and without Spring.
+

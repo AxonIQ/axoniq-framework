@@ -1,0 +1,158 @@
+/*
+ * Copyright (c) 2010-2026. Axoniq B.V.
+ *
+ * Licensed under the Axoniq Terms of Service (the "Terms"). You may not
+ * use this file except in compliance with the Terms, available at
+ * https://www.axoniq.io/legal/terms-of-service
+ */
+
+package io.axoniq.framework.kafka.subscribing;
+
+import io.axoniq.framework.kafka.codec.CodecTestFixtures;
+import io.axoniq.framework.kafka.common.TopicSubscription;
+import org.axonframework.common.AxonConfigurationException;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+
+import java.time.Duration;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionHandler;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
+
+import static org.assertj.core.api.Assertions.*;
+
+class KafkaSubscribableEventSourceConfigurationTest {
+
+    private final KafkaSubscribableEventSourceConfiguration defaults =
+            KafkaSubscribableEventSourceConfiguration.create(CodecTestFixtures.defaultCodec(),
+                                                             TopicSubscription.topics("parcels"),
+                                                             "billing");
+
+    @Test
+    void rejectsMissingSettings() {
+        // when / then
+        assertThatThrownBy(() -> KafkaSubscribableEventSourceConfiguration.create(
+                null, TopicSubscription.topics("parcels"), "billing"
+        )).isInstanceOf(NullPointerException.class).hasMessageContaining("codec");
+        assertThatThrownBy(() -> KafkaSubscribableEventSourceConfiguration.create(
+                CodecTestFixtures.defaultCodec(), null, "billing"
+        )).isInstanceOf(NullPointerException.class).hasMessageContaining("subscription");
+        assertThatThrownBy(() -> KafkaSubscribableEventSourceConfiguration.create(
+                CodecTestFixtures.defaultCodec(), TopicSubscription.topics("parcels"), null
+        )).isInstanceOf(NullPointerException.class).hasMessageContaining("groupId");
+        assertThatThrownBy(() -> defaults.failedRecordPolicy(null))
+                .isInstanceOf(NullPointerException.class).hasMessageContaining("failedRecordPolicy");
+        assertThatThrownBy(() -> defaults.undecodableRecordPolicy(null))
+                .isInstanceOf(NullPointerException.class).hasMessageContaining("undecodableRecordPolicy");
+        assertThatThrownBy(() -> defaults.initialPosition(null))
+                .isInstanceOf(NullPointerException.class).hasMessageContaining("initialPosition");
+        assertThatThrownBy(() -> defaults.retentionGapPolicy(null))
+                .isInstanceOf(NullPointerException.class).hasMessageContaining("retentionGapPolicy");
+        assertThatThrownBy(() -> defaults.consumerProperties(null))
+                .isInstanceOf(NullPointerException.class).hasMessageContaining("consumerProperties");
+        assertThatThrownBy(() -> defaults.threadFactory(null))
+                .isInstanceOf(NullPointerException.class).hasMessageContaining("threadFactory");
+    }
+
+    @Test
+    void rejectsABlankGroupIdentifier() {
+        // when / then
+        assertThatThrownBy(() -> KafkaSubscribableEventSourceConfiguration.create(
+                CodecTestFixtures.defaultCodec(), TopicSubscription.topics("parcels"), " "
+        )).isInstanceOf(AxonConfigurationException.class).hasMessageContaining("groupId");
+    }
+
+    @Test
+    void rejectsAConsumerCountBelowOne() {
+        // when / then
+        assertThatThrownBy(() -> defaults.consumerCount(0))
+                .isInstanceOf(AxonConfigurationException.class).hasMessageContaining("consumerCount");
+    }
+
+    @Test
+    void rejectsAMaxBatchSizeBelowOne() {
+        // when / then
+        assertThatThrownBy(() -> defaults.maxBatchSize(0))
+                .isInstanceOf(AxonConfigurationException.class).hasMessageContaining("maxBatchSize");
+    }
+
+    @Test
+    void rejectsAnInitialRetryBackoffAboveTheMaximum() {
+        // when / then
+        assertThatThrownBy(() -> defaults.retryBackoff(Duration.ofMinutes(1), Duration.ofSeconds(30)))
+                .isInstanceOf(AxonConfigurationException.class)
+                .hasMessageContaining("retryInitialBackoff")
+                .hasMessageContaining("retryMaxBackoff");
+    }
+
+    @Test
+    void rejectsNonPositiveDurations() {
+        // when / then
+        assertThatThrownBy(() -> defaults.retryBackoff(Duration.ZERO, Duration.ofSeconds(1)))
+                .isInstanceOf(AxonConfigurationException.class).hasMessageContaining("retryInitialBackoff");
+        assertThatThrownBy(() -> defaults.retryBackoff(Duration.ofSeconds(1), Duration.ZERO))
+                .isInstanceOf(AxonConfigurationException.class).hasMessageContaining("retryMaxBackoff");
+        assertThatThrownBy(() -> defaults.pollTimeout(Duration.ofMillis(-1)))
+                .isInstanceOf(AxonConfigurationException.class).hasMessageContaining("pollTimeout");
+        assertThatThrownBy(() -> defaults.revocationTimeout(Duration.ZERO))
+                .isInstanceOf(AxonConfigurationException.class).hasMessageContaining("revocationTimeout");
+    }
+
+    @ParameterizedTest
+    @MethodSource("discardingPolicies")
+    void rejectsAnExecutorThatDiscardsTasks(RejectedExecutionHandler discardingPolicy) {
+        // given
+        ThreadPoolExecutor discarding = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
+                                                               new LinkedBlockingQueue<>(), discardingPolicy);
+
+        try {
+            // when / then
+            assertThatThrownBy(() -> defaults.executor(discarding))
+                    .isInstanceOf(AxonConfigurationException.class)
+                    .hasMessageContaining("discards tasks");
+        } finally {
+            discarding.shutdown();
+        }
+    }
+
+    @Test
+    void rejectsAnExecutorThatRunsTasksOnTheSubmittingThread() {
+        // given
+        ThreadPoolExecutor callerRuns = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
+                                                               new LinkedBlockingQueue<>(),
+                                                               new ThreadPoolExecutor.CallerRunsPolicy());
+
+        try {
+            // when / then
+            assertThatThrownBy(() -> defaults.executor(callerRuns))
+                    .isInstanceOf(AxonConfigurationException.class)
+                    .hasMessageContaining("polling thread");
+        } finally {
+            callerRuns.shutdown();
+        }
+    }
+
+    @Test
+    void acceptsAnExecutorThatRejectsTasks() {
+        // given
+        ThreadPoolExecutor aborting = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
+                                                             new LinkedBlockingQueue<>());
+
+        try {
+            // when
+            defaults.executor(aborting);
+
+            // then
+            assertThat(defaults.executor()).isSameAs(aborting);
+        } finally {
+            aborting.shutdown();
+        }
+    }
+
+    static Stream<RejectedExecutionHandler> discardingPolicies() {
+        return Stream.of(new ThreadPoolExecutor.DiscardPolicy(), new ThreadPoolExecutor.DiscardOldestPolicy());
+    }
+}
