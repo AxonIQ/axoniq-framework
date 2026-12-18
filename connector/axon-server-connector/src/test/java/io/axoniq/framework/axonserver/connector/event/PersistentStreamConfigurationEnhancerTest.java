@@ -11,8 +11,10 @@ package io.axoniq.framework.axonserver.connector.event;
 import io.axoniq.axonserver.connector.event.PersistentStreamProperties;
 import io.axoniq.framework.axonserver.connector.api.AxonServerConfiguration;
 import org.axonframework.common.configuration.AxonConfiguration;
+import org.axonframework.common.configuration.ComponentDefinition;
 import org.axonframework.common.configuration.ComponentRegistry;
 import org.axonframework.common.configuration.Configuration;
+import org.axonframework.common.lifecycle.Phase;
 import org.axonframework.messaging.core.SubscribableEventSource;
 import org.axonframework.messaging.core.configuration.MessagingConfigurer;
 import org.axonframework.messaging.eventhandling.configuration.EventProcessorConfiguration;
@@ -23,6 +25,8 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -66,7 +70,7 @@ class PersistentStreamConfigurationEnhancerTest {
             assertThatThrownBy(() -> new PersistentStreamConfigurationEnhancer(
                     null, executorBuilder, eventSourceFactory
             )).isInstanceOf(NullPointerException.class)
-              .hasMessageContaining("axonServerConfigSupplier");
+              .hasMessageContaining("serverConfigSupplier");
         }
 
         @SuppressWarnings("DataFlowIssue")
@@ -135,6 +139,33 @@ class PersistentStreamConfigurationEnhancerTest {
                 // then
                 assertThat(executor.isShutdown()).isTrue();
             }
+        }
+
+        @Test
+        void shutsDownTrackedExecutorsBeforeExternalConnectionsClose() {
+            // given
+            streamSettings("myStream");
+            AtomicReference<ScheduledExecutorService> executor = new AtomicReference<>();
+            AtomicBoolean shutDownWhenConnectionsClose = new AtomicBoolean();
+            AxonConfiguration config = buildConfiguration(registry -> registry.registerComponent(
+                    ComponentDefinition.ofTypeAndName(Object.class, "externalConnection")
+                                       .withInstance(new Object())
+                                       .onShutdown(Phase.EXTERNAL_CONNECTIONS,
+                                                   connection -> shutDownWhenConnectionsClose.set(
+                                                           executor.get().isShutdown()
+                                                   ))
+            ));
+            config.getComponent(SubscribableEventSource.class, "myStream");
+            executor.set(eventSourceFactory.invocations.getFirst().schedulerFactory.apply("pool"));
+            config.start();
+
+            // when
+            config.shutdown();
+
+            // then
+            // a stream still draining after this point would hand work to components that are already gone
+            assertThat(shutDownWhenConnectionsClose).isTrue();
+            executor.get().shutdownNow();
         }
     }
 
