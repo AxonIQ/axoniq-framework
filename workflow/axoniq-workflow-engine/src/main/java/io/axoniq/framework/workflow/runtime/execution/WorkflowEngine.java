@@ -904,6 +904,10 @@ public class WorkflowEngine implements
         execution.workflowExecutionOperations()
                  .processingContext()
                  .whenComplete(context -> {
+                     // A workflow created by the event that completes the catch-up of its segment is scheduled twice.
+                     if (execution.isRunning()) {
+                         return;
+                     }
                      try {
                          var executionToken = TrackingToken.fromContext(context).orElse(null);
                          logger.debug("Executing workflow execution with id: {}", execution.workflowId());
