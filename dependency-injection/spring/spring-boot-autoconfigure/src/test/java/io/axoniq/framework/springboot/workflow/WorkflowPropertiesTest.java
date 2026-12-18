@@ -112,6 +112,7 @@ class WorkflowPropertiesTest {
         private final ApplicationContextRunner autoConfigurationRunner = new ApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(WorkflowAutoConfiguration.class));
 
+        @SuppressWarnings("removal")
         @Test
         void snapshotsAreDisabledWithFiftyEventsPerSnapshotByDefault() {
             contextRunner.run(context -> {
@@ -122,17 +123,16 @@ class WorkflowPropertiesTest {
                 assertThat(snapshots.isEnabled()).isFalse();
                 assertThat(snapshots.getRunningWorkflows().getAfterEvents()).isEqualTo(50);
                 assertThat(snapshots.getWorkflowState().getAfterEvents()).isEqualTo(50);
-                assertThat(snapshots.getWaitAssociations().getAfterEvents()).isEqualTo(50);
             });
         }
 
+        @SuppressWarnings("removal")
         @Test
         void snapshotPropertiesBindFromTheApplicationProperties() {
             contextRunner.withPropertyValues(
                     "axon.workflow.snapshots.enabled=true",
                     "axon.workflow.snapshots.running-workflows.after-events=250",
-                    "axon.workflow.snapshots.workflow-state.after-events=75",
-                    "axon.workflow.snapshots.wait-associations.after-events=300"
+                    "axon.workflow.snapshots.workflow-state.after-events=75"
             ).run(context -> {
                 // when
                 var snapshots = context.getBean(WorkflowProperties.class).getSnapshots();
@@ -141,19 +141,17 @@ class WorkflowPropertiesTest {
                 assertThat(snapshots.isEnabled()).isTrue();
                 assertThat(snapshots.getRunningWorkflows().getAfterEvents()).isEqualTo(250);
                 assertThat(snapshots.getWorkflowState().getAfterEvents()).isEqualTo(75);
-                assertThat(snapshots.getWaitAssociations().getAfterEvents()).isEqualTo(300);
             });
         }
 
         @Test
-        void snapshotPoliciesAreRegisteredOnlyWhenSnapshotsAreEnabled() {
+        void onlyTheSnapshotPolicyOfTheWorkflowStateIsRegisteredWhenSnapshotsAreEnabled() {
             autoConfigurationRunner.run(context -> assertThat(context).doesNotHaveBean(SnapshotPolicy.class));
 
             autoConfigurationRunner.withPropertyValues("axon.workflow.snapshots.enabled=true")
                                    .run(context -> assertThat(context)
-                                           .hasBean(WorkflowConfigurationDefaults.RUNNING_WORKFLOWS_SNAPSHOT_POLICY)
                                            .hasBean(WorkflowConfigurationDefaults.WORKFLOW_STATE_SNAPSHOT_POLICY)
-                                           .hasBean(WorkflowConfigurationDefaults.WAIT_ASSOCIATIONS_SNAPSHOT_POLICY));
+                                           .getBeans(SnapshotPolicy.class).hasSize(1));
         }
     }
 
