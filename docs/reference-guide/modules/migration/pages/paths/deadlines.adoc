@@ -6,7 +6,7 @@
 Axon Framework 5 has no built-in deadline scheduling.
 We have decided against this, as it is rather straightforward to schedule messages yourself.
 You can schedule a command or an event yourself by picking your desired scheduling library and invoke the `CommandGateway` or `EventGateway` to dispatch the message at your desired time.
-For more on how we envision message scheduling going forward, be sure to check out our Message Scheduling guide link:https://docs.axoniq.io/message-scheduling-guide/development/[here].
+For more on how we envision message scheduling going forward, be sure to check out our Message Scheduling guide xref:message-scheduling-guide:ROOT:index.adoc[here].
 
 However, we are aware you have perhaps already scheduled deadlines and want to move those to Axon Framework 5. To that end, we added `axoniq-legacy` that allows migrating already-scheduled deadlines, the same way it allows migrating running sagas.
 The deadline support has moved over into `axoniq-legacy`, and takes a slightly different turn whether the deadline was scheduled in a <<saga-deadlines,saga>> or in an <<aggregate-deadlines,aggregate>>.
@@ -25,7 +25,7 @@ Be sure to check out <<aggregate-deadlines>> for more details on the exact struc
 . *Stop scheduling new deadlines.* For active sagas, the `DeadlineManager` can still be invoked.
 Just ensure you do not start any new sagas.
 For aggregates, you should remove the `DeadlineManager` entirely.
-Instead, schedule commands with your preferred scheduling tool yourself, as explained in more detail link:https://docs.axoniq.io/message-scheduling-guide/development/[here].
+Instead, schedule commands with your preferred scheduling tool yourself, as explained in more detail xref:message-scheduling-guide:ROOT:index.adoc[here].
 . *Wait for scheduled deadlines to drain.* Monitor the deadline manager's store for outstanding deadlines against the migrated entity type, and watch the count fall to zero.
 . *Retire the deadline manager* once there are no more outstanding deadlines for the migrated entity.
 You can then remove all remaining usage of the `DeadlineManager`.
@@ -77,44 +77,10 @@ A deadline that fires before the manager exists fails without a retry, and Quart
 * *JobRunr cannot cancel all deadlines within a scope.* `JobRunrDeadlineManager.cancelAllWithinScope` throws an
 `UnsupportedOperationException`, as it did in Axon Framework 4. Cancel JobRunr deadlines by their schedule identifier instead.
 * *db-scheduler also holds the scheduled events of Axon Framework 4.* Axon Framework 4's db-scheduler
-auto-configuration also registered the event scheduler's `AxonScheduledEvent` task.
-db-scheduler deletes all executions of a task no node knows, once the first one has been unresolved for
-`deleteUnresolvedAfter` (14 days by default).
-+
-With `axoniq-legacy`, Spring Boot registers this task as well, as the `eventDataTask` bean, whichever event scheduler
-your application uses.
-The events fire through your application's `DbSchedulerEventScheduler` bean.
-If your application's `EventScheduler` is another one, db-scheduler retries the events every five minutes, without
-firing them, until you define a `DbSchedulerEventScheduler` bean.
-+
-Without Spring Boot, create your `Scheduler` with the event task next to the deadline task.
-Use `DbSchedulerEventScheduler.binaryTask` when your Axon Framework 4 event scheduler used the default binary task
-data, and `humanReadableTask` when it was built with `useBinaryPojo(false)`.
-In that case, build the new event scheduler with `useBinaryPojo(false)` as well.
-The task needs the event scheduler, and the event scheduler needs the `Scheduler`.
-A `DbSchedulerEventSchedulerSupplier` breaks this cycle: set the event scheduler on it once you have built it.
-+
-[source,java]
-----
-DbSchedulerDeadlineManagerSupplier deadlineManagerSupplier = new DbSchedulerDeadlineManagerSupplier();
-DbSchedulerEventSchedulerSupplier eventSchedulerSupplier = new DbSchedulerEventSchedulerSupplier();
-Scheduler scheduler = Scheduler.create(dataSource,
-                                       DbSchedulerDeadlineManager.binaryTask(deadlineManagerSupplier),
-                                       DbSchedulerEventScheduler.binaryTask(eventSchedulerSupplier))
-                               .build();
-
-DbSchedulerEventScheduler eventScheduler =
-        DbSchedulerEventScheduler.builder()
-                                 .scheduler(scheduler)
-                                 // the counterpart of the serializer your Axon Framework 4 event scheduler used
-                                 .converter(new JacksonConverter())
-                                 .eventSink(configuration.getComponent(EventSink.class))
-                                 .unitOfWorkFactory(configuration.getComponent(UnitOfWorkFactory.class))
-                                 .build();
-eventSchedulerSupplier.set(eventScheduler);
-----
-+
-Until the supplier holds an event scheduler, db-scheduler retries the events every five minutes, without firing them.
+auto-configuration also registered the event scheduler's `AxonScheduledEvent` task, so the same `Scheduler` needs
+that task next to the deadline task.
+The xref:migration:paths/event-schedulers.adoc#db-scheduler[event scheduler migration] explains how to keep these
+events firing.
 
 [#saga-deadlines]
 == Saga deadlines
