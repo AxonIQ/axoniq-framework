@@ -545,7 +545,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      * configuration, for example to expose the events stored before as well.
      *
      * @param processorName the name of the processor that exposes the events
-     * @param sinkName      the name of the sink to publish through, configured with {@link #sink}
+     * @param sinkName      the name of the sink to expose events through, configured with {@link #sink}
      * @param eventTypes    the payload types of the events to expose
      * @return this connector, for chaining
      * @throws AxonConfigurationException if no event types are given
@@ -587,7 +587,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      * instead.
      *
      * @param processorName the name of the processor that exposes the events
-     * @param sinkName      the name of the sink to publish through, configured with {@link #sink}
+     * @param sinkName      the name of the sink to expose events through, configured with {@link #sink}
      * @param eventTypes    the payload types of the events to expose
      * @param customization adjusts the processor's configuration, such as its initial token or segment count
      * @return this connector, for chaining
@@ -620,7 +620,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      * {@link #exposeEvents(String, String, Set, BiFunction)} to adjust its configuration.
      *
      * @param processorName the name of the processor that exposes the events
-     * @param sinkName      the name of the sink to publish through, configured with {@link #sink}
+     * @param sinkName      the name of the sink to expose events through, configured with {@link #sink}
      * @param eventNames    the names of the events to expose
      * @return this connector, for chaining
      * @throws AxonConfigurationException if no event names are given
@@ -637,7 +637,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      * {@code customization}.
      *
      * @param processorName the name of the processor that exposes the events
-     * @param sinkName      the name of the sink to publish through, configured with {@link #sink}
+     * @param sinkName      the name of the sink to expose events through, configured with {@link #sink}
      * @param eventNames    the names of the events to expose
      * @param customization adjusts the processor's configuration, such as its initial token or segment count
      * @return this connector, for chaining
