@@ -60,12 +60,22 @@ Without it, declare the `kafka-clients` version in the build to use the 3.9 line
 </dependency>
 ----
 
-[#guide]
-== Guide
+[#contents]
+== Contents
 
-The connector's guide consists of these pages:
+[cols="<,<"]
+|===
+|Page |Contents
 
-* xref:kafka/publishing.adoc[] describes the sinks that publish events to Kafka.
-* xref:kafka/consuming.adoc[] describes the two event sources that event processors read Kafka topics with.
-* xref:kafka/failure-handling.adoc[] describes what happens when handling an event fails, when a record carries no event, and how a source reports its status.
-* xref:kafka/configuration.adoc[] describes how to configure the connector, with the Configuration API or with Spring Boot, and the format of the records.
+|xref:kafka/publishing.adoc[Publishing]
+|The sinks that publish events to Kafka, including how to publish from a handler, how to expose events as they are, and the confirmation modes.
+
+|xref:kafka/consuming.adoc[Consuming]
+|The two event sources that event processors read Kafka topics with, the streamable source and the subscribable source.
+
+|xref:kafka/failure-handling.adoc[Failure handling]
+|What happens when handling an event fails, when a record carries no event, and how a source reports its status.
+
+|xref:kafka/configuration.adoc[Configuration]
+|How to configure the connector, with the Configuration API or with Spring Boot, and the format of the records.
+|===
