@@ -1,7 +1,7 @@
 # ADR-003: Failed events are handled by the event processor, not by Kafka dead-letter topics
 
 - Name: Failed events are handled by the event processor, not by Kafka dead-letter topics
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-17
 - See also: [ADR-002](./002-separate-streaming-and-subscribing-consumption.md) — the two kinds of source
 

@@ -1,7 +1,7 @@
 # ADR-004: Events are published through explicit sinks, with one Kafka transaction per processing context
 
 - Name: Events are published through explicit sinks, with one Kafka transaction per processing context
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-17
 - See also: [ADR-001](./001-build-on-axon-framework-5.md) — why nothing is published automatically
 

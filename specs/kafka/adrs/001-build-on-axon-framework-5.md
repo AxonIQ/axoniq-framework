@@ -1,7 +1,7 @@
 # ADR-001: Build the Kafka connector on Axon Framework 5's abstractions instead of porting the Axon Framework 4 extension
 
 - Name: Build the Kafka connector on Axon Framework 5's abstractions instead of porting the Axon Framework 4 extension
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-17
 - See also: [ADR-002](./002-separate-streaming-and-subscribing-consumption.md) — how events are consumed;
   [ADR-004](./004-explicit-sinks-and-transactional-publishing.md) — how events are published

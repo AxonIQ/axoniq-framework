@@ -1,7 +1,7 @@
 # ADR-002: Streaming and subscribing consumption are separate implementations
 
 - Name: Streaming and subscribing consumption are separate implementations
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-17
 - See also: [ADR-003](./003-failed-events-handled-by-processor.md) — what happens to events whose handling fails
 

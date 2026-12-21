@@ -1,7 +1,7 @@
 # ADR-005: A KafkaConnector is a root-level configuration enhancer that owns its Kafka clients
 
 - Name: A KafkaConnector is a root-level configuration enhancer that owns its Kafka clients
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-17
 - See also: [ADR-004](./004-explicit-sinks-and-transactional-publishing.md) — sinks and exposures
 

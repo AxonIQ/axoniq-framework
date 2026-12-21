@@ -1,7 +1,7 @@
 # ADR-006: The connector supports kafka-clients 3.9 and 4.x
 
 - Name: The connector supports kafka-clients 3.9 and 4.x
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-17
 
 ## Context

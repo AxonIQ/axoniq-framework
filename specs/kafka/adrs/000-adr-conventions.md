@@ -1,7 +1,7 @@
 # ADR-000: Kafka connector ADRs follow the project's ADR conventions
 
 - Name: Kafka connector ADRs follow the project's ADR conventions
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-17
 
 The format is defined in [ADR-000 of the workflow ADRs](../../workflow/adrs/000-adr-conventions.md). In addition:
