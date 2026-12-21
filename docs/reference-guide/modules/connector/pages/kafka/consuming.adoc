@@ -41,6 +41,9 @@ A `KafkaStreamableEventSource` reads every partition of the subscribed topics wi
 The processor stores its progress as a `KafkaTrackingToken` and distributes the events over its segments with its sequencing policy.
 Partitions added to a topic later, and topics created later that match a subscription pattern, are read from their beginning once the source discovers them.
 
+[#streamable_sequencing]
+=== Sequencing events
+
 A pooled streaming processor processes the events of each partition in order, and events of different partitions concurrently, matching Kafka's own ordering guarantee.
 No configuration is needed for that:
 
@@ -61,6 +64,9 @@ To fall back to the framework's default for events from Kafka too, handling them
 
 Segments are assigned by hash, so with fewer partitions than segments, some segments stay idle.
 
+[#streamable_token]
+=== Tracking token position
+
 [IMPORTANT]
 ====
 *A `KafkaTrackingToken` holds the offset of the next record to read*, not the offset of the last record that was read.
@@ -69,6 +75,9 @@ This is Kafka's own convention for consumer positions and committed offsets.
 A partition that the token does not mention is read from its earliest available record.
 A partition that it mentions is read from the token's offset, also when that is 0.
 ====
+
+[#streamable_retention]
+=== Retention gaps
 
 When Kafka has deleted the records at a processor's position under the topic's retention settings, the `RetentionGapPolicy` decides what happens.
 That includes a position of 0 in a partition whose first records Kafka has deleted since the token was created, for example when a processor that started at the end of an empty partition was down for longer than the topic's retention.
@@ -81,11 +90,17 @@ Records that still exist are never skipped.
 A position beyond the end of a partition always fails the event stream, whatever the policy: the partition holds fewer records than the processor has read, for example because the topic was deleted and created again.
 Reset the processor to read such a topic anew.
 
+[#streamable_isolation]
+=== Isolation level
+
 The source reads with `isolation.level=read_committed`: records of aborted Kafka transactions are skipped, and reading stops before the records of open ones.
-To read uncommitted records, set `isolation.level` in the source's own consumer properties, with `consumerProperties` or the source's `properties.isolation.level` property in Spring Boot.
+To read uncommitted records, set `isolation.level` in the source's own consumer properties, with `withConsumerProperties` or the source's `properties.isolation.level` property in Spring Boot.
 An `isolation.level` in the settings for all clients, given to `KafkaConnector.create` or under `axon.kafka.properties`, does not change it: the source's default takes precedence over those.
 The tokens that the source's `firstToken`, `latestToken` and `tokenAt` return, for example as a processor's initial token or when a processor is reset, are looked up with the same isolation level.
 With `read_committed`, `latestToken` therefore points at the first record of a Kafka transaction that is still open, not past it, so a processor that starts at the end of a topic still reads the records of that transaction once it commits.
+
+[#streamable_delivery]
+=== Delivery guarantees and skipped records
 
 Events are delivered at least once.
 Records that a processor skips, because they carry no event or do not match the processor's criteria, advance the token only together with the next event the processor handles.
@@ -96,11 +111,17 @@ When the processor reopens its stream from the lowest position of its segments, 
 `tokenAt` positions a processor at the first record of every partition with a timestamp at or after the given time.
 The sink sets the record timestamp to the event's timestamp, unless the topic is configured to use the time the broker appended the record.
 
+[#streamable_threads]
+=== Polling threads
+
 Every event stream that a processor opens polls Kafka on a thread of its own, for as long as the stream is open.
 The source creates these threads with its `ThreadFactory`, by default an `AxonThreadFactory` named after the source.
-Set another one with `threadFactory(...)` on the source's configuration, for example to control the names or the priority of the threads.
+Set another one with `withThreadFactory(...)` on the source's configuration, for example to control the names or the priority of the threads.
 The default threads are not daemon threads, like those of Axon Framework's event processors: they keep the JVM running until the source stops, which shutting down the configuration does.
 To let the JVM exit without that, give a `ThreadFactory` that creates daemon threads.
+
+[#streamable_combining]
+=== Combining with other sources
 
 A streamable source combines with other sources, such as the event store, in a `MultiStreamableEventSource`, see xref:events:event-processors/streaming.adoc#_multiple_event_sources[Multiple event sources].
 
@@ -115,17 +136,20 @@ The source commits offsets per poll: once all records of a partition that one po
 When a record fails and is retried, it commits the offset of the failed record, keeping the progress of the records before it.
 A crash before a commit processes the records of that poll again.
 
+[#subscribable_threads]
+=== Polling and processing threads
+
 A slow handler does not get its consumer evicted from the group: while the events of a partition are processed, the partition is paused and the consumer keeps polling.
 
 Every consumer polls Kafka on a thread of its own, which the source creates with its `ThreadFactory`, by default an `AxonThreadFactory` named after the consumer group.
-Set another one with `threadFactory(...)` on the source's configuration.
+Set another one with `withThreadFactory(...)` on the source's configuration.
 The default threads are not daemon threads, like those of Axon Framework's event processors: they keep the JVM running until the source stops, which shutting down the configuration does.
 To let the JVM exit without that, give a `ThreadFactory` that creates daemon threads.
 The polling threads never process events.
 
 The source processes events on virtual threads.
 On JDK 21 to 23, a virtual thread that blocks inside `synchronized` code, as some JDBC drivers and other libraries do, pins the platform thread that carries it; with more such partitions busy than there are processor cores, processing stalls.
-To process events on threads of your choice instead, give the source an executor with `executor(executor)`, or, in Spring Boot, define an `Executor` bean qualified with the source's name, for example `@Qualifier("parcel-group")`.
+To process events on threads of your choice instead, give the source an executor with `withExecutor(executor)`, or, in Spring Boot, define an `Executor` bean qualified with the source's name, for example `@Qualifier("parcel-group")`.
 The application owns that executor: the source does not shut it down when it stops.
 An executor with fewer threads than the partitions a consumer processes at once makes partitions wait for each other.
 A record whose task the executor rejects, for example because its queue is full, is retried after the retry backoff, without applying the failed-record policy, as its event never ran.
@@ -133,9 +157,15 @@ The executor must run every task it is given on a thread of its own, or reject i
 An executor that discards tasks silently would leave partitions paused without notice, and one that runs rejected tasks on the submitting thread would process events on a polling thread.
 The source therefore refuses a `ThreadPoolExecutor` with `DiscardPolicy`, `DiscardOldestPolicy` or `CallerRunsPolicy`, failing the configuration.
 
+[#subscribable_isolation]
+=== Isolation level
+
 The source reads with `isolation.level=read_committed`: records of aborted Kafka transactions are skipped, and consumption stops before the records of open ones.
-To read uncommitted records, set `isolation.level` in the source's own consumer properties, with `consumerProperties` or the source's `properties.isolation.level` property in Spring Boot.
+To read uncommitted records, set `isolation.level` in the source's own consumer properties, with `withConsumerProperties` or the source's `properties.isolation.level` property in Spring Boot.
 An `isolation.level` in the settings for all clients, given to `KafkaConnector.create` or under `axon.kafka.properties`, does not change it: the source's default takes precedence over those.
+
+[#subscribable_group]
+=== Consumer group and static membership
 
 A source belongs to one processor.
 A second processor on the same topics needs a source, and a consumer group, of its own.
@@ -145,8 +175,11 @@ A `group.instance.id` in its consumer properties enables static membership.
 Every consumer needs an identifier of its own, so with more than one consumer per instance, the source suffixes it with each consumer's index: `<group.instance.id>-0`, `<group.instance.id>-1`, and so on.
 Every application instance needs identifiers of its own too: instances configured with the same `group.instance.id` keep fencing each other off, which the source logs as an error naming that cause while it keeps retrying.
 
+[#subscribable_position]
+=== Initial position and retention gaps
+
 A new consumer group starts at the earliest record of every partition, and so does a partition that is added to a topic later.
-To process only the records published from then on, set the initial position to `LATEST`, with `initialPosition(InitialPosition.LATEST)` or `axon.kafka.subscribable-sources.<source>.initial-position=latest`.
+To process only the records published from then on, set the initial position to `LATEST`, with `withInitialPosition(InitialPosition.LATEST)` or `axon.kafka.subscribable-sources.<source>.initial-position=latest`.
 A partition added to a topic later then also starts at its end, once the group first picks it up, so records published to it before then are not processed.
 The source commits that end position right away, so a rebalance or restart before the first record arrives does not skip the records published in the meantime.
 A group that resumes continues from its committed offsets, whatever the initial position.
@@ -158,6 +191,9 @@ The initial position and the policy are independent of each other, and both rely
 Setting `auto.offset.reset` in the source's consumer properties replaces both with Kafka's own reset.
 In Spring Boot, combining it with an `initial-position` or `retention-gap-policy` other than the default on the same source fails the application at startup.
 Prefer the initial position over `auto.offset.reset=latest`: the latter also applies to retention gaps, which then silently skip to the end of the partition.
+
+[#subscribable_stopping]
+=== Stopping the source
 
 When the application stops, the source gives events in progress the revocation timeout to finish, counted from the stop request, and commits their offsets.
 Stopping takes at most the revocation timeout plus 15 seconds, and the application's lifecycle must give the phase in which subscribable sources stop at least that long.
