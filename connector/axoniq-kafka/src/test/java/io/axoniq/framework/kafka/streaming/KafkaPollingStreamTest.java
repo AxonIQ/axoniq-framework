@@ -20,8 +20,8 @@ import io.axoniq.framework.kafka.utils.ConsumedRecords;
 import io.axoniq.framework.kafka.utils.RecordingEntitlementManager;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.MockConsumer;
-import org.apache.kafka.clients.consumer.OffsetResetStrategy;
 import org.apache.kafka.clients.consumer.OffsetOutOfRangeException;
+import org.apache.kafka.clients.consumer.OffsetResetStrategy;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.TopicPartition;
@@ -47,7 +47,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
-import static org.assertj.core.api.Assertions.*;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 class KafkaPollingStreamTest {
@@ -115,7 +115,7 @@ class KafkaPollingStreamTest {
 
     private KafkaStreamableEventSourceConfiguration configuration() {
         return KafkaStreamableEventSourceConfiguration.create(codec, TopicSubscription.topics(TOPIC))
-                                                      .pollTimeout(Duration.ofMillis(10));
+                                                      .withPollTimeout(Duration.ofMillis(10));
     }
 
     private MessageStream<EventMessage> open(KafkaStreamableEventSourceConfiguration configuration,
@@ -214,7 +214,7 @@ class KafkaPollingStreamTest {
 
             // when
             MessageStream<EventMessage> stream = open(
-                    configuration().retentionGapPolicy(RetentionGapPolicy.RESET_TO_EARLIEST),
+                    configuration().withRetentionGapPolicy(RetentionGapPolicy.RESET_TO_EARLIEST),
                     KafkaTrackingToken.of(Map.of(P0, 0L))
             );
 
@@ -238,7 +238,7 @@ class KafkaPollingStreamTest {
 
             // when
             MessageStream<EventMessage> stream = open(
-                    configuration().retentionGapPolicy(RetentionGapPolicy.RESET_TO_EARLIEST),
+                    configuration().withRetentionGapPolicy(RetentionGapPolicy.RESET_TO_EARLIEST),
                     KafkaTrackingToken.of(Map.of(P0, 2L))
             );
 
@@ -257,7 +257,7 @@ class KafkaPollingStreamTest {
 
             // when
             MessageStream<EventMessage> stream = open(
-                    configuration().retentionGapPolicy(RetentionGapPolicy.RESET_TO_EARLIEST),
+                    configuration().withRetentionGapPolicy(RetentionGapPolicy.RESET_TO_EARLIEST),
                     KafkaTrackingToken.of(Map.of(P0, 100L))
             );
 
@@ -301,7 +301,7 @@ class KafkaPollingStreamTest {
 
             // when
             MessageStream<EventMessage> stream = open(
-                    configuration().undecodableRecordPolicy(UndecodableRecordPolicy.FAIL),
+                    configuration().withUndecodableRecordPolicy(UndecodableRecordPolicy.FAIL),
                     failing,
                     KafkaTrackingToken.empty()
             );
@@ -346,7 +346,7 @@ class KafkaPollingStreamTest {
 
             // when
             MessageStream<EventMessage> stream = open(
-                    configuration().metadataRefreshInterval(Duration.ofMillis(1)),
+                    configuration().withMetadataRefreshInterval(Duration.ofMillis(1)),
                     KafkaTrackingToken.empty()
             );
 
@@ -371,8 +371,12 @@ class KafkaPollingStreamTest {
 
             // when
             MessageStream<EventMessage> stream = open(
-                    configuration().metadataRefreshInterval(Duration.ofMillis(1)), codec, KafkaTrackingToken.empty(),
-                    EventCriteria.havingAnyTag(), new RecordingEntitlementManager(), refreshNeverCompletes
+                    configuration().withMetadataRefreshInterval(Duration.ofMillis(1)),
+                    codec,
+                    KafkaTrackingToken.empty(),
+                    EventCriteria.havingAnyTag(),
+                    new RecordingEntitlementManager(),
+                    refreshNeverCompletes
             );
 
             // then
@@ -387,7 +391,7 @@ class KafkaPollingStreamTest {
             CompletableFuture<Set<TopicPartition>> lookup = new CompletableFuture<>();
             consumer.schedulePollTask(() -> consumer.addRecord(record(P0, 0)));
             MessageStream<EventMessage> stream = open(
-                    configuration().pollTimeout(Duration.ofMinutes(1)), codec, KafkaTrackingToken.empty(),
+                    configuration().withPollTimeout(Duration.ofMinutes(1)), codec, KafkaTrackingToken.empty(),
                     EventCriteria.havingAnyTag(), new RecordingEntitlementManager(), () -> lookup
             );
 
@@ -444,7 +448,7 @@ class KafkaPollingStreamTest {
             });
 
             // when
-            MessageStream<EventMessage> stream = open(configuration().bufferSize(1), KafkaTrackingToken.empty());
+            MessageStream<EventMessage> stream = open(configuration().withBufferSize(1), KafkaTrackingToken.empty());
 
             // then
             await().atMost(Duration.ofSeconds(5)).until(() -> consumer.paused().containsAll(List.of(P0, P1)));
@@ -510,7 +514,7 @@ class KafkaPollingStreamTest {
 
             // when
             MessageStream<EventMessage> stream = open(
-                    configuration().undecodableRecordPolicy(UndecodableRecordPolicy.FAIL),
+                    configuration().withUndecodableRecordPolicy(UndecodableRecordPolicy.FAIL),
                     KafkaTrackingToken.empty()
             );
 
@@ -559,7 +563,7 @@ class KafkaPollingStreamTest {
             List<Thread> created = new ArrayList<>();
             KafkaPollingStream<byte[]> stream = new KafkaPollingStream<>(
                     consumer, KafkaPollingStreamTest.this::partitions,
-                    configuration().threadFactory(runnable -> {
+                    configuration().withThreadFactory(runnable -> {
                         Thread thread = new Thread(runnable, "kafka-test");
                         created.add(thread);
                         return thread;

@@ -21,11 +21,11 @@ import java.util.concurrent.Executor;
 import static org.axonframework.common.BuilderUtils.*;
 
 /**
- * The settings of a {@link KafkaEventSink}: how it encodes events, where it publishes them, and how it confirms
- * that they reached Kafka.
+ * The settings of a {@link KafkaEventSink}: how it encodes events, where it publishes them, and how it confirms that
+ * they reached Kafka.
  * <p>
- * Start from {@link #create(KafkaEventCodec, TopicResolver)} and adjust the defaults with the fluent setters, which
- * change this configuration and return it. The defaults are:
+ * Start from {@link #create(KafkaEventCodec, TopicResolver)} and adjust the defaults with the {@code with} methods,
+ * which return a modified copy. The defaults are:
  * <ul>
  *     <li>records are published {@link RecordKeyResolver#none() without a key};</li>
  *     <li>the {@link ConfirmationMode#WAIT_FOR_ACK} confirmation mode, with an acknowledgement timeout of
@@ -38,12 +38,13 @@ import static org.axonframework.common.BuilderUtils.*;
  * KafkaEventSinkConfiguration configuration =
  *         KafkaEventSinkConfiguration.create(new DefaultKafkaEventCodec(eventConverter),
  *                                            TopicResolver.fixed("parcels"))
- *                                    .recordKeyResolver(RecordKeyResolver.fromMetadata("parcelId"))
- *                                    .transactionalIdPrefix("parcel-service-1-")
- *                                    .confirmationMode(ConfirmationMode.TRANSACTIONAL);
+ *                                    .withRecordKeyResolver(RecordKeyResolver.fromMetadata("parcelId"))
+ *                                    .withTransactionalIdPrefix("parcel-service-1-")
+ *                                    .withConfirmationMode(ConfirmationMode.TRANSACTIONAL);
  * }</pre>
  *
  * @author Allard Buijze
+ * @author Steven van Beelen
  * @since 5.5.0
  */
 public final class KafkaEventSinkConfiguration {
@@ -64,18 +65,35 @@ public final class KafkaEventSinkConfiguration {
     public static final int DEFAULT_MAX_IDLE_PRODUCERS = 10;
 
     private final KafkaEventCodec<?> codec;
-    private TopicResolver topicResolver;
-    private RecordKeyResolver recordKeyResolver = RecordKeyResolver.none();
-    private ConfirmationMode confirmationMode = DEFAULT_CONFIRMATION_MODE;
-    private Duration ackTimeout = DEFAULT_ACK_TIMEOUT;
-    private @Nullable String transactionalIdPrefix;
-    private int maxIdleProducers = DEFAULT_MAX_IDLE_PRODUCERS;
-    private Map<String, Object> producerProperties = Map.of();
-    private @Nullable Executor commitExecutor;
+    private final TopicResolver topicResolver;
+    private final RecordKeyResolver recordKeyResolver;
+    private final ConfirmationMode confirmationMode;
+    private final Duration ackTimeout;
+    private final @Nullable String transactionalIdPrefix;
+    private final int maxIdleProducers;
+    private final Map<String, Object> producerProperties;
+    private final @Nullable Executor commitExecutor;
 
-    private KafkaEventSinkConfiguration(KafkaEventCodec<?> codec, TopicResolver topicResolver) {
-        this.codec = Objects.requireNonNull(codec, "The codec must not be null.");
-        this.topicResolver = Objects.requireNonNull(topicResolver, "The topicResolver must not be null.");
+    private KafkaEventSinkConfiguration(
+            KafkaEventCodec<?> codec,
+            TopicResolver topicResolver,
+            RecordKeyResolver recordKeyResolver,
+            ConfirmationMode confirmationMode,
+            Duration ackTimeout,
+            @Nullable String transactionalIdPrefix,
+            int maxIdleProducers,
+            Map<String, Object> producerProperties,
+            @Nullable Executor commitExecutor
+    ) {
+        this.codec = codec;
+        this.topicResolver = topicResolver;
+        this.recordKeyResolver = recordKeyResolver;
+        this.confirmationMode = confirmationMode;
+        this.ackTimeout = ackTimeout;
+        this.transactionalIdPrefix = transactionalIdPrefix;
+        this.maxIdleProducers = maxIdleProducers;
+        this.producerProperties = producerProperties;
+        this.commitExecutor = commitExecutor;
     }
 
     /**
@@ -87,18 +105,26 @@ public final class KafkaEventSinkConfiguration {
      * @return a configuration with the given {@code codec} and {@code topicResolver}, and defaults otherwise
      */
     public static KafkaEventSinkConfiguration create(KafkaEventCodec<?> codec, TopicResolver topicResolver) {
-        return new KafkaEventSinkConfiguration(codec, topicResolver);
+        KafkaEventCodec<?> newCodec = Objects.requireNonNull(codec, "The codec must not be null.");
+        TopicResolver newTopicResolver = Objects.requireNonNull(topicResolver, "The topicResolver must not be null.");
+        return new KafkaEventSinkConfiguration(
+                newCodec, newTopicResolver, RecordKeyResolver.none(), DEFAULT_CONFIRMATION_MODE, DEFAULT_ACK_TIMEOUT,
+                null, DEFAULT_MAX_IDLE_PRODUCERS, Map.of(), null
+        );
     }
 
     /**
      * Resolves the topic of each event with the given {@code topicResolver}.
      *
      * @param topicResolver the resolver of the topic to publish each event to
-     * @return the current instance, for fluent interfacing
+     * @return a copy of this configuration with the changed setting
      */
-    public KafkaEventSinkConfiguration topicResolver(TopicResolver topicResolver) {
-        this.topicResolver = Objects.requireNonNull(topicResolver, "The topicResolver must not be null.");
-        return this;
+    public KafkaEventSinkConfiguration withTopicResolver(TopicResolver topicResolver) {
+        TopicResolver newTopicResolver = Objects.requireNonNull(topicResolver, "The topicResolver must not be null.");
+        return new KafkaEventSinkConfiguration(
+                codec, newTopicResolver, recordKeyResolver, confirmationMode, ackTimeout, transactionalIdPrefix,
+                maxIdleProducers, producerProperties, commitExecutor
+        );
     }
 
     /**
@@ -106,40 +132,50 @@ public final class KafkaEventSinkConfiguration {
      * which publishes records without a key.
      *
      * @param recordKeyResolver the resolver of the key of each record
-     * @return the current instance, for fluent interfacing
+     * @return a copy of this configuration with the changed setting
      */
-    public KafkaEventSinkConfiguration recordKeyResolver(RecordKeyResolver recordKeyResolver) {
-        this.recordKeyResolver = Objects.requireNonNull(recordKeyResolver,
-                                                        "The recordKeyResolver must not be null.");
-        return this;
+    public KafkaEventSinkConfiguration withRecordKeyResolver(RecordKeyResolver recordKeyResolver) {
+        RecordKeyResolver newRecordKeyResolver =
+                Objects.requireNonNull(recordKeyResolver, "The recordKeyResolver must not be null.");
+        return new KafkaEventSinkConfiguration(
+                codec, topicResolver, newRecordKeyResolver, confirmationMode, ackTimeout, transactionalIdPrefix,
+                maxIdleProducers, producerProperties, commitExecutor
+        );
     }
 
     /**
      * Sets how the sink confirms that records reached Kafka. The {@link ConfirmationMode#TRANSACTIONAL} mode also
-     * requires a {@link #transactionalIdPrefix(String) transactional identifier prefix}. Defaults to
+     * requires a {@link #withTransactionalIdPrefix(String) transactional identifier prefix}. Defaults to
      * {@link #DEFAULT_CONFIRMATION_MODE}.
      *
      * @param confirmationMode how the sink confirms that records reached Kafka
-     * @return the current instance, for fluent interfacing
+     * @return a copy of this configuration with the changed setting
      */
-    public KafkaEventSinkConfiguration confirmationMode(ConfirmationMode confirmationMode) {
-        this.confirmationMode = Objects.requireNonNull(confirmationMode, "The confirmationMode must not be null.");
-        return this;
+    public KafkaEventSinkConfiguration withConfirmationMode(ConfirmationMode confirmationMode) {
+        ConfirmationMode newConfirmationMode =
+                Objects.requireNonNull(confirmationMode, "The confirmationMode must not be null.");
+        return new KafkaEventSinkConfiguration(
+                codec, topicResolver, recordKeyResolver, newConfirmationMode, ackTimeout, transactionalIdPrefix,
+                maxIdleProducers, producerProperties, commitExecutor
+        );
     }
 
     /**
-     * Sets how long the {@link ConfirmationMode#WAIT_FOR_ACK} mode waits for Kafka to acknowledge records. Defaults
-     * to {@link #DEFAULT_ACK_TIMEOUT}.
+     * Sets how long the {@link ConfirmationMode#WAIT_FOR_ACK} mode waits for Kafka to acknowledge records. Defaults to
+     * {@link #DEFAULT_ACK_TIMEOUT}.
      *
      * @param ackTimeout how long to wait for Kafka to acknowledge records, which must be positive
-     * @return the current instance, for fluent interfacing
+     * @return a copy of this configuration with the changed setting
      * @throws AxonConfigurationException if the {@code ackTimeout} is zero or negative
      */
-    public KafkaEventSinkConfiguration ackTimeout(Duration ackTimeout) {
+    public KafkaEventSinkConfiguration withAckTimeout(Duration ackTimeout) {
         Objects.requireNonNull(ackTimeout, "The ackTimeout must not be null.");
         assertThat(ackTimeout, Duration::isPositive, "The ackTimeout must be positive.");
-        this.ackTimeout = ackTimeout;
-        return this;
+        Duration newAckTimeout = ackTimeout;
+        return new KafkaEventSinkConfiguration(
+                codec, topicResolver, recordKeyResolver, confirmationMode, newAckTimeout, transactionalIdPrefix,
+                maxIdleProducers, producerProperties, commitExecutor
+        );
     }
 
     /**
@@ -150,14 +186,17 @@ public final class KafkaEventSinkConfiguration {
      * longer uses expire after the producer's {@code transaction.timeout.ms}. Defaults to no prefix.
      *
      * @param transactionalIdPrefix the prefix of the transactional identifiers of this sink's producers
-     * @return the current instance, for fluent interfacing
+     * @return a copy of this configuration with the changed setting
      * @throws AxonConfigurationException if the {@code transactionalIdPrefix} is blank
      */
-    public KafkaEventSinkConfiguration transactionalIdPrefix(String transactionalIdPrefix) {
+    public KafkaEventSinkConfiguration withTransactionalIdPrefix(String transactionalIdPrefix) {
         Objects.requireNonNull(transactionalIdPrefix, "The transactionalIdPrefix must not be null.");
-        this.transactionalIdPrefix = assertNonBlank(transactionalIdPrefix,
-                                                    "The transactionalIdPrefix must not be blank.");
-        return this;
+        String newTransactionalIdPrefix =
+                assertNonBlank(transactionalIdPrefix, "The transactionalIdPrefix must not be blank.");
+        return new KafkaEventSinkConfiguration(
+                codec, topicResolver, recordKeyResolver, confirmationMode, ackTimeout, newTransactionalIdPrefix,
+                maxIdleProducers, producerProperties, commitExecutor
+        );
     }
 
     /**
@@ -171,35 +210,43 @@ public final class KafkaEventSinkConfiguration {
      * {@link #DEFAULT_MAX_IDLE_PRODUCERS}. The other confirmation modes ignore this setting.
      *
      * @param maxIdleProducers the most transactional producers to keep idle, which must be positive
-     * @return the current instance, for fluent interfacing
+     * @return a copy of this configuration with the changed setting
      * @throws AxonConfigurationException if the {@code maxIdleProducers} is zero or negative
      */
-    public KafkaEventSinkConfiguration maxIdleProducers(int maxIdleProducers) {
+    public KafkaEventSinkConfiguration withMaxIdleProducers(int maxIdleProducers) {
         assertStrictPositive(maxIdleProducers, "The maxIdleProducers must be positive.");
-        this.maxIdleProducers = maxIdleProducers;
-        return this;
+        int newMaxIdleProducers = maxIdleProducers;
+        return new KafkaEventSinkConfiguration(
+                codec, topicResolver, recordKeyResolver, confirmationMode, ackTimeout, transactionalIdPrefix,
+                newMaxIdleProducers, producerProperties, commitExecutor
+        );
     }
 
     /**
      * Sets the producer settings specific to this sink, which take precedence over those of the
      * {@link io.axoniq.framework.kafka.common.KafkaClientFactory}. They must not set {@code transactional.id}: the sink
-     * sets the transactional identifiers of its producers itself, from the {@link #transactionalIdPrefix(String)
-     * transactional identifier prefix}. Defaults to no producer settings besides those of the client factory.
+     * sets the transactional identifiers of its producers itself, from the
+     * {@link #withTransactionalIdPrefix(String) transactional identifier prefix}. Defaults to no producer settings
+     * besides those of the client factory.
      *
      * @param producerProperties the producer settings specific to this sink, using the property names of the
      *                           {@code kafka-clients} library
-     * @return the current instance, for fluent interfacing
+     * @return a copy of this configuration with the changed setting
      * @throws AxonConfigurationException if the {@code producerProperties} set {@code transactional.id}
      */
-    public KafkaEventSinkConfiguration producerProperties(Map<String, Object> producerProperties) {
-        Map<String, Object> copy = Map.copyOf(Objects.requireNonNull(producerProperties,
-                                                                     "The producerProperties must not be null."));
+    public KafkaEventSinkConfiguration withProducerProperties(Map<String, Object> producerProperties) {
+        Map<String, Object> copy = Map.copyOf(
+                Objects.requireNonNull(producerProperties, "The producerProperties must not be null.")
+        );
         assertThat(copy, properties -> !properties.containsKey(ProducerConfig.TRANSACTIONAL_ID_CONFIG),
                    "The producerProperties must not set " + ProducerConfig.TRANSACTIONAL_ID_CONFIG + ": the sink sets "
                            + "the transactional identifiers of its producers itself, from the transactional "
                            + "identifier prefix of the TRANSACTIONAL confirmation mode.");
-        this.producerProperties = copy;
-        return this;
+        Map<String, Object> newProducerProperties = copy;
+        return new KafkaEventSinkConfiguration(
+                codec, topicResolver, recordKeyResolver, confirmationMode, ackTimeout, transactionalIdPrefix,
+                maxIdleProducers, newProducerProperties, commitExecutor
+        );
     }
 
     /**
@@ -208,16 +255,19 @@ public final class KafkaEventSinkConfiguration {
      * <p>
      * By default, the commit runs on, and blocks, the thread that commits the processing context, for at most the
      * producer's {@code max.block.ms}. With a commit executor, that thread is released, and the processing context
-     * completes its commit once the Kafka transaction has committed. Events published outside a processing context
-     * get a transaction of their own, which then runs entirely on the commit executor: beginning it, sending the
-     * records and committing it. The other confirmation modes ignore this setting.
+     * completes its commit once the Kafka transaction has committed. Events published outside a processing context get
+     * a transaction of their own, which then runs entirely on the commit executor: beginning it, sending the records
+     * and committing it. The other confirmation modes ignore this setting.
      *
      * @param commitExecutor the executor on which to commit Kafka transactions
-     * @return the current instance, for fluent interfacing
+     * @return a copy of this configuration with the changed setting
      */
-    public KafkaEventSinkConfiguration commitExecutor(Executor commitExecutor) {
-        this.commitExecutor = Objects.requireNonNull(commitExecutor, "The commitExecutor must not be null.");
-        return this;
+    public KafkaEventSinkConfiguration withCommitExecutor(Executor commitExecutor) {
+        Executor newCommitExecutor = Objects.requireNonNull(commitExecutor, "The commitExecutor must not be null.");
+        return new KafkaEventSinkConfiguration(
+                codec, topicResolver, recordKeyResolver, confirmationMode, ackTimeout, transactionalIdPrefix,
+                maxIdleProducers, producerProperties, newCommitExecutor
+        );
     }
 
     /**

@@ -32,7 +32,8 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
-import static org.assertj.core.api.Assertions.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class KafkaStreamableEventSourceTest {
 
@@ -51,8 +52,8 @@ class KafkaStreamableEventSourceTest {
         return new KafkaStreamableEventSource(
                 clientFactory,
                 KafkaStreamableEventSourceConfiguration.create(codec, TopicSubscription.topics("parcels"))
-                                                      .pollTimeout(Duration.ofMillis(10))
-                                                      .consumerProperties(consumerProperties),
+                                                       .withPollTimeout(Duration.ofMillis(10))
+                                                       .withConsumerProperties(consumerProperties),
                 new RecordingEntitlementManager()
         );
     }

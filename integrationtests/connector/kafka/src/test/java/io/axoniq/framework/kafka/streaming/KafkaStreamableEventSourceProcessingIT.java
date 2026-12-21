@@ -61,7 +61,7 @@ import java.util.function.UnaryOperator;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
 
-import static org.assertj.core.api.Assertions.*;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 /**
@@ -272,7 +272,7 @@ class KafkaStreamableEventSourceProcessingIT {
             KafkaStreamableEventSource source = new KafkaStreamableEventSource(
                     KafkaTestBroker.clientFactory(),
                     KafkaStreamableEventSourceConfiguration.create(codec, TopicSubscription.topics(topic))
-                                                          .metadataRefreshInterval(Duration.ofMillis(200))
+                                                           .withMetadataRefreshInterval(Duration.ofMillis(200))
             );
             cleanup.add(() -> source.shutdown().orTimeout(30, TimeUnit.SECONDS).join());
             publish("a", 0, 5);
@@ -381,8 +381,8 @@ class KafkaStreamableEventSourceProcessingIT {
         }
 
         /**
-         * Records, per partition, the offsets of the handled events in the order they were handled, and which
-         * segments handled events.
+         * Records, per partition, the offsets of the handled events in the order they were handled, and which segments
+         * handled events.
          */
         public static class OffsetRecorder {
 
@@ -490,8 +490,8 @@ class KafkaStreamableEventSourceProcessingIT {
         }
 
         /**
-         * Runs the processor until it handled the first events of both sources, stops it, adds events to both
-         * sources, and starts the processor again with the same token store.
+         * Runs the processor until it handled the first events of both sources, stops it, adds events to both sources,
+         * and starts the processor again with the same token store.
          *
          * @return the recorder of the second run
          */
@@ -610,8 +610,8 @@ class KafkaStreamableEventSourceProcessingIT {
             KafkaEventSink sink = new KafkaEventSink(
                     KafkaTestBroker.clientFactory(),
                     KafkaEventSinkConfiguration.create(codec, TopicResolver.fixed(outboundTopic))
-                                               .confirmationMode(mode)
-                                               .transactionalIdPrefix(outboundTopic + "-")
+                                               .withConfirmationMode(mode)
+                                               .withTransactionalIdPrefix(outboundTopic + "-")
             );
             cleanup.add(() -> sink.shutdown().orTimeout(30, TimeUnit.SECONDS).join());
             return sink;

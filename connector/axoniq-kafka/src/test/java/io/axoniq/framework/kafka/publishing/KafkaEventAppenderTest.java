@@ -35,7 +35,7 @@ class KafkaEventAppenderTest {
     private final KafkaEventSink sink = new KafkaEventSink(
             clientFactory,
             KafkaEventSinkConfiguration.create(CodecTestFixtures.defaultCodec(), TopicResolver.fixed(TOPIC))
-                                       .confirmationMode(ConfirmationMode.NONE)
+                                       .withConfirmationMode(ConfirmationMode.NONE)
     );
     private final ProcessingContext context =
             StubProcessingContext.withComponent(MessageTypeResolver.class, new AnnotationMessageTypeResolver());

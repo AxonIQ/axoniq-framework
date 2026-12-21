@@ -45,14 +45,14 @@ public class KafkaConfig {
                 KafkaConnector.create(Map.of(CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG, "localhost:9092"))
                               .sink("outbound", TopicResolver.fixed("parcels"), // <1>
                                     (config, sink) -> sink
-                                            .recordKeyResolver(RecordKeyResolver.fromMetadata("parcelId"))
-                                            .confirmationMode(ConfirmationMode.TRANSACTIONAL)
-                                            .transactionalIdPrefix("shipping-1-"))
+                                            .withRecordKeyResolver(RecordKeyResolver.fromMetadata("parcelId"))
+                                            .withConfirmationMode(ConfirmationMode.TRANSACTIONAL)
+                                            .withTransactionalIdPrefix("shipping-1-"))
                               .streamableSource("parcel-stream", TopicSubscription.topics("parcels")) // <2>
                               .subscribableSource("parcel-group", TopicSubscription.topics("parcels"), "billing", // <3>
                                                   (config, source) -> source
-                                                          .consumerCount(4)
-                                                          .failedRecordPolicy(
+                                                          .withConsumerCount(4)
+                                                          .withFailedRecordPolicy(
                                                                   FailedRecordPolicy.SKIP
                                                           ));
         // end::connector[]
@@ -128,7 +128,7 @@ public class KafkaConfig {
         // tag::record-key[]
         return KafkaConnector.create(Map.of(CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG, "localhost:9092"))
                              .sink("outbound", TopicResolver.fixed("parcels"),
-                                   (config, sink) -> sink.recordKeyResolver(
+                                   (config, sink) -> sink.withRecordKeyResolver(
                                            (event, context) -> event.payload() instanceof ParcelDispatched parcel
                                                    ? parcel.parcelId()
                                                    : null
@@ -140,7 +140,7 @@ public class KafkaConfig {
         // tag::batch[]
         return KafkaConnector.create(Map.of(CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG, "localhost:9092"))
                              .subscribableSource("parcel-group", TopicSubscription.topics("parcels"), "billing",
-                                                 (config, source) -> source.maxBatchSize(100));
+                                                 (config, source) -> source.withMaxBatchSize(100));
         // end::batch[]
     }
 

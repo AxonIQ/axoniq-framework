@@ -72,16 +72,16 @@ import static org.axonframework.common.BuilderUtils.assertThat;
  * {@link org.axonframework.messaging.core.annotation.InjectComponent}), with plain configuration and in Spring alike,
  * to append to it through a {@link io.axoniq.framework.kafka.publishing.KafkaEventAppender}. The application's own,
  * unnamed {@link EventSink} is not affected. Processors select a source by name. Nothing is published to Kafka unless a
- * sink is configured and events are published to it, by a handler or through
+ * sink is configured and either a handler publishes events to it, or events are exposed through it with
  * {@link #exposeEvents(String, String, Class[]) exposeEvents}.
  * <pre>{@code
  * KafkaConnector.create(Map.of(CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG, "localhost:9092"))
  *               .sink("outbound", TopicResolver.fixed("parcels"),
- *                     (config, sink) -> sink.confirmationMode(ConfirmationMode.TRANSACTIONAL)
- *                                           .transactionalIdPrefix("parcel-service-1-"))
+ *                     (config, sink) -> sink.withConfirmationMode(ConfirmationMode.TRANSACTIONAL)
+ *                                           .withTransactionalIdPrefix("parcel-service-1-"))
  *               .streamableSource("parcelStream", TopicSubscription.topics("parcels"))
  *               .subscribableSource("parcelGroup", TopicSubscription.topics("parcels"), "billing",
- *                                   (config, source) -> source.consumerCount(4))
+ *                                   (config, source) -> source.withConsumerCount(4))
  *               .registerWith(MessagingConfigurer.create())
  *               .eventProcessing(ep -> ep.pooledStreaming(ps -> ps.processor(
  *             EventProcessorModule.pooledStreaming("tracking")
@@ -174,8 +174,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
     private record StreamableSourceDefinition(
             String name,
             TopicSubscription subscription,
-            BiFunction<Configuration, KafkaStreamableEventSourceConfiguration, KafkaStreamableEventSourceConfiguration>
-                    customization
+            BiFunction<Configuration, KafkaStreamableEventSourceConfiguration, KafkaStreamableEventSourceConfiguration> customization
     ) {
 
         /**
@@ -190,7 +189,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
                                            KafkaStreamableEventSourceConfiguration defaults =
                                                    KafkaStreamableEventSourceConfiguration
                                                            .create(clients.codec(config), subscription)
-                                                           .threadFactory(new AxonThreadFactory(
+                                                           .withThreadFactory(new AxonThreadFactory(
                                                                    "KafkaStreamableEventSource-" + name
                                                            ));
                                            return created.remember(new KafkaStreamableEventSource(
@@ -481,8 +480,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
     public KafkaConnector streamableSource(
             String name,
             TopicSubscription subscription,
-            BiFunction<Configuration, KafkaStreamableEventSourceConfiguration, KafkaStreamableEventSourceConfiguration>
-                    customization
+            BiFunction<Configuration, KafkaStreamableEventSourceConfiguration, KafkaStreamableEventSourceConfiguration> customization
     ) {
         requireUnique(name);
         streamableSources.add(new StreamableSourceDefinition(
@@ -754,7 +752,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      * belong to, and other events with the sink's own record key resolver.
      */
     private static KafkaEventSinkConfiguration keyingByAggregate(KafkaEventSinkConfiguration configuration) {
-        return configuration.recordKeyResolver(
+        return configuration.withRecordKeyResolver(
                 ExposingEventHandlingComponent.keyingByAggregate(configuration.recordKeyResolver())
         );
     }

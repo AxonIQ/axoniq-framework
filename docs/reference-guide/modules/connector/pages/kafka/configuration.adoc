@@ -73,7 +73,8 @@ Sink and source names are unique across all connectors: a name that another conn
 [#settings]
 === Sink and source settings
 
-The customization function of a sink or source receives its configuration with the defaults, and adjusts them with fluent setters.
+The customization function of a sink or source receives its configuration with the defaults, and returns the configuration with its options adjusted.
+The configuration is immutable: every `with...` method returns a modified copy, for example `withConfirmationMode(...)` for the `confirmationMode` setting.
 
 .Sink settings (`KafkaEventSinkConfiguration`)
 [cols="2,1,3"]

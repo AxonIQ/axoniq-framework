@@ -15,7 +15,7 @@ import org.junit.jupiter.api.*;
 
 import java.time.Duration;
 
-import static org.assertj.core.api.Assertions.*;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class KafkaStreamableEventSourceConfigurationTest {
 
@@ -32,31 +32,31 @@ class KafkaStreamableEventSourceConfigurationTest {
         assertThatThrownBy(() -> KafkaStreamableEventSourceConfiguration.create(CodecTestFixtures.defaultCodec(),
                                                                                 null))
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("subscription");
-        assertThatThrownBy(() -> defaults.undecodableRecordPolicy(null))
+        assertThatThrownBy(() -> defaults.withUndecodableRecordPolicy(null))
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("undecodableRecordPolicy");
-        assertThatThrownBy(() -> defaults.retentionGapPolicy(null))
+        assertThatThrownBy(() -> defaults.withRetentionGapPolicy(null))
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("retentionGapPolicy");
-        assertThatThrownBy(() -> defaults.pollTimeout(null))
+        assertThatThrownBy(() -> defaults.withPollTimeout(null))
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("pollTimeout");
-        assertThatThrownBy(() -> defaults.metadataRefreshInterval(null))
+        assertThatThrownBy(() -> defaults.withMetadataRefreshInterval(null))
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("metadataRefreshInterval");
-        assertThatThrownBy(() -> defaults.consumerProperties(null))
+        assertThatThrownBy(() -> defaults.withConsumerProperties(null))
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("consumerProperties");
     }
 
     @Test
     void rejectsABufferSizeBelowOne() {
         // when / then
-        assertThatThrownBy(() -> defaults.bufferSize(0))
+        assertThatThrownBy(() -> defaults.withBufferSize(0))
                 .isInstanceOf(AxonConfigurationException.class).hasMessageContaining("bufferSize");
     }
 
     @Test
     void rejectsNonPositiveDurations() {
         // when / then
-        assertThatThrownBy(() -> defaults.pollTimeout(Duration.ZERO))
+        assertThatThrownBy(() -> defaults.withPollTimeout(Duration.ZERO))
                 .isInstanceOf(AxonConfigurationException.class).hasMessageContaining("pollTimeout");
-        assertThatThrownBy(() -> defaults.metadataRefreshInterval(Duration.ofSeconds(-1)))
+        assertThatThrownBy(() -> defaults.withMetadataRefreshInterval(Duration.ofSeconds(-1)))
                 .isInstanceOf(AxonConfigurationException.class).hasMessageContaining("metadataRefreshInterval");
     }
 }

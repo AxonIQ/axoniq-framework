@@ -25,7 +25,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
-import static org.assertj.core.api.Assertions.*;
+import static org.assertj.core.api.Assertions.assertThat;
 
 class KafkaEventSinkIT {
 
@@ -60,8 +60,8 @@ class KafkaEventSinkIT {
             testSubject = new KafkaEventSink(
                     KafkaTestBroker.clientFactory(),
                     KafkaEventSinkConfiguration.create(codec, TopicResolver.fixed(topic))
-                                               .confirmationMode(ConfirmationMode.TRANSACTIONAL)
-                                               .transactionalIdPrefix(topic + "-")
+                                               .withConfirmationMode(ConfirmationMode.TRANSACTIONAL)
+                                               .withTransactionalIdPrefix(topic + "-")
             );
         }
 
@@ -123,7 +123,7 @@ class KafkaEventSinkIT {
             testSubject = new KafkaEventSink(
                     KafkaTestBroker.clientFactory(),
                     KafkaEventSinkConfiguration.create(codec, TopicResolver.fixed(missingTopic))
-                                               .producerProperties(Map.of(ProducerConfig.MAX_BLOCK_MS_CONFIG, 500))
+                                               .withProducerProperties(Map.of(ProducerConfig.MAX_BLOCK_MS_CONFIG, 500))
             );
 
             // when

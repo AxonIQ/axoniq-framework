@@ -152,7 +152,7 @@ class BatchProcessorTest {
         @Test
         void groupsConsecutiveEventsInUnitsOfWorkOfTheConfiguredSize() {
             // given
-            BatchProcessor<byte[]> testSubject = processor(configuration().maxBatchSize(2));
+            BatchProcessor<byte[]> testSubject = processor(configuration().withMaxBatchSize(2));
 
             // when
             BatchResult result = processed(testSubject, state.startBatch(), records(0, 5));
@@ -182,7 +182,7 @@ class BatchProcessorTest {
         @Test
         void claimsEveryRecordOnceAgainstTheEntitlement() {
             // given
-            BatchProcessor<byte[]> testSubject = processor(configuration().maxBatchSize(2));
+            BatchProcessor<byte[]> testSubject = processor(configuration().withMaxBatchSize(2));
             processed(testSubject, state.startBatch(), records(0, 3));
 
             // when - the same records, and one more, are processed again, as after a retry
@@ -204,7 +204,7 @@ class BatchProcessorTest {
             handler = offsets -> offsets.contains(2L)
                     ? CompletableFuture.failedFuture(failure)
                     : FutureUtils.emptyCompletedFuture();
-            BatchProcessor<byte[]> testSubject = processor(configuration().maxBatchSize(2));
+            BatchProcessor<byte[]> testSubject = processor(configuration().withMaxBatchSize(2));
 
             // when
             BatchResult result = processed(testSubject, state.startBatch(), records(0, 6));
@@ -223,7 +223,7 @@ class BatchProcessorTest {
             KafkaEventCodec<byte[]> failingCodec =
                     CodecTestFixtures.failingAt(codec, 3, new IllegalArgumentException("unreadable"));
             BatchProcessor<byte[]> testSubject = processor(
-                    configuration().maxBatchSize(3).undecodableRecordPolicy(UndecodableRecordPolicy.FAIL),
+                    configuration().withMaxBatchSize(3).withUndecodableRecordPolicy(UndecodableRecordPolicy.FAIL),
                     failingCodec
             );
 
@@ -243,7 +243,8 @@ class BatchProcessorTest {
             KafkaEventCodec<byte[]> failingCodec =
                     CodecTestFixtures.failingAt(codec, 1, new IllegalArgumentException("unreadable"));
             BatchProcessor<byte[]> testSubject = processor(
-                    configuration().maxBatchSize(2).undecodableRecordPolicy(UndecodableRecordPolicy.SKIP_AND_LOG),
+                    configuration().withMaxBatchSize(2)
+                                   .withUndecodableRecordPolicy(UndecodableRecordPolicy.SKIP_AND_LOG),
                     failingCodec
             );
 
@@ -260,7 +261,7 @@ class BatchProcessorTest {
         void unitOfWorkWhoseTaskTheExecutorRejectsDidNotStart() {
             // given
             rejectedTask = 2;
-            BatchProcessor<byte[]> testSubject = processor(configuration().maxBatchSize(2));
+            BatchProcessor<byte[]> testSubject = processor(configuration().withMaxBatchSize(2));
 
             // when
             BatchResult result = processed(testSubject, state.startBatch(), records(0, 4));
@@ -315,7 +316,7 @@ class BatchProcessorTest {
                 batch.cancel();
                 return FutureUtils.emptyCompletedFuture();
             };
-            BatchProcessor<byte[]> testSubject = processor(configuration().maxBatchSize(2));
+            BatchProcessor<byte[]> testSubject = processor(configuration().withMaxBatchSize(2));
 
             // when
             BatchResult result = processed(testSubject, batch, records(0, 5));

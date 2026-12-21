@@ -49,14 +49,15 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 
-import static org.assertj.core.api.Assertions.*;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 class KafkaStreamableEventSourceIT {
 
     private final DefaultKafkaEventCodec codec =
             CodecTestFixtures.defaultCodec()
-                    .withTagResolver(e -> Set.of(Tag.of("parcelId", e.payloadAs(ParcelDispatched.class).parcelId())));
+                             .withTagResolver(e -> Set.of(Tag.of("parcelId",
+                                                                 e.payloadAs(ParcelDispatched.class).parcelId())));
     private final List<MessageStream<EventMessage>> openStreams = new ArrayList<>();
     private KafkaStreamableEventSource testSubject;
     private String topic;
@@ -245,8 +246,7 @@ class KafkaStreamableEventSourceIT {
         void picksUpPartitionsAddedLater() {
             // given
             replaceSource(KafkaStreamableEventSourceConfiguration.create(codec, TopicSubscription.topics(topic))
-                                                                        .metadataRefreshInterval(
-                                                                                Duration.ofMillis(200)));
+                                                                 .withMetadataRefreshInterval(Duration.ofMillis(200)));
             MessageStream<EventMessage> stream = open(StreamingCondition.startingFrom(null));
 
             // when
@@ -264,8 +264,7 @@ class KafkaStreamableEventSourceIT {
             String missing = KafkaTestBroker.uniqueTopic("streamable-missing");
             TopicSubscription subscription = TopicSubscription.topics(topic, missing);
             replaceSource(KafkaStreamableEventSourceConfiguration.create(codec, subscription)
-                                                                        .metadataRefreshInterval(
-                                                                                Duration.ofMillis(200)));
+                                                                 .withMetadataRefreshInterval(Duration.ofMillis(200)));
             MessageStream<EventMessage> stream = open(StreamingCondition.startingFrom(null));
             publish(topic, 0, "a", 1);
             assertThat(read(stream, 1)).singleElement().satisfies(
@@ -289,7 +288,7 @@ class KafkaStreamableEventSourceIT {
             String prefix = KafkaTestBroker.uniqueTopic("pattern");
             replaceSource(KafkaStreamableEventSourceConfiguration.create(
                     codec, TopicSubscription.pattern(Pattern.compile(Pattern.quote(prefix) + "-.*"))
-            ).metadataRefreshInterval(Duration.ofMillis(200)));
+            ).withMetadataRefreshInterval(Duration.ofMillis(200)));
             MessageStream<EventMessage> stream = open(StreamingCondition.startingFrom(null));
 
             // when
@@ -305,7 +304,7 @@ class KafkaStreamableEventSourceIT {
         void appliesBackPressureWithoutLosingEvents() {
             // given
             replaceSource(KafkaStreamableEventSourceConfiguration.create(codec, TopicSubscription.topics(topic))
-                                                                        .bufferSize(2));
+                                                                 .withBufferSize(2));
             publish(topic, 0, "a", 50);
             MessageStream<EventMessage> stream = open(StreamingCondition.startingFrom(null));
 
@@ -353,9 +352,10 @@ class KafkaStreamableEventSourceIT {
         @Test
         void malformedRecordFailsTheStreamUnderTheFailPolicy() {
             // given
-            replaceSource(KafkaStreamableEventSourceConfiguration.create(codec, TopicSubscription.topics(topic))
-                                                                        .undecodableRecordPolicy(
-                                                                                UndecodableRecordPolicy.FAIL));
+            replaceSource(
+                    KafkaStreamableEventSourceConfiguration.create(codec, TopicSubscription.topics(topic))
+                                                           .withUndecodableRecordPolicy(UndecodableRecordPolicy.FAIL)
+            );
             publishMalformedRecord();
             publish(topic, 0, "a", 1);
 
@@ -391,9 +391,10 @@ class KafkaStreamableEventSourceIT {
         @Test
         void failPolicyFailsTheStream() {
             // given
-            replaceSource(KafkaStreamableEventSourceConfiguration.create(codec, TopicSubscription.topics(topic))
-                                                                        .undecodableRecordPolicy(
-                                                                                UndecodableRecordPolicy.FAIL));
+            replaceSource(
+                    KafkaStreamableEventSourceConfiguration.create(codec, TopicSubscription.topics(topic))
+                                                           .withUndecodableRecordPolicy(UndecodableRecordPolicy.FAIL)
+            );
             publishForeignRecord();
 
             // when
@@ -434,9 +435,10 @@ class KafkaStreamableEventSourceIT {
         @Test
         void continuesFromEarliestForATokenAtTheFirstOffsetOfThePartitionWhenConfigured() {
             // given
-            replaceSource(KafkaStreamableEventSourceConfiguration.create(codec, TopicSubscription.topics(topic))
-                                                                        .retentionGapPolicy(
-                                                                                RetentionGapPolicy.RESET_TO_EARLIEST));
+            replaceSource(
+                    KafkaStreamableEventSourceConfiguration.create(codec, TopicSubscription.topics(topic))
+                                                           .withRetentionGapPolicy(RetentionGapPolicy.RESET_TO_EARLIEST)
+            );
             KafkaTrackingToken token = tokenBeforeDeletedRecords(0L);
 
             // when
@@ -478,9 +480,10 @@ class KafkaStreamableEventSourceIT {
         @Test
         void continuesFromEarliestWhenConfigured() {
             // given
-            replaceSource(KafkaStreamableEventSourceConfiguration.create(codec, TopicSubscription.topics(topic))
-                                                                        .retentionGapPolicy(
-                                                                                RetentionGapPolicy.RESET_TO_EARLIEST));
+            replaceSource(
+                    KafkaStreamableEventSourceConfiguration.create(codec, TopicSubscription.topics(topic))
+                                                           .withRetentionGapPolicy(RetentionGapPolicy.RESET_TO_EARLIEST)
+            );
             KafkaTrackingToken token = tokenBeforeDeletedRecords();
 
             // when
@@ -507,7 +510,7 @@ class KafkaStreamableEventSourceIT {
             // then
             assertThat(first).isEqualTo(KafkaTrackingToken.empty());
             assertThat(latest).isEqualTo(KafkaTrackingToken.of(Map.of(new TopicPartition(topic, 0), 3L,
-                                                                       new TopicPartition(topic, 1), 2L)));
+                                                                      new TopicPartition(topic, 1), 2L)));
         }
 
         @Test
@@ -557,10 +560,10 @@ class KafkaStreamableEventSourceIT {
                 producer.flush();
                 KafkaStreamableEventSource uncommitted = source(
                         KafkaStreamableEventSourceConfiguration.create(codec, TopicSubscription.topics(topic))
-                                                              .consumerProperties(Map.of(
-                                                                      ConsumerConfig.ISOLATION_LEVEL_CONFIG,
-                                                                      "read_uncommitted"
-                                                              ))
+                                                               .withConsumerProperties(Map.of(
+                                                                       ConsumerConfig.ISOLATION_LEVEL_CONFIG,
+                                                                       "read_uncommitted"
+                                                               ))
                 );
 
                 // when

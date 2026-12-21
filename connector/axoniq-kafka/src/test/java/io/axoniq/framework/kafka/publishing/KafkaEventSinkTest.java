@@ -52,7 +52,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 import static io.axoniq.framework.kafka.codec.CodecTestFixtures.header;
-import static org.assertj.core.api.Assertions.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 class KafkaEventSinkTest {
@@ -61,6 +62,7 @@ class KafkaEventSinkTest {
 
     private final DefaultKafkaEventCodec codec =
             CodecTestFixtures.defaultCodec();
+
     private KafkaEventSinkConfiguration baseConfiguration() {
         return KafkaEventSinkConfiguration.create(codec, TopicResolver.fixed(TOPIC));
     }
@@ -92,8 +94,8 @@ class KafkaEventSinkTest {
             // given
             KafkaEventSink testSubject = new KafkaEventSink(
                     clientFactory,
-                    baseConfiguration().confirmationMode(ConfirmationMode.NONE)
-                                     .recordKeyResolver((e, c) -> e.payloadAs(ParcelDispatched.class).parcelId())
+                    baseConfiguration().withConfirmationMode(ConfirmationMode.NONE)
+                                       .withRecordKeyResolver((e, c) -> e.payloadAs(ParcelDispatched.class).parcelId())
             );
 
             // when
@@ -111,8 +113,8 @@ class KafkaEventSinkTest {
             KafkaEventSink testSubject = new KafkaEventSink(
                     clientFactory,
                     KafkaEventSinkConfiguration.create(codec, (e, c) -> e.payloadAs(ParcelDispatched.class)
-                                                                          .parcelId().equals("p-1")
-                                                      ? Optional.of(TOPIC) : Optional.empty())
+                                                                         .parcelId().equals("p-1")
+                            ? Optional.of(TOPIC) : Optional.empty())
             );
 
             // when
@@ -142,7 +144,8 @@ class KafkaEventSinkTest {
         void passesSinkSpecificProducerProperties() {
             // given
             KafkaEventSink testSubject = new KafkaEventSink(
-                    clientFactory, baseConfiguration().producerProperties(Map.of(ProducerConfig.LINGER_MS_CONFIG, 5))
+                    clientFactory,
+                    baseConfiguration().withProducerProperties(Map.of(ProducerConfig.LINGER_MS_CONFIG, 5))
             );
 
             // when
@@ -217,7 +220,7 @@ class KafkaEventSinkTest {
 
         private final RecordingKafkaClientFactory clientFactory = new RecordingKafkaClientFactory(false);
         private final KafkaEventSink testSubject =
-                new KafkaEventSink(clientFactory, baseConfiguration().confirmationMode(ConfirmationMode.NONE));
+                new KafkaEventSink(clientFactory, baseConfiguration().withConfirmationMode(ConfirmationMode.NONE));
 
         @Test
         void completesWithoutWaitingForKafka() {
@@ -315,7 +318,7 @@ class KafkaEventSinkTest {
         void missingAcknowledgementFailsTheContextAfterTimeout() {
             // given
             KafkaEventSink testSubject =
-                    new KafkaEventSink(clientFactory, baseConfiguration().ackTimeout(Duration.ofMillis(100)));
+                    new KafkaEventSink(clientFactory, baseConfiguration().withAckTimeout(Duration.ofMillis(100)));
 
             // when
             CompletableFuture<Void> result = UnitOfWorkTestUtils.aUnitOfWork().executeWithResult(
@@ -334,15 +337,15 @@ class KafkaEventSinkTest {
         private final RecordingKafkaClientFactory clientFactory = new RecordingKafkaClientFactory(true);
         private final KafkaEventSink testSubject = new KafkaEventSink(
                 clientFactory,
-                baseConfiguration().confirmationMode(ConfirmationMode.TRANSACTIONAL)
-                                 .transactionalIdPrefix("parcels-1-")
+                baseConfiguration().withConfirmationMode(ConfirmationMode.TRANSACTIONAL)
+                                   .withTransactionalIdPrefix("parcels-1-")
         );
 
         @Test
         void requiresTransactionalIdPrefix() {
             // given
             KafkaEventSinkConfiguration configuration =
-                    baseConfiguration().confirmationMode(ConfirmationMode.TRANSACTIONAL);
+                    baseConfiguration().withConfirmationMode(ConfirmationMode.TRANSACTIONAL);
 
             // when / then
             assertThatThrownBy(() -> new KafkaEventSink(clientFactory, configuration))
@@ -486,9 +489,9 @@ class KafkaEventSinkTest {
             private final List<Runnable> commits = new CopyOnWriteArrayList<>();
             private final KafkaEventSink testSubject = new KafkaEventSink(
                     clientFactory,
-                    baseConfiguration().confirmationMode(ConfirmationMode.TRANSACTIONAL)
-                                     .transactionalIdPrefix("parcels-1-")
-                                     .commitExecutor(commits::add)
+                    baseConfiguration().withConfirmationMode(ConfirmationMode.TRANSACTIONAL)
+                                       .withTransactionalIdPrefix("parcels-1-")
+                                       .withCommitExecutor(commits::add)
             );
 
             @Test
@@ -538,11 +541,11 @@ class KafkaEventSinkTest {
                 // given
                 KafkaEventSink rejecting = new KafkaEventSink(
                         clientFactory,
-                        baseConfiguration().confirmationMode(ConfirmationMode.TRANSACTIONAL)
-                                         .transactionalIdPrefix("parcels-1-")
-                                         .commitExecutor(task -> {
-                                             throw new RejectedExecutionException("executor shut down");
-                                         })
+                        baseConfiguration().withConfirmationMode(ConfirmationMode.TRANSACTIONAL)
+                                           .withTransactionalIdPrefix("parcels-1-")
+                                           .withCommitExecutor(task -> {
+                                               throw new RejectedExecutionException("executor shut down");
+                                           })
                 );
 
                 // when
@@ -565,11 +568,11 @@ class KafkaEventSinkTest {
         private final RecordingKafkaClientFactory clientFactory = new RecordingKafkaClientFactory(true);
         private final KafkaEventSink transactional = new KafkaEventSink(
                 clientFactory,
-                baseConfiguration().confirmationMode(ConfirmationMode.TRANSACTIONAL)
-                                 .transactionalIdPrefix("parcels-1-")
+                baseConfiguration().withConfirmationMode(ConfirmationMode.TRANSACTIONAL)
+                                   .withTransactionalIdPrefix("parcels-1-")
         );
         private final KafkaEventSink awaitingAcks = new KafkaEventSink(
-                clientFactory, baseConfiguration().confirmationMode(ConfirmationMode.WAIT_FOR_ACK)
+                clientFactory, baseConfiguration().withConfirmationMode(ConfirmationMode.WAIT_FOR_ACK)
         );
 
         @Test
@@ -797,7 +800,7 @@ class KafkaEventSinkTest {
             // given
             RecordingEntitlementManager entitlementManager = new RecordingEntitlementManager();
             KafkaEventSink testSubject = new KafkaEventSink(
-                    clientFactory, baseConfiguration().confirmationMode(ConfirmationMode.NONE), entitlementManager
+                    clientFactory, baseConfiguration().withConfirmationMode(ConfirmationMode.NONE), entitlementManager
             );
 
             // when
@@ -816,8 +819,8 @@ class KafkaEventSinkTest {
             KafkaEventSink testSubject = new KafkaEventSink(
                     clientFactory,
                     KafkaEventSinkConfiguration.create(codec, (e, c) -> e.payloadAs(ParcelDispatched.class)
-                                                                          .parcelId().equals("p-1")
-                                                      ? Optional.of(TOPIC) : Optional.empty()),
+                                                                         .parcelId().equals("p-1")
+                            ? Optional.of(TOPIC) : Optional.empty()),
                     entitlementManager
             );
 
@@ -857,8 +860,8 @@ class KafkaEventSinkTest {
             RecordingEntitlementManager entitlementManager = new RecordingEntitlementManager();
             KafkaEventSink testSubject = new KafkaEventSink(
                     clientFactory,
-                    baseConfiguration().confirmationMode(ConfirmationMode.TRANSACTIONAL)
-                                     .transactionalIdPrefix("parcels-2-"),
+                    baseConfiguration().withConfirmationMode(ConfirmationMode.TRANSACTIONAL)
+                                       .withTransactionalIdPrefix("parcels-2-"),
                     entitlementManager
             );
             AtomicReference<List<RecordingEntitlementManager.Claim>> claimsBeforeCommit = new AtomicReference<>();
@@ -884,7 +887,7 @@ class KafkaEventSinkTest {
             RecordingEntitlementManager entitlementManager = new RecordingEntitlementManager();
             KafkaEventSink testSubject = new KafkaEventSink(
                     clientFactory,
-                    baseConfiguration().confirmationMode(confirmationMode).transactionalIdPrefix("parcels-3-"),
+                    baseConfiguration().withConfirmationMode(confirmationMode).withTransactionalIdPrefix("parcels-3-"),
                     entitlementManager
             );
             AtomicReference<@Nullable CompletableFuture<Void>> late = new AtomicReference<>();
@@ -913,9 +916,9 @@ class KafkaEventSinkTest {
             IllegalArgumentException unencodable = new IllegalArgumentException("no key");
             KafkaEventSink testSubject = new KafkaEventSink(
                     clientFactory,
-                    baseConfiguration().confirmationMode(confirmationMode)
-                                       .transactionalIdPrefix("parcels-4-")
-                                       .recordKeyResolver((event, context) -> {
+                    baseConfiguration().withConfirmationMode(confirmationMode)
+                                       .withTransactionalIdPrefix("parcels-4-")
+                                       .withRecordKeyResolver((event, context) -> {
                                            throw unencodable;
                                        }),
                     entitlementManager
@@ -947,8 +950,8 @@ class KafkaEventSinkTest {
 
         private KafkaEventSink sink(ConfirmationMode confirmationMode) {
             return new KafkaEventSink(clientFactory,
-                                      baseConfiguration().confirmationMode(confirmationMode)
-                                                         .transactionalIdPrefix("parcels-1-"),
+                                      baseConfiguration().withConfirmationMode(confirmationMode)
+                                                         .withTransactionalIdPrefix("parcels-1-"),
                                       entitlementManager);
         }
 
@@ -1020,8 +1023,8 @@ class KafkaEventSinkTest {
         @EnumSource(value = ConfirmationMode.class, names = {"NONE", "WAIT_FOR_ACK"})
         void warnsAboutATransactionalIdentifierPrefixOutsideTheTransactionalMode(ConfirmationMode confirmationMode) {
             // when
-            new KafkaEventSink(clientFactory, baseConfiguration().confirmationMode(confirmationMode)
-                                                                 .transactionalIdPrefix("shipping-1-"));
+            new KafkaEventSink(clientFactory, baseConfiguration().withConfirmationMode(confirmationMode)
+                                                                 .withTransactionalIdPrefix("shipping-1-"));
 
             // then
             assertThat(warnings()).singleElement().asString()
@@ -1032,8 +1035,8 @@ class KafkaEventSinkTest {
         @Test
         void doesNotWarnAboutATransactionalIdentifierPrefixInTheTransactionalMode() {
             // when
-            new KafkaEventSink(clientFactory, baseConfiguration().confirmationMode(ConfirmationMode.TRANSACTIONAL)
-                                                                 .transactionalIdPrefix("shipping-1-"));
+            new KafkaEventSink(clientFactory, baseConfiguration().withConfirmationMode(ConfirmationMode.TRANSACTIONAL)
+                                                                 .withTransactionalIdPrefix("shipping-1-"));
 
             // then
             assertThat(warnings()).isEmpty();
@@ -1088,8 +1091,8 @@ class KafkaEventSinkTest {
             // given
             KafkaEventSink testSubject = new KafkaEventSink(
                     clientFactory,
-                    baseConfiguration().confirmationMode(ConfirmationMode.TRANSACTIONAL)
-                                     .transactionalIdPrefix("p-")
+                    baseConfiguration().withConfirmationMode(ConfirmationMode.TRANSACTIONAL)
+                                       .withTransactionalIdPrefix("p-")
             );
             testSubject.publish(null, parcel("p-1")).orTimeout(30, TimeUnit.SECONDS).join();
 
