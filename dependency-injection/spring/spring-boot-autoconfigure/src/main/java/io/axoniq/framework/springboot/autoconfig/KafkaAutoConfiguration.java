@@ -83,7 +83,9 @@ import java.util.stream.Collectors;
  * </ul>
  *
  * @author Allard Buijze
- * @since 5.5.0
+ * @author Nakul Mishra
+ * @author Steven van Beelen
+ * @since 4.0.0
  */
 // Ordered before the event processing autoconfiguration, as the dead-letter queue autoconfiguration is, so that the
 // connector's sources are registered before processors are configured. Processors resolve sources lazily, by name, so
@@ -218,10 +220,10 @@ public class KafkaAutoConfiguration {
         }
     }
 
-    private static KafkaEventSinkConfiguration configure(ConfigurableListableBeanFactory beanFactory,
-                                                         KafkaProperties.Sink sink,
-                                                         @Nullable String recordKeyResolverBean,
-                                                         KafkaEventSinkConfiguration configuration) {
+    private static KafkaEventSinkConfiguration.Builder configure(ConfigurableListableBeanFactory beanFactory,
+                                                                 KafkaProperties.Sink sink,
+                                                                 @Nullable String recordKeyResolverBean,
+                                                                 KafkaEventSinkConfiguration.Builder configuration) {
         configuration.confirmationMode(sink.getConfirmationMode())
                      .ackTimeout(sink.getAckTimeout())
                      .producerProperties(Map.copyOf(sink.getProperties()));
@@ -284,7 +286,7 @@ public class KafkaAutoConfiguration {
         rejectAmbiguousOffsetReset(name, source);
         String executorBean = qualifiedBean(beanFactory, Executor.class, name);
         connector.subscribableSource(name, subscription, groupId, (config, configuration) -> {
-            KafkaSubscribableEventSourceConfiguration result =
+            KafkaSubscribableEventSourceConfiguration.Builder result =
                     configuration.consumerCount(source.getConsumerCount())
                                  .maxBatchSize(source.getMaxBatchSize())
                                  .failedRecordPolicy(source.getFailedRecordPolicy())

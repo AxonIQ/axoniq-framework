@@ -29,7 +29,8 @@ import java.util.Optional;
  * }</pre>
  *
  * @author Allard Buijze
- * @since 5.5.0
+ * @author Gerard Klijs
+ * @since 4.6.0
  */
 @FunctionalInterface
 public interface TopicResolver {

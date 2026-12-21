@@ -16,7 +16,8 @@ package io.axoniq.framework.kafka.publishing;
  * by {@link KafkaEventSink#publish} reflects the chosen confirmation.
  *
  * @author Allard Buijze
- * @since 5.5.0
+ * @author Nakul Mishra
+ * @since 4.0.0
  */
 public enum ConfirmationMode {
 

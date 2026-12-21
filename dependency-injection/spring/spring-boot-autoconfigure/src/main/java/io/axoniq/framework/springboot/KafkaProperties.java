@@ -49,7 +49,11 @@ import java.util.Map;
  * </pre>
  *
  * @author Allard Buijze
- * @since 5.5.0
+ * @author Gerard Klijs
+ * @author Nakul Mishra
+ * @author Simon Zambrovski
+ * @author Steven van Beelen
+ * @since 4.0.0
  */
 @ConfigurationProperties("axon.kafka")
 public class KafkaProperties {
