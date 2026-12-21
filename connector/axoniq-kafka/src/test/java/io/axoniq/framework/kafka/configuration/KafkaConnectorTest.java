@@ -520,11 +520,11 @@ class KafkaConnectorTest {
             // when
             AxonConfiguration config = configure(
                     connector().sink("outbound", TopicResolver.fixed(TOPIC),
-                                     (c, sink) -> sink.withConfirmationMode(ConfirmationMode.NONE))
+                                     (c, sink) -> sink.confirmationMode(ConfirmationMode.NONE))
                                .streamableSource("stream", TopicSubscription.topics(TOPIC),
-                                                 (c, source) -> source.withBufferSize(7))
+                                                 (c, source) -> source.bufferSize(7))
                                .subscribableSource("group", TopicSubscription.topics(TOPIC), "billing",
-                                                   (c, source) -> source.withConsumerCount(2)),
+                                                   (c, source) -> source.consumerCount(2)),
                     cr -> {
                     }
             );

@@ -94,7 +94,7 @@ Reset the processor to read such a topic anew.
 === Isolation level
 
 The source reads with `isolation.level=read_committed`: records of aborted Kafka transactions are skipped, and reading stops before the records of open ones.
-To read uncommitted records, set `isolation.level` in the source's own consumer properties, with `withConsumerProperties` or the source's `properties.isolation.level` property in Spring Boot.
+To read uncommitted records, set `isolation.level` in the source's own consumer properties, with `consumerProperties` or the source's `properties.isolation.level` property in Spring Boot.
 An `isolation.level` in the settings for all clients, given to `KafkaConnector.create` or under `axon.kafka.properties`, does not change it: the source's default takes precedence over those.
 The tokens that the source's `firstToken`, `latestToken` and `tokenAt` return, for example as a processor's initial token or when a processor is reset, are looked up with the same isolation level.
 With `read_committed`, `latestToken` therefore points at the first record of a Kafka transaction that is still open, not past it, so a processor that starts at the end of a topic still reads the records of that transaction once it commits.
@@ -116,7 +116,7 @@ The sink sets the record timestamp to the event's timestamp, unless the topic is
 
 Every event stream that a processor opens polls Kafka on a thread of its own, for as long as the stream is open.
 The source creates these threads with its `ThreadFactory`, by default an `AxonThreadFactory` named after the source.
-Set another one with `withThreadFactory(...)` on the source's configuration, for example to control the names or the priority of the threads.
+Set another one with `threadFactory(...)` on the source's configuration, for example to control the names or the priority of the threads.
 The default threads are not daemon threads, like those of Axon Framework's event processors: they keep the JVM running until the source stops, which shutting down the configuration does.
 To let the JVM exit without that, give a `ThreadFactory` that creates daemon threads.
 
@@ -142,14 +142,14 @@ A crash before a commit processes the records of that poll again.
 A slow handler does not get its consumer evicted from the group: while the events of a partition are processed, the partition is paused and the consumer keeps polling.
 
 Every consumer polls Kafka on a thread of its own, which the source creates with its `ThreadFactory`, by default an `AxonThreadFactory` named after the consumer group.
-Set another one with `withThreadFactory(...)` on the source's configuration.
+Set another one with `threadFactory(...)` on the source's configuration.
 The default threads are not daemon threads, like those of Axon Framework's event processors: they keep the JVM running until the source stops, which shutting down the configuration does.
 To let the JVM exit without that, give a `ThreadFactory` that creates daemon threads.
 The polling threads never process events.
 
 The source processes events on virtual threads.
 On JDK 21 to 23, a virtual thread that blocks inside `synchronized` code, as some JDBC drivers and other libraries do, pins the platform thread that carries it; with more such partitions busy than there are processor cores, processing stalls.
-To process events on threads of your choice instead, give the source an executor with `withExecutor(executor)`, or, in Spring Boot, define an `Executor` bean qualified with the source's name, for example `@Qualifier("parcel-group")`.
+To process events on threads of your choice instead, give the source an executor with `executor(executor)`, or, in Spring Boot, define an `Executor` bean qualified with the source's name, for example `@Qualifier("parcel-group")`.
 The application owns that executor: the source does not shut it down when it stops.
 An executor with fewer threads than the partitions a consumer processes at once makes partitions wait for each other.
 A record whose task the executor rejects, for example because its queue is full, is retried after the retry backoff, without applying the failed-record policy, as its event never ran.
@@ -161,7 +161,7 @@ The source therefore refuses a `ThreadPoolExecutor` with `DiscardPolicy`, `Disca
 === Isolation level
 
 The source reads with `isolation.level=read_committed`: records of aborted Kafka transactions are skipped, and consumption stops before the records of open ones.
-To read uncommitted records, set `isolation.level` in the source's own consumer properties, with `withConsumerProperties` or the source's `properties.isolation.level` property in Spring Boot.
+To read uncommitted records, set `isolation.level` in the source's own consumer properties, with `consumerProperties` or the source's `properties.isolation.level` property in Spring Boot.
 An `isolation.level` in the settings for all clients, given to `KafkaConnector.create` or under `axon.kafka.properties`, does not change it: the source's default takes precedence over those.
 
 [#subscribable_group]
@@ -179,7 +179,7 @@ Every application instance needs identifiers of its own too: instances configure
 === Initial position and retention gaps
 
 A new consumer group starts at the earliest record of every partition, and so does a partition that is added to a topic later.
-To process only the records published from then on, set the initial position to `LATEST`, with `withInitialPosition(InitialPosition.LATEST)` or `axon.kafka.subscribable-sources.<source>.initial-position=latest`.
+To process only the records published from then on, set the initial position to `LATEST`, with `initialPosition(InitialPosition.LATEST)` or `axon.kafka.subscribable-sources.<source>.initial-position=latest`.
 A partition added to a topic later then also starts at its end, once the group first picks it up, so records published to it before then are not processed.
 The source commits that end position right away, so a rebalance or restart before the first record arrives does not skip the records published in the meantime.
 A group that resumes continues from its committed offsets, whatever the initial position.

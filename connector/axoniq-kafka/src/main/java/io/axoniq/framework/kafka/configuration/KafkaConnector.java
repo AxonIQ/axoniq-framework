@@ -77,11 +77,11 @@ import static org.axonframework.common.BuilderUtils.assertThat;
  * <pre>{@code
  * KafkaConnector.create(Map.of(CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG, "localhost:9092"))
  *               .sink("outbound", TopicResolver.fixed("parcels"),
- *                     (config, sink) -> sink.withConfirmationMode(ConfirmationMode.TRANSACTIONAL)
- *                                           .withTransactionalIdPrefix("parcel-service-1-"))
+ *                     (config, sink) -> sink.confirmationMode(ConfirmationMode.TRANSACTIONAL)
+ *                                           .transactionalIdPrefix("parcel-service-1-"))
  *               .streamableSource("parcelStream", TopicSubscription.topics("parcels"))
  *               .subscribableSource("parcelGroup", TopicSubscription.topics("parcels"), "billing",
- *                                   (config, source) -> source.withConsumerCount(4))
+ *                                   (config, source) -> source.consumerCount(4))
  *               .registerWith(MessagingConfigurer.create())
  *               .eventProcessing(ep -> ep.pooledStreaming(ps -> ps.processor(
  *             EventProcessorModule.pooledStreaming("tracking")
@@ -189,7 +189,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
                                            KafkaStreamableEventSourceConfiguration defaults =
                                                    KafkaStreamableEventSourceConfiguration
                                                            .create(clients.codec(config), subscription)
-                                                           .withThreadFactory(new AxonThreadFactory(
+                                                           .threadFactory(new AxonThreadFactory(
                                                                    "KafkaStreamableEventSource-" + name
                                                            ));
                                            return created.remember(new KafkaStreamableEventSource(
@@ -752,7 +752,7 @@ public final class KafkaConnector implements ConfigurationEnhancer {
      * belong to, and other events with the sink's own record key resolver.
      */
     private static KafkaEventSinkConfiguration keyingByAggregate(KafkaEventSinkConfiguration configuration) {
-        return configuration.withRecordKeyResolver(
+        return configuration.recordKeyResolver(
                 ExposingEventHandlingComponent.keyingByAggregate(configuration.recordKeyResolver())
         );
     }

@@ -246,7 +246,7 @@ class KafkaStreamableEventSourceIT {
         void picksUpPartitionsAddedLater() {
             // given
             replaceSource(KafkaStreamableEventSourceConfiguration.create(codec, TopicSubscription.topics(topic))
-                                                                 .withMetadataRefreshInterval(Duration.ofMillis(200)));
+                                                                 .metadataRefreshInterval(Duration.ofMillis(200)));
             MessageStream<EventMessage> stream = open(StreamingCondition.startingFrom(null));
 
             // when
@@ -264,7 +264,7 @@ class KafkaStreamableEventSourceIT {
             String missing = KafkaTestBroker.uniqueTopic("streamable-missing");
             TopicSubscription subscription = TopicSubscription.topics(topic, missing);
             replaceSource(KafkaStreamableEventSourceConfiguration.create(codec, subscription)
-                                                                 .withMetadataRefreshInterval(Duration.ofMillis(200)));
+                                                                 .metadataRefreshInterval(Duration.ofMillis(200)));
             MessageStream<EventMessage> stream = open(StreamingCondition.startingFrom(null));
             publish(topic, 0, "a", 1);
             assertThat(read(stream, 1)).singleElement().satisfies(
@@ -288,7 +288,7 @@ class KafkaStreamableEventSourceIT {
             String prefix = KafkaTestBroker.uniqueTopic("pattern");
             replaceSource(KafkaStreamableEventSourceConfiguration.create(
                     codec, TopicSubscription.pattern(Pattern.compile(Pattern.quote(prefix) + "-.*"))
-            ).withMetadataRefreshInterval(Duration.ofMillis(200)));
+            ).metadataRefreshInterval(Duration.ofMillis(200)));
             MessageStream<EventMessage> stream = open(StreamingCondition.startingFrom(null));
 
             // when
@@ -304,7 +304,7 @@ class KafkaStreamableEventSourceIT {
         void appliesBackPressureWithoutLosingEvents() {
             // given
             replaceSource(KafkaStreamableEventSourceConfiguration.create(codec, TopicSubscription.topics(topic))
-                                                                 .withBufferSize(2));
+                                                                 .bufferSize(2));
             publish(topic, 0, "a", 50);
             MessageStream<EventMessage> stream = open(StreamingCondition.startingFrom(null));
 
@@ -354,7 +354,7 @@ class KafkaStreamableEventSourceIT {
             // given
             replaceSource(
                     KafkaStreamableEventSourceConfiguration.create(codec, TopicSubscription.topics(topic))
-                                                           .withUndecodableRecordPolicy(UndecodableRecordPolicy.FAIL)
+                                                           .undecodableRecordPolicy(UndecodableRecordPolicy.FAIL)
             );
             publishMalformedRecord();
             publish(topic, 0, "a", 1);
@@ -393,7 +393,7 @@ class KafkaStreamableEventSourceIT {
             // given
             replaceSource(
                     KafkaStreamableEventSourceConfiguration.create(codec, TopicSubscription.topics(topic))
-                                                           .withUndecodableRecordPolicy(UndecodableRecordPolicy.FAIL)
+                                                           .undecodableRecordPolicy(UndecodableRecordPolicy.FAIL)
             );
             publishForeignRecord();
 
@@ -437,7 +437,7 @@ class KafkaStreamableEventSourceIT {
             // given
             replaceSource(
                     KafkaStreamableEventSourceConfiguration.create(codec, TopicSubscription.topics(topic))
-                                                           .withRetentionGapPolicy(RetentionGapPolicy.RESET_TO_EARLIEST)
+                                                           .retentionGapPolicy(RetentionGapPolicy.RESET_TO_EARLIEST)
             );
             KafkaTrackingToken token = tokenBeforeDeletedRecords(0L);
 
@@ -482,7 +482,7 @@ class KafkaStreamableEventSourceIT {
             // given
             replaceSource(
                     KafkaStreamableEventSourceConfiguration.create(codec, TopicSubscription.topics(topic))
-                                                           .withRetentionGapPolicy(RetentionGapPolicy.RESET_TO_EARLIEST)
+                                                           .retentionGapPolicy(RetentionGapPolicy.RESET_TO_EARLIEST)
             );
             KafkaTrackingToken token = tokenBeforeDeletedRecords();
 
@@ -560,7 +560,7 @@ class KafkaStreamableEventSourceIT {
                 producer.flush();
                 KafkaStreamableEventSource uncommitted = source(
                         KafkaStreamableEventSourceConfiguration.create(codec, TopicSubscription.topics(topic))
-                                                               .withConsumerProperties(Map.of(
+                                                               .consumerProperties(Map.of(
                                                                        ConsumerConfig.ISOLATION_LEVEL_CONFIG,
                                                                        "read_uncommitted"
                                                                ))

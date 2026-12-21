@@ -225,18 +225,18 @@ public class KafkaAutoConfiguration {
                                                          @Nullable String recordKeyResolverBean,
                                                          KafkaEventSinkConfiguration configuration) {
         KafkaEventSinkConfiguration result =
-                configuration.withConfirmationMode(sink.getConfirmationMode())
-                             .withAckTimeout(sink.getAckTimeout())
-                             .withProducerProperties(Map.copyOf(sink.getProperties()));
+                configuration.confirmationMode(sink.getConfirmationMode())
+                             .ackTimeout(sink.getAckTimeout())
+                             .producerProperties(Map.copyOf(sink.getProperties()));
         String recordKeyMetadata = sink.getRecordKeyMetadata();
         if (recordKeyResolverBean != null) {
-            result = result.withRecordKeyResolver(beanFactory.getBean(recordKeyResolverBean, RecordKeyResolver.class));
+            result = result.recordKeyResolver(beanFactory.getBean(recordKeyResolverBean, RecordKeyResolver.class));
         } else if (recordKeyMetadata != null) {
-            result = result.withRecordKeyResolver(RecordKeyResolver.fromMetadata(recordKeyMetadata));
+            result = result.recordKeyResolver(RecordKeyResolver.fromMetadata(recordKeyMetadata));
         }
         String transactionalIdPrefix = sink.getTransactionalIdPrefix();
         if (transactionalIdPrefix != null) {
-            result = result.withTransactionalIdPrefix(transactionalIdPrefix);
+            result = result.transactionalIdPrefix(transactionalIdPrefix);
         }
         return result;
     }
@@ -264,12 +264,12 @@ public class KafkaAutoConfiguration {
         TopicSubscription subscription =
                 subscription(name, STREAMABLE_SOURCES + name, source.getTopics(), source.getTopicPattern());
         connector.streamableSource(name, subscription, (config, configuration) ->
-                configuration.withUndecodableRecordPolicy(source.getUndecodableRecordPolicy())
-                             .withRetentionGapPolicy(source.getRetentionGapPolicy())
-                             .withPollTimeout(source.getPollTimeout())
-                             .withBufferSize(source.getBufferSize())
-                             .withMetadataRefreshInterval(source.getMetadataRefreshInterval())
-                             .withConsumerProperties(Map.copyOf(source.getProperties()))
+                configuration.undecodableRecordPolicy(source.getUndecodableRecordPolicy())
+                             .retentionGapPolicy(source.getRetentionGapPolicy())
+                             .pollTimeout(source.getPollTimeout())
+                             .bufferSize(source.getBufferSize())
+                             .metadataRefreshInterval(source.getMetadataRefreshInterval())
+                             .consumerProperties(Map.copyOf(source.getProperties()))
         );
     }
 
@@ -288,19 +288,19 @@ public class KafkaAutoConfiguration {
         String executorBean = qualifiedBean(beanFactory, Executor.class, name);
         connector.subscribableSource(name, subscription, groupId, (config, configuration) -> {
             KafkaSubscribableEventSourceConfiguration result =
-                    configuration.withConsumerCount(source.getConsumerCount())
-                                 .withMaxBatchSize(source.getMaxBatchSize())
-                                 .withFailedRecordPolicy(source.getFailedRecordPolicy())
-                                 .withUndecodableRecordPolicy(source.getUndecodableRecordPolicy())
-                                 .withRetentionGapPolicy(source.getRetentionGapPolicy())
-                                 .withInitialPosition(source.getInitialPosition())
-                                 .withPollTimeout(source.getPollTimeout())
-                                 .withRetryBackoff(source.getRetryInitialBackoff(), source.getRetryMaxBackoff())
-                                 .withRevocationTimeout(source.getRevocationTimeout())
-                                 .withConsumerProperties(Map.copyOf(source.getProperties()));
+                    configuration.consumerCount(source.getConsumerCount())
+                                 .maxBatchSize(source.getMaxBatchSize())
+                                 .failedRecordPolicy(source.getFailedRecordPolicy())
+                                 .undecodableRecordPolicy(source.getUndecodableRecordPolicy())
+                                 .retentionGapPolicy(source.getRetentionGapPolicy())
+                                 .initialPosition(source.getInitialPosition())
+                                 .pollTimeout(source.getPollTimeout())
+                                 .retryBackoff(source.getRetryInitialBackoff(), source.getRetryMaxBackoff())
+                                 .revocationTimeout(source.getRevocationTimeout())
+                                 .consumerProperties(Map.copyOf(source.getProperties()));
             return executorBean == null
                     ? result
-                    : result.withExecutor(beanFactory.getBean(executorBean, Executor.class));
+                    : result.executor(beanFactory.getBean(executorBean, Executor.class));
         });
     }
 

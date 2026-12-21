@@ -42,9 +42,11 @@ registers. Sink and source names are unique across all connectors.
 
 ### 3. Sink and source configurations use Axon Framework 5's fluent style
 
-Configurations use prefix-less fluent methods, and are customized through a
+Configurations are immutable. Settings use prefix-less methods, such as `confirmationMode(...)`, that validate their
+argument and return a modified copy, and the getters of the same names read the settings. They are customized through a
 `(Configuration, configuration) -> configuration` function, like event processor configurations. There are no
-Axon Framework 4-style builders. Invalid configuration raises an `AxonConfigurationException`.
+Axon Framework 4-style builders and no final `build()` step. Invalid configuration raises an
+`AxonConfigurationException`.
 
 ## Consequences
 

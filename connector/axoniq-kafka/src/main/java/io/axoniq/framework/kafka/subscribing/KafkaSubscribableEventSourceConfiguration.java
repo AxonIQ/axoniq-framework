@@ -32,8 +32,8 @@ import static org.axonframework.common.BuilderUtils.assertStrictPositive;
  * The settings of a {@link KafkaSubscribableEventSource}: which topics it consumes in which consumer group, how it
  * decodes records, and how it deals with failures.
  * <p>
- * Start from {@link #create(KafkaEventCodec, TopicSubscription, String)} and adjust the defaults with the {@code with}
- * methods, which return a modified copy. The defaults are:
+ * Start from {@link #create(KafkaEventCodec, TopicSubscription, String)} and adjust the defaults with the setting
+ * methods, each of which returns a modified copy. The defaults are:
  * <ul>
  *     <li>one consumer per application instance;</li>
  *     <li>failed records are retried ({@link FailedRecordPolicy#RETRY}), with a delay growing from
@@ -54,8 +54,8 @@ import static org.axonframework.common.BuilderUtils.assertStrictPositive;
  *         KafkaSubscribableEventSourceConfiguration.create(new DefaultKafkaEventCodec(eventConverter),
  *                                                          TopicSubscription.topics("parcels"),
  *                                                          "billing")
- *                                                  .withConsumerCount(4)
- *                                                  .withFailedRecordPolicy(FailedRecordPolicy.SKIP);
+ *                                                  .consumerCount(4)
+ *                                                  .failedRecordPolicy(FailedRecordPolicy.SKIP);
  * }</pre>
  *
  * @author Allard Buijze
@@ -195,7 +195,7 @@ public final class KafkaSubscribableEventSourceConfiguration {
      * @return a copy of this configuration with the changed setting
      * @throws AxonConfigurationException if the {@code consumerCount} is less than 1
      */
-    public KafkaSubscribableEventSourceConfiguration withConsumerCount(int consumerCount) {
+    public KafkaSubscribableEventSourceConfiguration consumerCount(int consumerCount) {
         assertStrictPositive(consumerCount, "The consumerCount must be at least 1.");
         int newConsumerCount = consumerCount;
         return new KafkaSubscribableEventSourceConfiguration(
@@ -224,7 +224,7 @@ public final class KafkaSubscribableEventSourceConfiguration {
      *     also those whose events were handled before the failure, so handlers must be idempotent. Under
      *     {@link FailedRecordPolicy#SKIP}, all of its records are skipped.</li>
      *     <li>Offsets are committed after whole batches only. When a partition is revoked, or the source stops, the
-     *     batch in progress must finish within the {@link #withRevocationTimeout(Duration) revocation timeout};
+     *     batch in progress must finish within the {@link #revocationTimeout(Duration) revocation timeout};
      * otherwise
      *     the partition's next owner processes all of its records again.</li>
      * </ul>
@@ -232,14 +232,14 @@ public final class KafkaSubscribableEventSourceConfiguration {
      * A batch never mixes partitions and never spans polls: it holds at most the records one poll fetched from a
      * partition, so batches stay smaller than this size when the consumer's {@code max.poll.records} is smaller, or
      * when few records are available. Records that the
-     * {@link #withUndecodableRecordPolicy(UndecodableRecordPolicy) undecodable-record policy} skips count towards the
+     * {@link #undecodableRecordPolicy(UndecodableRecordPolicy) undecodable-record policy} skips count towards the
      * batch size, but carry no event; a record it rejects ends the batch before it.
      *
      * @param maxBatchSize the largest number of records whose events are processed in one unit of work, at least 1
      * @return a copy of this configuration with the changed setting
      * @throws AxonConfigurationException if the {@code maxBatchSize} is less than 1
      */
-    public KafkaSubscribableEventSourceConfiguration withMaxBatchSize(int maxBatchSize) {
+    public KafkaSubscribableEventSourceConfiguration maxBatchSize(int maxBatchSize) {
         assertStrictPositive(maxBatchSize, "The maxBatchSize must be at least 1.");
         int newMaxBatchSize = maxBatchSize;
         return new KafkaSubscribableEventSourceConfiguration(
@@ -256,7 +256,7 @@ public final class KafkaSubscribableEventSourceConfiguration {
      * @param failedRecordPolicy what to do with records whose event fails to be processed
      * @return a copy of this configuration with the changed setting
      */
-    public KafkaSubscribableEventSourceConfiguration withFailedRecordPolicy(FailedRecordPolicy failedRecordPolicy) {
+    public KafkaSubscribableEventSourceConfiguration failedRecordPolicy(FailedRecordPolicy failedRecordPolicy) {
         FailedRecordPolicy newFailedRecordPolicy =
                 Objects.requireNonNull(failedRecordPolicy, "The failedRecordPolicy must not be null.");
         return new KafkaSubscribableEventSourceConfiguration(
@@ -277,7 +277,7 @@ public final class KafkaSubscribableEventSourceConfiguration {
      * @throws AxonConfigurationException if a delay is zero or negative, or the {@code initialBackoff} exceeds the
      *                                    {@code maxBackoff}
      */
-    public KafkaSubscribableEventSourceConfiguration withRetryBackoff(Duration initialBackoff,
+    public KafkaSubscribableEventSourceConfiguration retryBackoff(Duration initialBackoff,
                                                                       Duration maxBackoff) {
         requirePositive(initialBackoff, "retryInitialBackoff");
         requirePositive(maxBackoff, "retryMaxBackoff");
@@ -303,7 +303,7 @@ public final class KafkaSubscribableEventSourceConfiguration {
      * @param undecodableRecordPolicy what to do with records that carry no event
      * @return a copy of this configuration with the changed setting
      */
-    public KafkaSubscribableEventSourceConfiguration withUndecodableRecordPolicy(
+    public KafkaSubscribableEventSourceConfiguration undecodableRecordPolicy(
             UndecodableRecordPolicy undecodableRecordPolicy
     ) {
         UndecodableRecordPolicy newUndecodableRecordPolicy =
@@ -320,12 +320,12 @@ public final class KafkaSubscribableEventSourceConfiguration {
      * already deleted the records at that offset under the topic's retention settings.
      * <p>
      * Applies only while {@code auto.offset.reset} is {@code none}, the source's default; see
-     * {@link #withConsumerProperties(Map)}. Defaults to {@link #DEFAULT_RETENTION_GAP_POLICY}.
+     * {@link #consumerProperties(Map)}. Defaults to {@link #DEFAULT_RETENTION_GAP_POLICY}.
      *
      * @param retentionGapPolicy what to do when a committed offset was lost to retention
      * @return a copy of this configuration with the changed setting
      */
-    public KafkaSubscribableEventSourceConfiguration withRetentionGapPolicy(RetentionGapPolicy retentionGapPolicy) {
+    public KafkaSubscribableEventSourceConfiguration retentionGapPolicy(RetentionGapPolicy retentionGapPolicy) {
         RetentionGapPolicy newRetentionGapPolicy =
                 Objects.requireNonNull(retentionGapPolicy, "The retentionGapPolicy must not be null.");
         return new KafkaSubscribableEventSourceConfiguration(
@@ -341,14 +341,14 @@ public final class KafkaSubscribableEventSourceConfiguration {
      * offset continue from there, whatever the initial position.
      * <p>
      * The initial position is independent of the
-     * {@link #withRetentionGapPolicy(RetentionGapPolicy) retention gap policy}. Applies only while
-     * {@code auto.offset.reset} is {@code none}, the source's default; see {@link #withConsumerProperties(Map)}.
+     * {@link #retentionGapPolicy(RetentionGapPolicy) retention gap policy}. Applies only while
+     * {@code auto.offset.reset} is {@code none}, the source's default; see {@link #consumerProperties(Map)}.
      * Defaults to {@link #DEFAULT_INITIAL_POSITION}.
      *
      * @param initialPosition where to start consuming a partition without a committed offset
      * @return a copy of this configuration with the changed setting
      */
-    public KafkaSubscribableEventSourceConfiguration withInitialPosition(InitialPosition initialPosition) {
+    public KafkaSubscribableEventSourceConfiguration initialPosition(InitialPosition initialPosition) {
         InitialPosition newInitialPosition =
                 Objects.requireNonNull(initialPosition, "The initialPosition must not be null.");
         return new KafkaSubscribableEventSourceConfiguration(
@@ -365,7 +365,7 @@ public final class KafkaSubscribableEventSourceConfiguration {
      * @return a copy of this configuration with the changed setting
      * @throws AxonConfigurationException if the {@code pollTimeout} is zero or negative
      */
-    public KafkaSubscribableEventSourceConfiguration withPollTimeout(Duration pollTimeout) {
+    public KafkaSubscribableEventSourceConfiguration pollTimeout(Duration pollTimeout) {
         Duration newPollTimeout = requirePositive(pollTimeout, "pollTimeout");
         return new KafkaSubscribableEventSourceConfiguration(
                 subscription, groupId, codec, consumerCount, maxBatchSize, failedRecordPolicy, retryInitialBackoff,
@@ -389,7 +389,7 @@ public final class KafkaSubscribableEventSourceConfiguration {
      * @return a copy of this configuration with the changed setting
      * @throws AxonConfigurationException if the {@code revocationTimeout} is zero or negative
      */
-    public KafkaSubscribableEventSourceConfiguration withRevocationTimeout(Duration revocationTimeout) {
+    public KafkaSubscribableEventSourceConfiguration revocationTimeout(Duration revocationTimeout) {
         Duration newRevocationTimeout = requirePositive(revocationTimeout, "revocationTimeout");
         return new KafkaSubscribableEventSourceConfiguration(
                 subscription, groupId, codec, consumerCount, maxBatchSize, failedRecordPolicy, retryInitialBackoff,
@@ -405,14 +405,14 @@ public final class KafkaSubscribableEventSourceConfiguration {
      * source logs a warning.
      * <p>
      * A {@code group.instance.id} enables static membership. Every consumer needs an identifier of its own, so with
-     * more than one {@link #withConsumerCount(int) consumer}, the source suffixes it with each consumer's index:
+     * more than one {@link #consumerCount(int) consumer}, the source suffixes it with each consumer's index:
      * {@code <group.instance.id>-0}, {@code <group.instance.id>-1}, and so on.
      * <p>
      * An {@code isolation.level} given here replaces the source's default of {@code read_committed}.
      * <p>
      * Setting {@code auto.offset.reset} to another value than {@code none} replaces the
-     * {@link #withRetentionGapPolicy(RetentionGapPolicy) retention gap policy} and the
-     * {@link #withInitialPosition(InitialPosition) initial position} with Kafka's own reset behavior. With
+     * {@link #retentionGapPolicy(RetentionGapPolicy) retention gap policy} and the
+     * {@link #initialPosition(InitialPosition) initial position} with Kafka's own reset behavior. With
      * {@code latest}, a retention gap then silently skips to the end of the partition. Defaults to no consumer settings
      * besides those of the client factory.
      *
@@ -420,7 +420,7 @@ public final class KafkaSubscribableEventSourceConfiguration {
      *                           {@code kafka-clients} library
      * @return a copy of this configuration with the changed setting
      */
-    public KafkaSubscribableEventSourceConfiguration withConsumerProperties(Map<String, Object> consumerProperties) {
+    public KafkaSubscribableEventSourceConfiguration consumerProperties(Map<String, Object> consumerProperties) {
         Map<String, Object> newConsumerProperties = Map.copyOf(
                 Objects.requireNonNull(consumerProperties, "The consumerProperties must not be null.")
         );
@@ -446,7 +446,7 @@ public final class KafkaSubscribableEventSourceConfiguration {
      * the group. A {@link ThreadPoolExecutor} with a {@link ThreadPoolExecutor.DiscardPolicy DiscardPolicy},
      * {@link ThreadPoolExecutor.DiscardOldestPolicy DiscardOldestPolicy} or
      * {@link ThreadPoolExecutor.CallerRunsPolicy CallerRunsPolicy} is therefore rejected. The polling threads never run
-     * on the executor; see {@link #withThreadFactory(ThreadFactory)}.
+     * on the executor; see {@link #threadFactory(ThreadFactory)}.
      * <p>
      * The application owns the executor: the source does not shut it down when it stops, so shut it down after the
      * source has stopped.
@@ -456,7 +456,7 @@ public final class KafkaSubscribableEventSourceConfiguration {
      * @throws AxonConfigurationException if the {@code executor} is a {@link ThreadPoolExecutor} that discards tasks it
      *                                    cannot run, or runs them on the submitting thread
      */
-    public KafkaSubscribableEventSourceConfiguration withExecutor(Executor executor) {
+    public KafkaSubscribableEventSourceConfiguration executor(Executor executor) {
         Objects.requireNonNull(executor, "The executor must not be null.");
         if (executor instanceof ThreadPoolExecutor pool) {
             RejectedExecutionHandler policy = pool.getRejectedExecutionHandler();
@@ -486,11 +486,11 @@ public final class KafkaSubscribableEventSourceConfiguration {
 
     /**
      * Sets the factory of the threads on which the consumers poll Kafka, one thread per
-     * {@link #withConsumerCount(int) consumer}. A polling thread runs for as long as its consumer does, so it is
+     * {@link #consumerCount(int) consumer}. A polling thread runs for as long as its consumer does, so it is
      * created by a {@link ThreadFactory} rather than taken from a shared executor. Defaults to an
      * {@link AxonThreadFactory} that names its threads {@code KafkaSubscribableEventSource-<groupId>-<number>}.
      * <p>
-     * Records are not processed on these threads; see {@link #withExecutor(Executor)}.
+     * Records are not processed on these threads; see {@link #executor(Executor)}.
      * <p>
      * Like the threads of the framework's event processors, the default threads are not daemon threads: they keep the
      * JVM running until the source stops, which shutting down the configuration does. Give a factory that creates
@@ -499,7 +499,7 @@ public final class KafkaSubscribableEventSourceConfiguration {
      * @param threadFactory the factory of the consumers' polling threads
      * @return a copy of this configuration with the changed setting
      */
-    public KafkaSubscribableEventSourceConfiguration withThreadFactory(ThreadFactory threadFactory) {
+    public KafkaSubscribableEventSourceConfiguration threadFactory(ThreadFactory threadFactory) {
         ThreadFactory newThreadFactory = Objects.requireNonNull(threadFactory, "The threadFactory must not be null.");
         return new KafkaSubscribableEventSourceConfiguration(
                 subscription, groupId, codec, consumerCount, maxBatchSize, failedRecordPolicy, retryInitialBackoff,

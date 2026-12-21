@@ -67,8 +67,8 @@ class KafkaSubscribableEventSourceTest {
                                                                 TopicSubscription.topics("parcels"),
                                                                 "billing"
                                                         )
-                                                        .withPollTimeout(Duration.ofMillis(10))
-                                                        .withRetryBackoff(Duration.ofMillis(10), Duration.ofMillis(50));
+                                                        .pollTimeout(Duration.ofMillis(10))
+                                                        .retryBackoff(Duration.ofMillis(10), Duration.ofMillis(50));
     }
 
     private KafkaSubscribableEventSource source(KafkaSubscribableEventSourceConfiguration configuration) {
@@ -138,7 +138,7 @@ class KafkaSubscribableEventSourceTest {
                     });
                 }
             });
-            testSubject = source(configuration().withConsumerCount(2));
+            testSubject = source(configuration().consumerCount(2));
 
             // when
             subscribeAndStart();
@@ -189,7 +189,7 @@ class KafkaSubscribableEventSourceTest {
                 }
             };
             testSubject = new KafkaSubscribableEventSource(rejectingSecondClient,
-                                                           configuration().withConsumerCount(2),
+                                                           configuration().consumerCount(2),
                                                            UnitOfWorkTestUtils.SIMPLE_FACTORY,
                                                            new RecordingEntitlementManager());
             testSubject.subscribe((events, context) -> FutureUtils.emptyCompletedFuture());
@@ -390,7 +390,7 @@ class KafkaSubscribableEventSourceTest {
         @Test
         void startsTheConfiguredNumberOfConsumers() {
             // given
-            testSubject = source(configuration().withConsumerCount(3));
+            testSubject = source(configuration().consumerCount(3));
 
             // when
             subscribeAndStart();
@@ -452,7 +452,7 @@ class KafkaSubscribableEventSourceTest {
                     });
                 }
             });
-            testSubject = source(configuration().withRevocationTimeout(Duration.ofSeconds(1)));
+            testSubject = source(configuration().revocationTimeout(Duration.ofSeconds(1)));
             AtomicInteger handled = new AtomicInteger();
             BiFunction<List<? extends EventMessage>, ProcessingContext, CompletableFuture<?>> subscriber =
                     (events, context) -> {
@@ -522,7 +522,7 @@ class KafkaSubscribableEventSourceTest {
                 typed.addRecord(ConsumedRecords.consumed(produced, 0, 0));
             }));
             List<String> threads = new CopyOnWriteArrayList<>();
-            testSubject = source(configuration().withExecutor(executor));
+            testSubject = source(configuration().executor(executor));
             testSubject.subscribe((events, context) -> {
                 threads.add(Thread.currentThread().getName());
                 return FutureUtils.emptyCompletedFuture();
@@ -551,7 +551,7 @@ class KafkaSubscribableEventSourceTest {
                 created.add(thread);
                 return thread;
             };
-            testSubject = source(configuration().withConsumerCount(2).withThreadFactory(threadFactory));
+            testSubject = source(configuration().consumerCount(2).threadFactory(threadFactory));
 
             // when
             subscribeAndStart();
@@ -602,7 +602,7 @@ class KafkaSubscribableEventSourceTest {
         @Test
         void warnsAboutAGroupIdentifierAndAutomaticCommitsInTheConsumerProperties() {
             // when
-            source(configuration().withConsumerProperties(Map.of(ConsumerConfig.GROUP_ID_CONFIG, "other",
+            source(configuration().consumerProperties(Map.of(ConsumerConfig.GROUP_ID_CONFIG, "other",
                                                                  ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, true)));
 
             // then
@@ -630,7 +630,7 @@ class KafkaSubscribableEventSourceTest {
         @Test
         void anExplicitOffsetResetSettingIsKept() {
             // given
-            testSubject = source(configuration().withConsumerProperties(
+            testSubject = source(configuration().consumerProperties(
                     Map.of(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "latest")
             ));
 
@@ -646,7 +646,7 @@ class KafkaSubscribableEventSourceTest {
         @Test
         void everyConsumerGetsAGroupInstanceIdentifierOfItsOwn() {
             // given
-            testSubject = source(configuration().withConsumerCount(3).withConsumerProperties(
+            testSubject = source(configuration().consumerCount(3).consumerProperties(
                     Map.of(ConsumerConfig.GROUP_INSTANCE_ID_CONFIG, "billing-host-1")
             ));
 
@@ -663,7 +663,7 @@ class KafkaSubscribableEventSourceTest {
         @Test
         void everyConsumerIsCreatedForAClientNameOfItsOwn() {
             // given
-            testSubject = source(configuration().withConsumerCount(3));
+            testSubject = source(configuration().consumerCount(3));
 
             // when
             subscribeAndStart();
@@ -697,7 +697,7 @@ class KafkaSubscribableEventSourceTest {
         @Test
         void aSingleConsumerKeepsTheGroupInstanceIdentifierAsItIs() {
             // given
-            testSubject = source(configuration().withConsumerProperties(
+            testSubject = source(configuration().consumerProperties(
                     Map.of(ConsumerConfig.GROUP_INSTANCE_ID_CONFIG, "billing-host-1")
             ));
 
@@ -724,7 +724,7 @@ class KafkaSubscribableEventSourceTest {
         @Test
         void anExplicitIsolationLevelIsKept() {
             // given
-            testSubject = source(configuration().withConsumerProperties(
+            testSubject = source(configuration().consumerProperties(
                     Map.of(ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_uncommitted")
             ));
 

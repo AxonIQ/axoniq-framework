@@ -47,9 +47,9 @@ class ConsumerGroupTest {
                                                                 TopicSubscription.topics("parcels"),
                                                                 "billing"
                                                         )
-                                                        .withPollTimeout(Duration.ofMillis(10))
-                                                        .withRevocationTimeout(Duration.ofMillis(200))
-                                                        .withRetryBackoff(Duration.ofMillis(10), Duration.ofMillis(50));
+                                                        .pollTimeout(Duration.ofMillis(10))
+                                                        .revocationTimeout(Duration.ofMillis(200))
+                                                        .retryBackoff(Duration.ofMillis(10), Duration.ofMillis(50));
     }
 
     private ConsumerGroup<byte[]> start(KafkaSubscribableEventSourceConfiguration configuration) {
@@ -69,7 +69,7 @@ class ConsumerGroupTest {
         @Test
         void startsTheConfiguredNumberOfMembersEachWithAClientNameOfItsOwn() {
             // when
-            start(configuration().withConsumerCount(3));
+            start(configuration().consumerCount(3));
 
             // then
             await().atMost(Duration.ofSeconds(5)).until(() -> clientFactory.consumers().size() == 3);
@@ -79,8 +79,8 @@ class ConsumerGroupTest {
         @Test
         void givesEveryMemberAGroupInstanceIdentifierOfItsOwn() {
             // when
-            start(configuration().withConsumerCount(2)
-                                 .withConsumerProperties(Map.of(ConsumerConfig.GROUP_INSTANCE_ID_CONFIG, "node-1")));
+            start(configuration().consumerCount(2)
+                                 .consumerProperties(Map.of(ConsumerConfig.GROUP_INSTANCE_ID_CONFIG, "node-1")));
 
             // then
             await().atMost(Duration.ofSeconds(5)).until(() -> clientFactory.consumers().size() == 2);
@@ -130,7 +130,7 @@ class ConsumerGroupTest {
         @Test
         void stopsAllMembers() {
             // given
-            ConsumerGroup<byte[]> group = start(configuration().withConsumerCount(2));
+            ConsumerGroup<byte[]> group = start(configuration().consumerCount(2));
             await().atMost(Duration.ofSeconds(5)).until(() -> clientFactory.consumers().size() == 2);
 
             // when
@@ -144,7 +144,7 @@ class ConsumerGroupTest {
         void leavesAnExecutorTheApplicationProvidesRunning() {
             // given
             ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
-            ConsumerGroup<byte[]> group = start(configuration().withExecutor(executor));
+            ConsumerGroup<byte[]> group = start(configuration().executor(executor));
 
             try {
                 // when

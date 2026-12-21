@@ -115,7 +115,7 @@ class KafkaPollingStreamTest {
 
     private KafkaStreamableEventSourceConfiguration configuration() {
         return KafkaStreamableEventSourceConfiguration.create(codec, TopicSubscription.topics(TOPIC))
-                                                      .withPollTimeout(Duration.ofMillis(10));
+                                                      .pollTimeout(Duration.ofMillis(10));
     }
 
     private MessageStream<EventMessage> open(KafkaStreamableEventSourceConfiguration configuration,
@@ -214,7 +214,7 @@ class KafkaPollingStreamTest {
 
             // when
             MessageStream<EventMessage> stream = open(
-                    configuration().withRetentionGapPolicy(RetentionGapPolicy.RESET_TO_EARLIEST),
+                    configuration().retentionGapPolicy(RetentionGapPolicy.RESET_TO_EARLIEST),
                     KafkaTrackingToken.of(Map.of(P0, 0L))
             );
 
@@ -238,7 +238,7 @@ class KafkaPollingStreamTest {
 
             // when
             MessageStream<EventMessage> stream = open(
-                    configuration().withRetentionGapPolicy(RetentionGapPolicy.RESET_TO_EARLIEST),
+                    configuration().retentionGapPolicy(RetentionGapPolicy.RESET_TO_EARLIEST),
                     KafkaTrackingToken.of(Map.of(P0, 2L))
             );
 
@@ -257,7 +257,7 @@ class KafkaPollingStreamTest {
 
             // when
             MessageStream<EventMessage> stream = open(
-                    configuration().withRetentionGapPolicy(RetentionGapPolicy.RESET_TO_EARLIEST),
+                    configuration().retentionGapPolicy(RetentionGapPolicy.RESET_TO_EARLIEST),
                     KafkaTrackingToken.of(Map.of(P0, 100L))
             );
 
@@ -301,7 +301,7 @@ class KafkaPollingStreamTest {
 
             // when
             MessageStream<EventMessage> stream = open(
-                    configuration().withUndecodableRecordPolicy(UndecodableRecordPolicy.FAIL),
+                    configuration().undecodableRecordPolicy(UndecodableRecordPolicy.FAIL),
                     failing,
                     KafkaTrackingToken.empty()
             );
@@ -346,7 +346,7 @@ class KafkaPollingStreamTest {
 
             // when
             MessageStream<EventMessage> stream = open(
-                    configuration().withMetadataRefreshInterval(Duration.ofMillis(1)),
+                    configuration().metadataRefreshInterval(Duration.ofMillis(1)),
                     KafkaTrackingToken.empty()
             );
 
@@ -371,7 +371,7 @@ class KafkaPollingStreamTest {
 
             // when
             MessageStream<EventMessage> stream = open(
-                    configuration().withMetadataRefreshInterval(Duration.ofMillis(1)),
+                    configuration().metadataRefreshInterval(Duration.ofMillis(1)),
                     codec,
                     KafkaTrackingToken.empty(),
                     EventCriteria.havingAnyTag(),
@@ -391,7 +391,7 @@ class KafkaPollingStreamTest {
             CompletableFuture<Set<TopicPartition>> lookup = new CompletableFuture<>();
             consumer.schedulePollTask(() -> consumer.addRecord(record(P0, 0)));
             MessageStream<EventMessage> stream = open(
-                    configuration().withPollTimeout(Duration.ofMinutes(1)), codec, KafkaTrackingToken.empty(),
+                    configuration().pollTimeout(Duration.ofMinutes(1)), codec, KafkaTrackingToken.empty(),
                     EventCriteria.havingAnyTag(), new RecordingEntitlementManager(), () -> lookup
             );
 
@@ -448,7 +448,7 @@ class KafkaPollingStreamTest {
             });
 
             // when
-            MessageStream<EventMessage> stream = open(configuration().withBufferSize(1), KafkaTrackingToken.empty());
+            MessageStream<EventMessage> stream = open(configuration().bufferSize(1), KafkaTrackingToken.empty());
 
             // then
             await().atMost(Duration.ofSeconds(5)).until(() -> consumer.paused().containsAll(List.of(P0, P1)));
@@ -514,7 +514,7 @@ class KafkaPollingStreamTest {
 
             // when
             MessageStream<EventMessage> stream = open(
-                    configuration().withUndecodableRecordPolicy(UndecodableRecordPolicy.FAIL),
+                    configuration().undecodableRecordPolicy(UndecodableRecordPolicy.FAIL),
                     KafkaTrackingToken.empty()
             );
 
@@ -563,7 +563,7 @@ class KafkaPollingStreamTest {
             List<Thread> created = new ArrayList<>();
             KafkaPollingStream<byte[]> stream = new KafkaPollingStream<>(
                     consumer, KafkaPollingStreamTest.this::partitions,
-                    configuration().withThreadFactory(runnable -> {
+                    configuration().threadFactory(runnable -> {
                         Thread thread = new Thread(runnable, "kafka-test");
                         created.add(thread);
                         return thread;

@@ -60,8 +60,8 @@ class KafkaEventSinkIT {
             testSubject = new KafkaEventSink(
                     KafkaTestBroker.clientFactory(),
                     KafkaEventSinkConfiguration.create(codec, TopicResolver.fixed(topic))
-                                               .withConfirmationMode(ConfirmationMode.TRANSACTIONAL)
-                                               .withTransactionalIdPrefix(topic + "-")
+                                               .confirmationMode(ConfirmationMode.TRANSACTIONAL)
+                                               .transactionalIdPrefix(topic + "-")
             );
         }
 
@@ -123,7 +123,7 @@ class KafkaEventSinkIT {
             testSubject = new KafkaEventSink(
                     KafkaTestBroker.clientFactory(),
                     KafkaEventSinkConfiguration.create(codec, TopicResolver.fixed(missingTopic))
-                                               .withProducerProperties(Map.of(ProducerConfig.MAX_BLOCK_MS_CONFIG, 500))
+                                               .producerProperties(Map.of(ProducerConfig.MAX_BLOCK_MS_CONFIG, 500))
             );
 
             // when

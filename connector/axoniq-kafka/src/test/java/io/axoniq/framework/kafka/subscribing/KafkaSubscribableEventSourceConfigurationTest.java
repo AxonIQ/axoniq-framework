@@ -44,17 +44,17 @@ class KafkaSubscribableEventSourceConfigurationTest {
         assertThatThrownBy(() -> KafkaSubscribableEventSourceConfiguration.create(
                 CodecTestFixtures.defaultCodec(), TopicSubscription.topics("parcels"), null
         )).isInstanceOf(NullPointerException.class).hasMessageContaining("groupId");
-        assertThatThrownBy(() -> defaults.withFailedRecordPolicy(null))
+        assertThatThrownBy(() -> defaults.failedRecordPolicy(null))
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("failedRecordPolicy");
-        assertThatThrownBy(() -> defaults.withUndecodableRecordPolicy(null))
+        assertThatThrownBy(() -> defaults.undecodableRecordPolicy(null))
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("undecodableRecordPolicy");
-        assertThatThrownBy(() -> defaults.withInitialPosition(null))
+        assertThatThrownBy(() -> defaults.initialPosition(null))
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("initialPosition");
-        assertThatThrownBy(() -> defaults.withRetentionGapPolicy(null))
+        assertThatThrownBy(() -> defaults.retentionGapPolicy(null))
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("retentionGapPolicy");
-        assertThatThrownBy(() -> defaults.withConsumerProperties(null))
+        assertThatThrownBy(() -> defaults.consumerProperties(null))
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("consumerProperties");
-        assertThatThrownBy(() -> defaults.withThreadFactory(null))
+        assertThatThrownBy(() -> defaults.threadFactory(null))
                 .isInstanceOf(NullPointerException.class).hasMessageContaining("threadFactory");
     }
 
@@ -69,21 +69,21 @@ class KafkaSubscribableEventSourceConfigurationTest {
     @Test
     void rejectsAConsumerCountBelowOne() {
         // when / then
-        assertThatThrownBy(() -> defaults.withConsumerCount(0))
+        assertThatThrownBy(() -> defaults.consumerCount(0))
                 .isInstanceOf(AxonConfigurationException.class).hasMessageContaining("consumerCount");
     }
 
     @Test
     void rejectsAMaxBatchSizeBelowOne() {
         // when / then
-        assertThatThrownBy(() -> defaults.withMaxBatchSize(0))
+        assertThatThrownBy(() -> defaults.maxBatchSize(0))
                 .isInstanceOf(AxonConfigurationException.class).hasMessageContaining("maxBatchSize");
     }
 
     @Test
     void rejectsAnInitialRetryBackoffAboveTheMaximum() {
         // when / then
-        assertThatThrownBy(() -> defaults.withRetryBackoff(Duration.ofMinutes(1), Duration.ofSeconds(30)))
+        assertThatThrownBy(() -> defaults.retryBackoff(Duration.ofMinutes(1), Duration.ofSeconds(30)))
                 .isInstanceOf(AxonConfigurationException.class)
                 .hasMessageContaining("retryInitialBackoff")
                 .hasMessageContaining("retryMaxBackoff");
@@ -92,13 +92,13 @@ class KafkaSubscribableEventSourceConfigurationTest {
     @Test
     void rejectsNonPositiveDurations() {
         // when / then
-        assertThatThrownBy(() -> defaults.withRetryBackoff(Duration.ZERO, Duration.ofSeconds(1)))
+        assertThatThrownBy(() -> defaults.retryBackoff(Duration.ZERO, Duration.ofSeconds(1)))
                 .isInstanceOf(AxonConfigurationException.class).hasMessageContaining("retryInitialBackoff");
-        assertThatThrownBy(() -> defaults.withRetryBackoff(Duration.ofSeconds(1), Duration.ZERO))
+        assertThatThrownBy(() -> defaults.retryBackoff(Duration.ofSeconds(1), Duration.ZERO))
                 .isInstanceOf(AxonConfigurationException.class).hasMessageContaining("retryMaxBackoff");
-        assertThatThrownBy(() -> defaults.withPollTimeout(Duration.ofMillis(-1)))
+        assertThatThrownBy(() -> defaults.pollTimeout(Duration.ofMillis(-1)))
                 .isInstanceOf(AxonConfigurationException.class).hasMessageContaining("pollTimeout");
-        assertThatThrownBy(() -> defaults.withRevocationTimeout(Duration.ZERO))
+        assertThatThrownBy(() -> defaults.revocationTimeout(Duration.ZERO))
                 .isInstanceOf(AxonConfigurationException.class).hasMessageContaining("revocationTimeout");
     }
 
@@ -111,7 +111,7 @@ class KafkaSubscribableEventSourceConfigurationTest {
 
         try {
             // when / then
-            assertThatThrownBy(() -> defaults.withExecutor(discarding))
+            assertThatThrownBy(() -> defaults.executor(discarding))
                     .isInstanceOf(AxonConfigurationException.class)
                     .hasMessageContaining("discards tasks");
         } finally {
@@ -128,7 +128,7 @@ class KafkaSubscribableEventSourceConfigurationTest {
 
         try {
             // when / then
-            assertThatThrownBy(() -> defaults.withExecutor(callerRuns))
+            assertThatThrownBy(() -> defaults.executor(callerRuns))
                     .isInstanceOf(AxonConfigurationException.class)
                     .hasMessageContaining("polling thread");
         } finally {
@@ -144,7 +144,7 @@ class KafkaSubscribableEventSourceConfigurationTest {
 
         try {
             // when
-            KafkaSubscribableEventSourceConfiguration result = defaults.withExecutor(aborting);
+            KafkaSubscribableEventSourceConfiguration result = defaults.executor(aborting);
 
             // then
             assertThat(result.executor()).isSameAs(aborting);

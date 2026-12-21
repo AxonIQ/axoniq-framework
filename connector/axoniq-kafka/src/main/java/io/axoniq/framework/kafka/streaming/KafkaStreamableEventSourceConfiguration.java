@@ -27,8 +27,8 @@ import static org.axonframework.common.BuilderUtils.assertStrictPositive;
  * The settings of a {@link KafkaStreamableEventSource}: which topics it reads, how it decodes records, and how it reads
  * them.
  * <p>
- * Start from {@link #create(KafkaEventCodec, TopicSubscription)} and adjust the defaults with the {@code with} methods,
- * which return a modified copy. The defaults are:
+ * Start from {@link #create(KafkaEventCodec, TopicSubscription)} and adjust the defaults with the setting methods,
+ * each of which returns a modified copy. The defaults are:
  * <ul>
  *     <li>records that carry no event are skipped with a warning ({@link UndecodableRecordPolicy#SKIP_AND_LOG});</li>
  *     <li>a position lost to retention fails the stream ({@link RetentionGapPolicy#FAIL});</li>
@@ -45,7 +45,7 @@ import static org.axonframework.common.BuilderUtils.assertStrictPositive;
  * KafkaStreamableEventSourceConfiguration configuration =
  *         KafkaStreamableEventSourceConfiguration.create(new DefaultKafkaEventCodec(eventConverter),
  *                                                        TopicSubscription.topics("parcels"))
- *                                                .withRetentionGapPolicy(RetentionGapPolicy.RESET_TO_EARLIEST);
+ *                                                .retentionGapPolicy(RetentionGapPolicy.RESET_TO_EARLIEST);
  * }</pre>
  *
  * @author Allard Buijze
@@ -137,7 +137,7 @@ public final class KafkaStreamableEventSourceConfiguration {
      * @param undecodableRecordPolicy what to do with records that carry no event
      * @return a copy of this configuration with the changed setting
      */
-    public KafkaStreamableEventSourceConfiguration withUndecodableRecordPolicy(
+    public KafkaStreamableEventSourceConfiguration undecodableRecordPolicy(
             UndecodableRecordPolicy undecodableRecordPolicy
     ) {
         UndecodableRecordPolicy newUndecodableRecordPolicy =
@@ -154,7 +154,7 @@ public final class KafkaStreamableEventSourceConfiguration {
      * @param retentionGapPolicy what to do when a position was lost to retention
      * @return a copy of this configuration with the changed setting
      */
-    public KafkaStreamableEventSourceConfiguration withRetentionGapPolicy(RetentionGapPolicy retentionGapPolicy) {
+    public KafkaStreamableEventSourceConfiguration retentionGapPolicy(RetentionGapPolicy retentionGapPolicy) {
         RetentionGapPolicy newRetentionGapPolicy =
                 Objects.requireNonNull(retentionGapPolicy, "The retentionGapPolicy must not be null.");
         return new KafkaStreamableEventSourceConfiguration(
@@ -171,7 +171,7 @@ public final class KafkaStreamableEventSourceConfiguration {
      * @return a copy of this configuration with the changed setting
      * @throws AxonConfigurationException if the {@code bufferSize} is less than 1
      */
-    public KafkaStreamableEventSourceConfiguration withBufferSize(int bufferSize) {
+    public KafkaStreamableEventSourceConfiguration bufferSize(int bufferSize) {
         assertStrictPositive(bufferSize, "The bufferSize must be at least 1.");
         int newBufferSize = bufferSize;
         return new KafkaStreamableEventSourceConfiguration(
@@ -188,7 +188,7 @@ public final class KafkaStreamableEventSourceConfiguration {
      * @return a copy of this configuration with the changed setting
      * @throws AxonConfigurationException if the {@code pollTimeout} is zero or negative
      */
-    public KafkaStreamableEventSourceConfiguration withPollTimeout(Duration pollTimeout) {
+    public KafkaStreamableEventSourceConfiguration pollTimeout(Duration pollTimeout) {
         Duration newPollTimeout = requirePositive(pollTimeout, "pollTimeout");
         return new KafkaStreamableEventSourceConfiguration(
                 subscription, codec, undecodableRecordPolicy, retentionGapPolicy, bufferSize, newPollTimeout,
@@ -205,7 +205,7 @@ public final class KafkaStreamableEventSourceConfiguration {
      * @return a copy of this configuration with the changed setting
      * @throws AxonConfigurationException if the {@code metadataRefreshInterval} is zero or negative
      */
-    public KafkaStreamableEventSourceConfiguration withMetadataRefreshInterval(Duration metadataRefreshInterval) {
+    public KafkaStreamableEventSourceConfiguration metadataRefreshInterval(Duration metadataRefreshInterval) {
         Duration newMetadataRefreshInterval = requirePositive(metadataRefreshInterval, "metadataRefreshInterval");
         return new KafkaStreamableEventSourceConfiguration(
                 subscription, codec, undecodableRecordPolicy, retentionGapPolicy, bufferSize, pollTimeout,
@@ -224,7 +224,7 @@ public final class KafkaStreamableEventSourceConfiguration {
      *                           {@code kafka-clients} library
      * @return a copy of this configuration with the changed setting
      */
-    public KafkaStreamableEventSourceConfiguration withConsumerProperties(Map<String, Object> consumerProperties) {
+    public KafkaStreamableEventSourceConfiguration consumerProperties(Map<String, Object> consumerProperties) {
         Map<String, Object> newConsumerProperties = Map.copyOf(
                 Objects.requireNonNull(consumerProperties, "The consumerProperties must not be null.")
         );
@@ -246,7 +246,7 @@ public final class KafkaStreamableEventSourceConfiguration {
      * @param threadFactory the factory of the polling threads
      * @return a copy of this configuration with the changed setting
      */
-    public KafkaStreamableEventSourceConfiguration withThreadFactory(ThreadFactory threadFactory) {
+    public KafkaStreamableEventSourceConfiguration threadFactory(ThreadFactory threadFactory) {
         ThreadFactory newThreadFactory = Objects.requireNonNull(threadFactory, "The threadFactory must not be null.");
         return new KafkaStreamableEventSourceConfiguration(
                 subscription, codec, undecodableRecordPolicy, retentionGapPolicy, bufferSize, pollTimeout,
