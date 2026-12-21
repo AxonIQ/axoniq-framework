@@ -534,15 +534,12 @@ public final class SimpleWorkflowExecution
         boolean ownState = !isForeignStep(eventMessage);
         if (running) {
             // live mode
-            appendTask(i -> resolve(processingContext(), ProcessingContextUtils.executeWithResult(
-                    null, contextDelegate.unitOfWorkFactory(), Runnable::run, processingContext, context -> {
-                        eventWaitConditions.evaluateAndApply(eventMessage, context, contextDelegate::eventReceived);
-                        if (ownState) {
-                            workflowState.evolve(eventMessage, context);
-                        }
-                        return CompletableFuture.completedFuture(null);
-                    }
-            )));
+            appendTask(i -> {
+                eventWaitConditions.evaluateAndApply(eventMessage, processingContext, contextDelegate::eventReceived);
+                if (ownState) {
+                    workflowState.evolve(eventMessage, processingContext);
+                }
+            });
         } else if (stoppedForRecovery) {
             // Keep the projected state in sync with durable events, but queue no work: no driver runs until restart.
             if (ownState) {
@@ -555,12 +552,9 @@ public final class SimpleWorkflowExecution
             }
             // The wake must not be discarded with them: an event that produced no engine event before the crash is not
             // in the durable state, so evolving alone leaves the instance waiting for something already gone past.
-            appendTask(i -> resolve(processingContext(), ProcessingContextUtils.executeWithResult(
-                    null, contextDelegate.unitOfWorkFactory(), Runnable::run, processingContext, context -> {
-                        eventWaitConditions.evaluateAndApply(eventMessage, context, contextDelegate::eventReceived);
-                        return CompletableFuture.completedFuture(null);
-                    }
-            )));
+            appendTask(i -> eventWaitConditions.evaluateAndApply(eventMessage,
+                                                                 processingContext,
+                                                                 contextDelegate::eventReceived));
         }
     }
 

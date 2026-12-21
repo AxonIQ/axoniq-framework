@@ -22,23 +22,30 @@ import io.axoniq.framework.workflow.runtime.execution.payload.LocalOnlyPayloadRe
 import org.axonframework.common.configuration.AxonConfiguration;
 import org.axonframework.eventsourcing.eventstore.EventStorageEngine;
 import org.axonframework.eventsourcing.eventstore.EventStore;
+import org.axonframework.eventsourcing.eventstore.SourcingCondition;
 import org.axonframework.eventsourcing.eventstore.inmemory.InMemoryEventStorageEngine;
 import org.axonframework.messaging.core.MessageType;
 import org.axonframework.messaging.core.QualifiedName;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory;
+import org.axonframework.messaging.core.unitofwork.transaction.Transaction;
+import org.axonframework.messaging.core.unitofwork.transaction.TransactionManager;
 import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventhandling.GenericEventMessage;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.TokenStore;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.inmemory.InMemoryTokenStore;
+import org.axonframework.messaging.eventstreaming.EventCriteria;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.*;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiPredicate;
 
@@ -46,9 +53,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 /**
- * Tests which {@link ProcessingContext} the workflow thread works with when it handles an event of the event
- * processor: an open unit of work that this thread commits itself, never the context of the batch the processor
- * thread owns.
+ * Tests which {@link ProcessingContext} a workflow status listener gets: an open unit of work that the workflow thread
+ * commits itself, never the context of the event processor batch, which the processor thread commits on its own. A
+ * failure to begin that unit of work must not end the workflow.
  *
  * @author Stefan Dragisic
  */
@@ -90,33 +97,54 @@ class WorkflowStatusChangeListenerProcessingContextTest {
     }
 
     @Nested
-    class AwaitedEventCondition {
+    class TransactionThatCannotBegin {
 
         @Test
-        void conditionOnTheWorkflowThreadGetsAnOpenUnitOfWorkOfItsOwnThread() {
-            // given: a workflow that waits for an event, with a condition that notes every evaluation
-            var started = start(true);
+        void workflowCompletesWhenTheNextTransactionOnTheWorkflowThreadCannotBegin() {
+            // given: a workflow waiting for an event, and a transaction manager that fails the next transaction the
+            // workflow thread begins, as a connection pool does when it times out
+            var failNext = new AtomicBoolean();
+            var failedBegins = new AtomicInteger();
+            TransactionManager failingOnce = () -> {
+                if (Thread.currentThread() == workflowThread.get() && failNext.compareAndSet(true, false)) {
+                    failedBegins.incrementAndGet();
+                    throw new IllegalStateException("could not begin a transaction");
+                }
+                return new Transaction() {
+                    @Override
+                    public void commit() {
+                    }
+
+                    @Override
+                    public void rollback() {
+                    }
+                };
+            };
+            var started = start(true, failingOnce);
             publish(started, "start");
             await().atMost(10, TimeUnit.SECONDS)
                    .until(() -> calls.stream().anyMatch(call -> call.site().equals("listener STARTED")));
 
             // when
+            failNext.set(true);
             await().atMost(10, TimeUnit.SECONDS).pollInterval(Duration.ofMillis(200)).until(() -> {
                 publish(started, "paid");
-                return calls.stream().anyMatch(call -> call.site().equals("listener COMPLETED"));
+                return storedEventNames(started).stream().anyMatch(name -> name.endsWith("Completed")
+                        || name.endsWith("Failed"));
             });
 
-            // then
-            await().atMost(10, TimeUnit.SECONDS)
-                   .until(() -> calls.stream().allMatch(call -> call.committedOn().get() != null));
-            assertThat(calls).filteredOn(call -> call.site().equals("condition")
-                                     && call.thread() == workflowThread.get())
-                             .isNotEmpty()
-                             .allMatch(Call::ownsAnOpenUnitOfWork);
+            // then: the awaited event arrived, so the workflow completes
+            assertThat(failedBegins).hasValue(1);
+            assertThat(storedEventNames(started)).anyMatch(name -> name.endsWith("ListenerContextCompleted"))
+                                                 .noneMatch(name -> name.endsWith("ListenerContextFailed"));
         }
     }
 
     private AxonConfiguration start(boolean awaitPaid) {
+        return start(awaitPaid, null);
+    }
+
+    private AxonConfiguration start(boolean awaitPaid, @Nullable TransactionManager transactionManager) {
         var module = WorkflowModule.configure(MODULE, TestContext.class)
                                    .definition(d -> d.declarative(c -> ctx -> body(ctx, awaitPaid))
                                                      .workflowName(MODULE)
@@ -135,6 +163,12 @@ class WorkflowStatusChangeListenerProcessingContextTest {
                                                                    cfg -> new InMemoryEventStorageEngine())
                                                 .registerComponent(TokenStore.class, cfg -> new InMemoryTokenStore())
                                                 .registerModule(module))
+                                        .componentRegistry(cr -> {
+                                            if (transactionManager != null) {
+                                                cr.registerComponent(TransactionManager.class,
+                                                                     cfg -> transactionManager);
+                                            }
+                                        })
                                         .build();
         started.start();
         configuration = started;
@@ -191,6 +225,17 @@ class WorkflowStatusChangeListenerProcessingContextTest {
             committedOn.set(e);
         }
         calls.add(call);
+    }
+
+    private static List<String> storedEventNames(AxonConfiguration configuration) {
+        return configuration.getComponent(EventStorageEngine.class)
+                            .source(SourcingCondition.conditionFor(EventCriteria.havingAnyTag()), null)
+                            .<List<String>>reduce(new ArrayList<>(), (names, entry) -> {
+                                names.add(entry.message().type().name());
+                                return names;
+                            })
+                            .orTimeout(5, TimeUnit.SECONDS)
+                            .join();
     }
 
     private static void publish(AxonConfiguration configuration, String eventName) {
