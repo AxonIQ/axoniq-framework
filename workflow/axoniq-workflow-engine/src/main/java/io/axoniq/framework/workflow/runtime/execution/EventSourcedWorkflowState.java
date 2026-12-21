@@ -21,7 +21,9 @@ import io.axoniq.framework.workflow.dsl.api.WorkflowStep;
 import io.axoniq.framework.workflow.runtime.api.execution.context.Version;
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowStatusChangeListener;
 import io.axoniq.framework.workflow.runtime.execution.payload.PayloadReducerRegistry;
+import io.axoniq.framework.workflow.runtime.util.FutureResolver;
 import io.axoniq.framework.workflow.runtime.util.MetadataUtils;
+import io.axoniq.framework.workflow.runtime.util.ProcessingContextUtils;
 import io.axoniq.framework.workflow.runtime.util.WorkflowStateUtils;
 import org.axonframework.common.TypeReference;
 import org.axonframework.common.annotation.Internal;
@@ -31,6 +33,7 @@ import org.axonframework.messaging.core.Metadata;
 import org.axonframework.messaging.core.VersionedType;
 import org.axonframework.messaging.eventhandling.annotation.Event;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
+import org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory;
 import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventstreaming.EventCriteria;
 import org.axonframework.messaging.eventstreaming.Tag;
@@ -45,6 +48,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
 import static io.axoniq.framework.workflow.runtime.util.MetadataUtils.getStepName;
@@ -703,7 +707,22 @@ public class EventSourcedWorkflowState implements WorkflowState {
             if (this.workflowContext != null && this.listeners != null) {
                 var listener = this.listeners.get(status);
                 if (listener != null) {
-                    listener.onWorkflowStatus(status, workflowContext, processingContext);
+                    var unitOfWorkFactory = processingContext.component(UnitOfWorkFactory.class);
+                    if (unitOfWorkFactory == null) {
+                        // Contexts created outside a workflow configuration have no factory.
+                        listener.onWorkflowStatus(status, workflowContext, processingContext);
+                        return;
+                    }
+                    // The given context belongs to the event processor batch, which its own thread commits on its
+                    // own. Give the listener a unit of work of its own, so its writes join a transaction that is open.
+                    var context = this.workflowContext;
+                    FutureResolver.resolve(processingContext, ProcessingContextUtils.executeWithResult(
+                            null, unitOfWorkFactory, Runnable::run, processingContext,
+                            listenerContext -> {
+                                listener.onWorkflowStatus(status, context, listenerContext);
+                                return CompletableFuture.completedFuture(null);
+                            }
+                    ));
                 }
             }
         }
