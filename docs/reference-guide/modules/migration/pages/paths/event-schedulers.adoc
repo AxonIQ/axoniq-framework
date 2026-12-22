@@ -67,6 +67,11 @@ For XStream data in Quartz, JobRunr or db-scheduler, define your own `EventSched
 Don't make it the event converter just for this, because your application then also stores its new events as XStream.
 Events that Axon Server fires are part of your event store, so your event converter has to read those.
 
+Metadata of stored events arrives as text, whichever event scheduler stored it.
+On Axon Framework 5 nodes, the text, number and boolean metadata values of events Axon Framework 4 scheduled arrive as `String` values, and other values, such as maps, lists, `UUID` or `Instant` values, arrive as the text of their serialized form.
+Check the handlers of these events for non-text metadata before you migrate.
+The same goes the other way round: Axon Framework 4 nodes read the metadata of events that Axon Framework 5 nodes schedule as `String` values.
+
 [#spring-boot]
 === Spring Boot
 
@@ -207,11 +212,6 @@ Events that Axon Framework 5 nodes schedule always have version `0.0.0`.
 
 Don't transform the events of a top-level class to its `@Event` name if a saga handles them, because the saga then misses them.
 For event handlers of a class with an `@Event` name, add a handler for the name the event arrives under instead: `@EventHandler(eventName = "com.example.PaymentDue")`.
-
-Metadata arrives as text.
-On Axon Framework 5 nodes, the text, number and boolean metadata values of events Axon Framework 4 scheduled arrive as `String` values, and other values, such as maps, lists, `UUID` or `Instant` values, arrive as the text of their serialized form.
-Check the handlers of these events for non-text metadata before you migrate.
-The same goes the other way round: Axon Framework 4 nodes read the metadata of events that Axon Framework 5 nodes schedule as `String` values.
 
 There's no tenant-aware event scheduler yet.
 With xref:migration:paths/multi-tenancy.adoc[multi-tenancy], the Axon Server event scheduler would schedule the events of every tenant in a single context.
