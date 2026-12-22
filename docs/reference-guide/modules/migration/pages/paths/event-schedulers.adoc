@@ -180,12 +180,19 @@ This matters when that class name differs from the name your handlers subscribe 
 Nested payload classes are the common case, because Axon Framework 5 names them differently than Axon Framework 4 did.
 Axon Framework 4 used the class name, so a `PaymentDue` class nested in `Order` was `com.example.Order$PaymentDue`.
 Axon Framework 5 names it by its package and simple name, `com.example.PaymentDue`, so its handlers subscribe to that name.
-A payload class with an `@Event` name runs into the same mismatch.
-Event handlers and sagas then skip the event without any error.
+A payload class with an `@Event` name runs into the same mismatch in event handlers.
+A handler that subscribes to the other name skips the event without any error.
 
-Use xref:message-transformation:index.adoc[event transformation] to give these events their Axon Framework 5 name.
-For event handlers, you can instead give a nested payload class its Axon Framework 4 name, leaving out the package because the namespace adds it: `@Event(name = "Order$PaymentDue")`.
-Sagas ignore `@Event` names, so for them event transformation is the only option at the moment.
+Sagas ignore `@Event` names and always subscribe to the package and simple name of the payload class.
+They miss the scheduled events of a nested class, but they do receive those of a top-level class, also when it has an `@Event` name.
+
+For a nested class, use xref:message-transformation:index.adoc[event transformation] to rename the events to the package and simple name, `com.example.PaymentDue`.
+Sagas then receive them, and so do event handlers if the class has no `@Event` name.
+The version to transform from is the `@Revision` the class had when Axon Framework 4 scheduled the event, or `0.0.0` if there was none.
+Events that Axon Framework 5 nodes schedule always have version `0.0.0`.
+
+Don't transform the events of a top-level class to its `@Event` name if a saga handles them, because the saga then misses them.
+For event handlers of a class with an `@Event` name, add a handler for the name the event arrives under instead: `@EventHandler(eventName = "com.example.PaymentDue")`.
 
 Metadata arrives as text.
 On Axon Framework 5 nodes, the text, number and boolean metadata values of events Axon Framework 4 scheduled arrive as `String` values, and other values, such as maps, lists, `UUID` or `Instant` values, arrive as the text of their serialized form.
