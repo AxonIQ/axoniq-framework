@@ -9,6 +9,8 @@ package migration.paths.eventschedulers;
 
 import com.github.kagkarlsson.scheduler.Scheduler;
 import org.axonframework.conversion.jackson.JacksonConverter;
+import org.axonframework.deadline.dbscheduler.DbSchedulerDeadlineManager;
+import org.axonframework.deadline.dbscheduler.DbSchedulerDeadlineManagerSupplier;
 import org.axonframework.eventhandling.scheduling.EventScheduler;
 import org.axonframework.eventhandling.scheduling.dbscheduler.DbSchedulerEventScheduler;
 import org.axonframework.eventhandling.scheduling.dbscheduler.DbSchedulerEventSchedulerSupplier;
@@ -45,5 +47,16 @@ class DbSchedulerEventSchedulerConfiguration {
                 }
         ));
         // end::db-scheduler-event-scheduler[]
+    }
+
+    void createSchedulerForEventsAndDeadlines(DataSource dataSource) {
+        // tag::db-scheduler-events-and-deadlines[]
+        DbSchedulerEventSchedulerSupplier eventSchedulerSupplier = new DbSchedulerEventSchedulerSupplier();
+        DbSchedulerDeadlineManagerSupplier deadlineManagerSupplier = new DbSchedulerDeadlineManagerSupplier();
+        Scheduler scheduler = Scheduler.create(dataSource,
+                                               DbSchedulerEventScheduler.binaryTask(eventSchedulerSupplier),
+                                               DbSchedulerDeadlineManager.binaryTask(deadlineManagerSupplier))
+                                       .build();
+        // end::db-scheduler-events-and-deadlines[]
     }
 }

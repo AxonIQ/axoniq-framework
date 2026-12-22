@@ -149,7 +149,15 @@ include::example$migration/paths/eventschedulers/DbSchedulerEventSchedulerConfig
 ----
 <1> Until the supplier holds the event scheduler, db-scheduler retries the events every five minutes without firing them.
 
-If you also drain Axon Framework 4 deadlines, pass the deadline task to the same `Scheduler.create` call, as the xref:migration:paths/deadlines.adoc#deadline-manager[deadline migration] describes.
+If you also drain Axon Framework 4 deadlines, create the same `Scheduler` with both tasks.
+Otherwise db-scheduler deletes the deadlines after 14 days too:
+
+[source,java]
+----
+include::example$migration/paths/eventschedulers/DbSchedulerEventSchedulerConfiguration.java[tag=db-scheduler-events-and-deadlines,indent=0]
+----
+
+Hand your `DbSchedulerDeadlineManager` to its supplier once you've built it, as you do with the event scheduler.
 
 [#axon-server]
 === Axon Server
