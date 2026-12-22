@@ -52,6 +52,12 @@
         <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-quartz</artifactId></dependency>
         <dependency><groupId>com.github.kagkarlsson</groupId><artifactId>db-scheduler-spring-boot-starter</artifactId><version>16.12.0</version></dependency>
         <dependency><groupId>org.jobrunr</groupId><artifactId>jobrunr-spring-boot-3-starter</artifactId><version>8.8.2</version></dependency>
+        <dependency><groupId>com.thoughtworks.xstream</groupId><artifactId>xstream</artifactId><version>1.4.21</version></dependency>
+        <!-- Only read as a file by OpenRewriteRecipesProbeTest. -->
+        <dependency>
+            <groupId>org.axonframework</groupId><artifactId>axon-migration</artifactId><version>5.5.0-SNAPSHOT</version>
+            <exclusions><exclusion><groupId>*</groupId><artifactId>*</artifactId></exclusion></exclusions>
+        </dependency>
         <dependency><groupId>com.h2database</groupId><artifactId>h2</artifactId></dependency>
         <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-test</artifactId><scope>test</scope></dependency>
         <dependency><groupId>io.axoniq.framework</groupId><artifactId>axoniq-testcontainer</artifactId><version>${axoniq.version}</version><scope>test</scope></dependency>
