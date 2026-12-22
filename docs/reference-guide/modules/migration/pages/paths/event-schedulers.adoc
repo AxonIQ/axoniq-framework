@@ -144,8 +144,10 @@ db-scheduler deletes the executions of a task that no node knows about once the 
 Without `axoniq-legacy`, no Axon Framework 5 node knows the `AxonScheduledEvent` task of Axon Framework 4, so the pending events would be gone after that time.
 
 With `axoniq-legacy`, Spring Boot registers the task as the `eventDataTask` bean, whichever event scheduler your application uses, and the events fire through your `DbSchedulerEventScheduler` bean.
-If your `EventScheduler` is a different one, say the Axon Server event scheduler because you moved the event store, db-scheduler keeps retrying the events every five minutes without firing them until you define a `DbSchedulerEventScheduler` bean.
-Keep that bean until the events have fired.
+If your `EventScheduler` is a different one, say the Axon Server event scheduler because you moved the event store, db-scheduler retries the events every five minutes without firing them.
+Define a `DbSchedulerEventScheduler` bean to fire them, and keep it until they have fired.
+Your own bean replaces the auto-configured one, so if you still use the Axon Server event scheduler, define an `AxonServerEventScheduler` bean as well and mark it as `@Primary`.
+Handlers then get that one for an `EventScheduler` parameter, so declare a `DbSchedulerEventScheduler` parameter where you cancel the events in db-scheduler.
 
 Without Spring Boot, create your `Scheduler` with the event task yourself.
 Use `DbSchedulerEventScheduler.binaryTask` if your Axon Framework 4 event scheduler used the default binary task data, or `humanReadableTask` if it was built with `useBinaryPojo(false)`, in which case you build the new event scheduler with `useBinaryPojo(false)` too.
