@@ -70,5 +70,24 @@
                 <dependency><groupId>io.axoniq.framework</groupId><artifactId>axoniq-multi-tenancy</artifactId></dependency>
             </dependencies>
         </profile>
+        <!-- Simulates the fix proposed in issue 865: sagas use the configured MessageTypeResolver. -->
+        <profile>
+            <id>saga-resolver-fix</id>
+            <build>
+                <directory>target/fix</directory>
+                <plugins>
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId><artifactId>build-helper-maven-plugin</artifactId><version>3.6.1</version>
+                        <executions>
+                            <execution>
+                                <phase>generate-test-sources</phase>
+                                <goals><goal>add-test-source</goal></goals>
+                                <configuration><sources><source>src/saga-resolver-fix/java</source></sources></configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
     </profiles>
 </project>
