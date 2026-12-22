@@ -42,9 +42,9 @@ A few things are worth knowing:
 * *Scheduling can take effect before the current message has been processed.*
 If the handler that schedules an event fails, the event stays scheduled with JobRunr, Axon Server and the `SimpleEventScheduler`.
 With Spring Boot, db-scheduler and Quartz with a JDBC job store take part in the transaction of the handler if they use the same `DataSource`, so the event is rolled back with it.
-* *A fired event is a new event.* It gets a new identifier and the time it fired as its timestamp, and carries the payload and metadata of the scheduled event.
-The Quartz, JobRunr, db-scheduler and simple event schedulers publish it on the configuration's `EventSink`, which is the event store if your application has one, so the event gets stored like any other event you publish.
-Axon Server appends scheduled events to the event store itself.
+* *A fired event is a new event.* It gets the time it fired as its timestamp, and carries the payload and metadata of the scheduled event.
+The Quartz, JobRunr, db-scheduler and simple event schedulers also give it a new identifier and publish it on the configuration's `EventSink`, which is the event store if your application has one, so the event gets stored like any other event you publish.
+Axon Server appends scheduled events to the event store itself, with the identifier they were scheduled with.
 * *The payload class determines the type of a fired event.* The scheduling libraries store the payload under its class name.
 When the event fires, the event scheduler resolves its type from the payload class with the configured `MessageTypeResolver`, just like the `EventGateway` does, so the event reaches the same handlers as one you publish through the gateway.
 * *If the payload class can't be loaded, the event fails* instead of being published as something unknown.
