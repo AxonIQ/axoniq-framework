@@ -70,7 +70,9 @@ Configure the event converter to match your Axon Framework 4 event serializer, o
 
 If your Axon Framework 4 application didn't set any `axon.serializer.*` properties or build a serializer itself, it used XStream.
 Jackson can't read XStream data, so such an event fails before it's published, and is then retried or, with Quartz, lost.
-For XStream data, configure the xref:ROOT:conversion.adoc#xstream_converter[XStreamConverter] until the Axon Framework 4 events have drained.
+For XStream data in Quartz, JobRunr or db-scheduler, define your own `EventScheduler` bean with the xref:ROOT:conversion.adoc#xstream_converter[XStreamConverter] until the Axon Framework 4 events have drained.
+Don't make it the event converter just for this, because your application then also stores its new events as XStream.
+Events that Axon Server fires are part of your event store, so your event converter has to read those.
 
 [#spring-boot]
 === Spring Boot
