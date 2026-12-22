@@ -48,8 +48,10 @@ When the event fires, the event scheduler resolves its type from the payload cla
 * *If the payload class can't be loaded, the event fails* instead of being published as something unknown.
 JobRunr retries the job according to its retry policy and db-scheduler retries the execution every five minutes, but Quartz deletes the job and the event is lost.
 Keep the payload classes around until their scheduled events have fired.
-* *Cancelling an event that has already fired* does nothing.
-db-scheduler is the exception: it throws a `TaskInstanceNotFoundException`, just like it did in Axon Framework 4.
+* *Cancelling an event that has already fired* does nothing with the simple, Quartz and Axon Server event schedulers.
+db-scheduler throws a `TaskInstanceNotFoundException`, just like it did in Axon Framework 4.
+JobRunr throws an exception too, but only once it has marked the finished job as deleted, by default 36 hours after the event fired.
+With both, catch the exception if a saga can cancel an event that has already fired, because the saga's event processor otherwise keeps retrying.
 
 [#event-scheduler]
 == Configuring the event scheduler
