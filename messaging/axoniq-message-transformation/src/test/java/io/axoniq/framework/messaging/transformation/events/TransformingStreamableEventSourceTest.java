@@ -1,0 +1,104 @@
+/*
+ * Copyright (c) 2010-2026. Axoniq B.V.
+ *
+ * Licensed under the Axoniq Terms of Service (the "Terms"). You may not
+ * use this file except in compliance with the Terms, available at
+ * https://www.axoniq.io/legal/terms-of-service
+ */
+
+package io.axoniq.framework.messaging.transformation.events;
+
+import org.axonframework.messaging.core.MessageStream;
+import org.axonframework.messaging.core.MessageType;
+import org.axonframework.messaging.core.unitofwork.ProcessingContext;
+import org.axonframework.messaging.eventhandling.AsyncInMemoryStreamableEventSource;
+import org.axonframework.messaging.eventhandling.EventMessage;
+import org.axonframework.messaging.eventhandling.processing.streaming.token.TrackingToken;
+import org.axonframework.messaging.eventstreaming.EventCriteria;
+import org.axonframework.messaging.eventstreaming.StreamingCondition;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.*;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static io.axoniq.framework.messaging.transformation.events.EventStreamTestUtils.*;
+import static org.assertj.core.api.Assertions.*;
+import static org.awaitility.Awaitility.await;
+
+class TransformingStreamableEventSourceTest {
+
+    private static final MessageType PARCEL_V1 = new MessageType("com.example.ParcelDispatched", "1.0.0");
+    private static final MessageType PARCEL_SENT = new MessageType("com.example.ParcelSent", "1.0.0");
+    private static final MessageType HEARTBEAT = new MessageType("com.example.Heartbeat", "1.0.0");
+
+    private final EventTransformerChain chain = EventTransformerChain.builder()
+                                                                     .register(EventTransformation.rename(PARCEL_V1,
+                                                                                                          PARCEL_SENT))
+                                                                     .register(EventTransformation.drop(HEARTBEAT))
+                                                                     .build();
+
+    private final AsyncInMemoryStreamableEventSource delegate = new AsyncInMemoryStreamableEventSource();
+    private final TransformingStreamableEventSource testSubject = new TransformingStreamableEventSource(
+            delegate, chain, neverInvokedConverter(), neverInvokedMessageTypeResolver()
+    );
+
+    @Test
+    void transformsEventsReadFromTheDelegateKeepingTheirTokens() {
+        // given
+        delegate.publishMessage(eventOf(PARCEL_V1, "p-1"));
+        delegate.publishMessage(eventOf(HEARTBEAT, "beat"));
+        delegate.publishMessage(eventOf(PARCEL_SENT, "p-2"));
+
+        // when
+        MessageStream<EventMessage> stream = testSubject.open(StreamingCondition.startingFrom(null), null);
+
+        // then
+        List<MessageStream.Entry<EventMessage>> entries = new ArrayList<>();
+        await().until(() -> {
+            Optional<MessageStream.Entry<EventMessage>> next;
+            while ((next = stream.next()).isPresent()) {
+                entries.add(next.get());
+            }
+            return entries.size() >= 2;
+        });
+        assertThat(entries).extracting(e -> e.message().type()).containsExactly(PARCEL_SENT, PARCEL_SENT);
+        assertThat(entries).allSatisfy(e -> assertThat(TrackingToken.fromContext(e)).isPresent());
+        stream.close();
+    }
+
+    @Test
+    void widensTypeFilteringCriteriaToTheSourceTypes() {
+        // given
+        AtomicReference<StreamingCondition> received = new AtomicReference<>();
+        TransformingStreamableEventSource recording = new TransformingStreamableEventSource(
+                new AsyncInMemoryStreamableEventSource() {
+                    @Override
+                    public MessageStream<EventMessage> open(StreamingCondition condition,
+                                                            @Nullable ProcessingContext context) {
+                        received.set(condition);
+                        return super.open(condition, context);
+                    }
+                }, chain, neverInvokedConverter(), neverInvokedMessageTypeResolver()
+        );
+
+        // when
+        EventCriteria criteria = EventCriteria.havingAnyTag().andBeingOneOfTypes(PARCEL_SENT.qualifiedName());
+        recording.open(StreamingCondition.conditionFor(TrackingToken.FIRST, criteria), null).close();
+
+        // then
+        assertThat(received.get().matches(PARCEL_V1.qualifiedName(), java.util.Set.of())).isTrue();
+    }
+
+    @Test
+    void delegatesTokenLookups() {
+        // when / then
+        assertThat(testSubject.firstToken(null).orTimeout(5, TimeUnit.SECONDS).join())
+                .isEqualTo(delegate.firstToken(null).orTimeout(5, TimeUnit.SECONDS).join());
+        assertThat(testSubject.latestToken(null).orTimeout(5, TimeUnit.SECONDS).join())
+                .isEqualTo(delegate.latestToken(null).orTimeout(5, TimeUnit.SECONDS).join());
+    }
+}

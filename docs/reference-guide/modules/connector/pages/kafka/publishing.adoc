@@ -1,0 +1,186 @@
+[.axoniq-feature]
+[#kafka_publishing]
+= Publishing Events to Kafka
+:navtitle: Publishing
+
+A `KafkaEventSink` is an `EventSink` that publishes events to Kafka topics.
+It is not the application's own event sink: events that the application publishes to its event bus or event store stay there.
+Events reach a Kafka sink in one of two ways only:
+
+* A message handler publishes them, see <<publishing_from_handlers>>.
+These are usually events on the outside, created for other systems.
+* The application exposes events from its event store as they are, see <<exposing_events>>.
+
+The connector registers every sink as an `EventSink` component under the sink's name, so that the framework's decorators of event sinks, such as tracing, apply to it.
+Because a sink may be decorated, code depends on the `EventSink` type, not on `KafkaEventSink`.
+xref:kafka/configuration.adoc[] describes how to configure sinks.
+
+[#publishing_from_handlers]
+== Publishing from a handler
+
+A handler receives the sink as a parameter annotated with `@InjectComponent`, naming the sink, and appends events to it with a `KafkaEventAppender`.
+This works the same with the Configuration API and in Spring:
+
+[source,java]
+----
+include::example$connector/kafka/ParcelPublisher.java[tag=publisher,indent=0]
+----
+
+`KafkaEventAppender.forContext(context, sink)` appends the events as part of handling the event, in the handler's `ProcessingContext`.
+It wraps every payload in an event message whose type the application's `MessageTypeResolver` resolves, so the `@Event` annotation on the payload class decides the name and version of the published event.
+Do not derive a `MessageType` from the payload class yourself: that ignores `@Event`, and consumers that expect the annotated type never receive the event.
+
+To publish an event with metadata, pass the metadata along with the payload:
+
+[source,java]
+----
+include::example$connector/kafka/KeyedParcelPublisher.java[tag=metadata,indent=0]
+----
+
+A `KafkaEventAppender` is an `EventAppender`.
+Appending through it rather than through a plain `EventAppender` shows whoever reads the handler that the events leave the application, and become part of a contract with other systems.
+`EventAppender.forContext(context, sink, typeResolver)`, or a `DefaultEventGateway` over the sink, publish the same events.
+
+[WARNING]
+====
+An `EventSink` parameter without `@InjectComponent` receives the application's own event sink, not a Kafka sink.
+In Spring, `@Qualifier` on a parameter of a handler method does not select the sink either: the parameter still receives the application's own event sink, and its events never reach Kafka.
+Use `@InjectComponent(name = "<sink>")` instead.
+====
+
+[#topics]
+== Topics
+
+For every event, the sink resolves the topic with its `TopicResolver`.
+`TopicResolver.fixed("parcels")` publishes every event to the same topic.
+A resolver of your own can route events of different types to different topics.
+When the resolver returns no topic, the event is not published, so a resolver can also filter.
+The sink then resolves the record key with its `RecordKeyResolver`, and encodes the event as a record with its codec, see xref:kafka/configuration.adoc#wire_format[Record format].
+
+[#record_keys]
+== Record keys and ordering
+
+The record key decides the partition a record is written to.
+Kafka only guarantees the order of records within a partition.
+Events that consumers must see in order therefore need the same key, such as the identifier of the parcel or order they concern.
+Without a key, Kafka spreads records over the partitions, and consumers may see related events in any order.
+
+The `RecordKeyResolver` of a sink resolves the key of each record.
+By default, records have no key.
+`RecordKeyResolver.fromMetadata("parcelId")` uses a metadata entry as the key, such as the one the handler above appends.
+Events without that entry are published without a key.
+Any function of the event and the processing context works as well:
+
+[source,java]
+----
+include::example$connector/kafka/KafkaConfig.java[tag=record-key,indent=0]
+----
+
+In Spring Boot, set `axon.kafka.sinks.<sink>.record-key-metadata` to the metadata entry that holds the key.
+For keys that a metadata entry cannot express, define a `RecordKeyResolver` bean qualified with the sink's name, which replaces that property:
+
+[source,java]
+----
+include::example$connector/kafka/KafkaSpringConfig.java[tag=record-key-bean,indent=0]
+----
+
+Events that the connector exposes from the event store are keyed differently, see <<exposing_events>>.
+
+[#confirmation_modes]
+== Confirmation modes
+
+The `ConfirmationMode` of a sink decides how it confirms that events reached Kafka, and how publishing relates to the processing context:
+
+[cols="1,3"]
+|===
+|Mode |Behavior
+
+|`NONE`
+|Sends records right away and does not wait for Kafka. Failures are logged. The fastest mode, and the only one that may lose events.
+
+|`WAIT_FOR_ACK` (default)
+|Sends records right away, and waits for Kafka's acknowledgements before the processing context commits. A record that is not acknowledged within the acknowledgement timeout fails the processing context. Records sent before a failure are not withdrawn.
+
+|`TRANSACTIONAL`
+|Sends the records of a processing context in one Kafka transaction. The transaction commits while the processing context prepares to commit, and aborts when the processing context fails before that. Consumers that read with `isolation.level=read_committed` only see events whose Kafka transaction committed. Requires a transactional identifier prefix that is unique to each application instance and stable across its restarts.
+|===
+
+Outside a processing context, the sink sends right away, and the returned future completes when the chosen mode has confirmed the events.
+Within a processing context, publish before the context starts to commit: a publication from a commit or after-commit step is rejected with an `IllegalStateException`, before anything is sent.
+Failures to publish are reported as a `KafkaPublicationException`, in both confirming modes, including failures to create a producer or to begin a Kafka transaction.
+Once the application shuts the sink down, it rejects publications with an `IllegalStateException`.
+
+A `TRANSACTIONAL` sink guarantees that events reach `read_committed` consumers only if the Kafka transaction committed.
+It does not make the Kafka transaction and the rest of the processing context atomic.
+The Kafka transaction commits alongside the context's other preparations, such as a processor storing its progress, and before resources such as a database transaction commit.
+A failure later in the commit can therefore leave the events published, and the context is retried: delivery is at least once.
+
+The acknowledgement timeout only covers waiting for acknowledgements.
+Sending a record may block the publishing thread for up to the producer's `max.block.ms` setting, in every mode, for example while the producer fetches the metadata of a topic, while its buffer is full, or while the broker is unreachable.
+
+[#transactional_publishing]
+=== Transactional publishing
+
+A `TRANSACTIONAL` sink runs every Kafka transaction on a producer of its own, from a pool.
+It creates a producer whenever a transaction begins while all others are in use, so the number of producers follows the number of processing contexts that publish at the same time.
+Producers that are released while the pool already holds `maxIdleProducers` idle ones, 10 by default, are closed.
+The sink creates its producers when it first needs them, so the first transactional publication also waits for the new producer to initialize its transactions with the broker.
+
+Beginning and committing a Kafka transaction may block for up to `max.block.ms` as well.
+A commit that times out is ambiguous: the transaction may still commit on the broker.
+The processing context fails anyway, so a processor that retries it may publish the events twice.
+Committing a Kafka transaction blocks the thread that commits the processing context until the broker answers.
+To free that thread, give the sink an executor for its commits with `commitExecutor`, for example `Executors.newVirtualThreadPerTaskExecutor()`.
+Events published outside a processing context then get a transaction of their own that runs entirely on that executor.
+
+Kafka fences off a producer when another one initializes with the same transactional identifier.
+A sink numbers the transactional identifiers of its producers from its prefix, and reuses the lowest free number first.
+A restarted instance with the same prefix therefore fences off the producers it left behind, as far as it uses their numbers again; open transactions of the other numbers expire after the producer's `transaction.timeout.ms`, and hold back `read_committed` consumers until then.
+Instances that share a prefix fence off each other's producers continually, so give every instance a prefix of its own.
+
+[#delivery_semantics]
+== Delivery semantics
+
+Publish from the handler of a pooled streaming event processor.
+In the `WAIT_FOR_ACK` and `TRANSACTIONAL` modes, the sink confirms the events while the processing context prepares to commit, alongside the processor storing its progress.
+The stored progress only becomes durable when the context's transaction commits, after the confirmation, so a failed confirmation rolls it back and the events are published again: events are delivered at least once.
+This requires a token store that takes part in the processing context's transaction, such as the JPA or JDBC token store of a processor with a transaction manager.
+With a token store that does not, a failed confirmation does not undo the stored progress, and the events of that context may never reach Kafka.
+The processor's error handling and dead-letter queue apply to failed publications.
+
+Publishing from a subscribing processor ties the availability of Kafka to the processing that published the original event.
+
+[#exposing_events]
+== Exposing events as they are
+
+Sometimes an event on the inside genuinely is the contract with other systems.
+For those events, the connector can configure a pooled streaming processor that reads them from the event store and publishes them as they are.
+Name the events by their payload class, and the application's `MessageTypeResolver` resolves their names, honoring `@Event`:
+
+[source,java]
+----
+include::example$connector/kafka/KafkaConfig.java[tag=expose,indent=0]
+----
+
+Events without a payload class in the application can be named by their `QualifiedName` instead, with the `exposeEvents` variant that takes a set of names.
+
+The processor starts at the end of the event store, as it is when the processor first starts, so enabling exposure on an existing application publishes only the events stored from then on.
+The same holds for a fresh deployment: events that the application stores before the exposure processor has initialized its position, for example while the application is still starting, are not exposed.
+Once the processor has stored its position, it continues from there after a restart.
+To publish the events stored before as well, pass a customization of the processor's configuration that starts at the beginning of the event store, which can also set, for example, its segment count:
+
+[source,java]
+----
+include::example$connector/kafka/KafkaConfig.java[tag=expose-from-beginning,indent=0]
+----
+
+In Spring Boot, list the names of the events to expose under `axon.kafka.sinks.<sink>.expose-events`, and set `axon.kafka.sinks.<sink>.expose-from-beginning=true` to start at the beginning of the event store.
+
+The processor cannot be reset, because a replay would publish every event again.
+Prefer an explicit publishing handler for every event that is not meant as a contract.
+
+Exposed events are keyed by the identifier of the aggregate they belong to, when the event store provides one, so that the events of an aggregate land in the same partition and consumers see them in order.
+Other exposed events, such as those of a tag-based event store, and the events that handlers publish to the same sink, are keyed by the sink's `RecordKeyResolver`.
+
+The connector registers the exposure processor itself.
+In Spring Boot, the processor settings under `axon.eventhandling.processors` therefore do not apply to it; adjust it with the customization of `exposeEvents` instead.

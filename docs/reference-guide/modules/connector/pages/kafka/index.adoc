@@ -1,0 +1,81 @@
+[.axoniq-feature]
+[#kafka]
+= Kafka
+
+The Kafka connector publishes events to Apache Kafka topics and lets event processors consume events from Kafka topics.
+It uses the plain Kafka clients, so it works with and without Spring.
+
+The connector configures named components:
+
+* *Sinks* publish events to Kafka. A sink is an `EventSink` that handlers publish to explicitly; nothing reaches Kafka otherwise.
+* *Streamable sources* let pooled streaming event processors read Kafka topics, keeping their progress in a token store.
+* *Subscribable sources* let subscribing event processors consume Kafka topics in a consumer group, keeping their progress as committed offsets in Kafka.
+
+[#events_inside_outside]
+== Events on the inside and events on the outside
+
+An application works with two kinds of events, and the Kafka connector keeps them apart.
+
+* *Events on the inside* are the events an application sources its state from and builds its projections from.
+They live in the event store, and their shape evolves together with the application.
+They are never exposed by default.
+* *Events on the outside* are a published contract between systems.
+Kafka topics usually carry these.
+They are shaped deliberately, versioned, and kept stable, because other teams depend on them.
+
+Nothing reaches a Kafka topic unless the application publishes it explicitly.
+For example, a shipping service sources its state from `OrderShipped`, an event on the inside, and tells other systems about it with `ParcelDispatched`, an event on the outside:
+
+[source,java]
+----
+include::example$connector/kafka/ParcelEvents.java[tag=events,indent=0]
+----
+
+An event handler reacts to `OrderShipped`, decides whether other systems need to know, and publishes a `ParcelDispatched` to a Kafka sink, see xref:kafka/publishing.adoc[].
+An event on the inside that genuinely is the contract with other systems can also be exposed as it is, see xref:kafka/publishing.adoc#exposing_events[Exposing events as they are].
+
+[#dependency]
+== Adding the connector
+
+To use the connector, add the `axoniq-kafka` dependency:
+
+[source,xml]
+----
+<dependency>
+    <groupId>io.axoniq.framework</groupId>
+    <artifactId>axoniq-kafka</artifactId>
+</dependency>
+----
+
+The connector uses `kafka-clients` 4.x by default, and also supports the 3.9 line, which Spring Boot 3.5 uses.
+When the build uses Spring Boot's dependency management, as the Spring Boot parent and the `spring-boot-dependencies` BOM do, Spring Boot chooses the `kafka-clients` version, so a Spring Boot 3.5 application runs on 3.9 without further configuration.
+Without it, declare the `kafka-clients` version in the build to use the 3.9 line:
+
+[source,xml]
+----
+<dependency>
+    <groupId>org.apache.kafka</groupId>
+    <artifactId>kafka-clients</artifactId>
+    <version>3.9.2</version>
+</dependency>
+----
+
+[#contents]
+== Contents
+
+[cols="<,<"]
+|===
+|Page |Contents
+
+|xref:kafka/publishing.adoc[Publishing]
+|The sinks that publish events to Kafka, including how to publish from a handler, how to expose events as they are, and the confirmation modes.
+
+|xref:kafka/consuming.adoc[Consuming]
+|The two event sources that event processors read Kafka topics with, the streamable source and the subscribable source.
+
+|xref:kafka/failure-handling.adoc[Failure handling]
+|What happens when handling an event fails, when a record carries no event, and how a source reports its status.
+
+|xref:kafka/configuration.adoc[Configuration]
+|How to configure the connector, with the Configuration API or with Spring Boot, and the format of the records.
+|===
