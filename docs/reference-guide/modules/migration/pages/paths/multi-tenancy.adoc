@@ -58,7 +58,7 @@ Nothing yet replaces the extension's `MultiTenantDeadLetterProcessor#forTenant`,
 **Event schedulers are not tenant-aware yet.**
 Nothing replaces the extension's `MultiTenantEventScheduler` so far.
 The event schedulers in `axoniq-legacy`, which keep events scheduled by Axon Framework 4 nodes firing, schedule in a single context.
-That's why, under multi-tenancy, the Spring Boot auto-configuration of `axoniq-legacy` registers an `EventScheduler` that rejects each call, until you define a tenant-aware `EventScheduler` bean or disable multi-tenancy.
+Under multi-tenancy, the Spring Boot auto-configuration of `axoniq-legacy` therefore registers an `EventScheduler` that rejects each call, until you define a tenant-aware `EventScheduler` bean or disable multi-tenancy.
 The xref:migration:paths/event-schedulers.adoc#axon-server[event scheduler migration] has the details, and link:https://github.com/AxonIQ/axoniq-framework/issues/866[issue #866,role=external,window=_blank] tracks a tenant-aware event scheduler.
 
 **Saga deadlines lose their tenant.**

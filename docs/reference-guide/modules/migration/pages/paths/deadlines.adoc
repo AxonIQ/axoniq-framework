@@ -6,7 +6,7 @@
 Axon Framework 5 has no built-in deadline scheduling.
 We have decided against this, as it is rather straightforward to schedule messages yourself.
 You can schedule a command or an event yourself by picking your desired scheduling library and invoke the `CommandGateway` or `EventGateway` to dispatch the message at your desired time.
-For more on how we envision message scheduling going forward, be sure to check out our Message Scheduling guide xref:message-scheduling-guide:ROOT:index.adoc[here].
+The xref:message-scheduling-guide:ROOT:index.adoc[Message Scheduling guide] shows how to do that.
 
 However, we are aware you have perhaps already scheduled deadlines and want to move those to Axon Framework 5. To that end, we added `axoniq-legacy` that allows migrating already-scheduled deadlines, the same way it allows migrating running sagas.
 The deadline support has moved over into `axoniq-legacy`, and takes a slightly different turn whether the deadline was scheduled in a <<saga-deadlines,saga>> or in an <<aggregate-deadlines,aggregate>>.
@@ -25,7 +25,7 @@ Be sure to check out <<aggregate-deadlines>> for more details on the exact struc
 . *Stop scheduling new deadlines.* For active sagas, the `DeadlineManager` can still be invoked.
 Just ensure you do not start any new sagas.
 For aggregates, you should remove the `DeadlineManager` entirely.
-Instead, schedule commands with your preferred scheduling tool yourself, as explained in more detail xref:message-scheduling-guide:ROOT:index.adoc[here].
+Instead, schedule commands with your preferred scheduling tool yourself, as the xref:message-scheduling-guide:ROOT:index.adoc[Message Scheduling guide] explains.
 . *Wait for scheduled deadlines to drain.* Monitor the deadline manager's store for outstanding deadlines against the migrated entity type, and watch the count fall to zero.
 . *Retire the deadline manager* once there are no more outstanding deadlines for the migrated entity.
 You can then remove all remaining usage of the `DeadlineManager`.

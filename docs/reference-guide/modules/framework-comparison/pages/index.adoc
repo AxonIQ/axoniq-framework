@@ -699,7 +699,7 @@ If you depended strongly on any of the removed features, be sure to reach out.
 | —
 | **✓**
 | **5.5.0**
-| Part of `axoniq-legacy`, used to drain already scheduled events in Axon Framework 4 to allow an easy upgrade to Axon Framework 5. Supports the simple, Quartz, JobRunr, db-scheduler and Axon Server `EventScheduler` implementations. You can still cancel scheduled events, but scheduling new ones is deprecated. See xref:migration:paths/event-schedulers.adoc[Event Scheduler Migration].
+| Part of `axoniq-legacy`. It keeps the stored events of the Axon Framework 4 schedulers firing, so you can upgrade first and replace the scheduler later. Supports the simple, Quartz, JobRunr, db-scheduler and Axon Server `EventScheduler` implementations. You can still cancel scheduled events, but scheduling new ones is deprecated. See xref:migration:paths/event-schedulers.adoc[Event Scheduler Migration].
 
 | Deadline Manager API
 | **X**

@@ -4,16 +4,16 @@
 :page-aliases: deadlines:event-schedulers.adoc
 
 Axon Framework 5 has no built-in event scheduling.
-Scheduling a message yourself is straightforward: pick the scheduling library you like and have it dispatch the command or event through the `CommandGateway` or `EventGateway` at the time you want.
-The xref:message-scheduling-guide:ROOT:index.adoc[Message Scheduling guide] describes how we see message scheduling going forward.
+To schedule a message yourself, pick the scheduling library you like and let it dispatch the command or event through the `CommandGateway` or `EventGateway` at the time you want.
+The xref:message-scheduling-guide:ROOT:index.adoc[Message Scheduling guide] shows how to do that.
 
 Your Axon Framework 4 application has probably scheduled events that haven't fired yet, and your sagas may still hold the tokens to cancel them.
 To keep those events firing and cancellable, `axoniq-legacy` ports the Axon Framework 4 `EventScheduler` together with all its implementations: the `SimpleEventScheduler` and the Quartz, JobRunr, db-scheduler and Axon Server event schedulers.
 They read the events Axon Framework 4 stored, so you can migrate first and switch to a scheduler of your choice later.
 
-Migrating your scheduled events generally goes like this:
+Follow these steps to migrate your scheduled events:
 
-. *Add draining support.*
+. *Add `axoniq-legacy`.*
 Add the `axoniq-legacy` dependency, which brings the `EventScheduler` API, its implementations and their Spring Boot auto-configuration.
 Then configure the event scheduler to read what Axon Framework 4 stored, as described in <<event-scheduler>>.
 . *Keep the code that cancels events.*
@@ -40,7 +40,7 @@ The Quartz, JobRunr, db-scheduler and simple event schedulers also give it a new
 Axon Server appends scheduled events to the event store itself, with the identifier they were scheduled with.
 * *The payload class determines the type of a fired event.* The scheduling libraries store the payload under its class name.
 When the event fires, the event scheduler resolves its type from the payload class with the configured `MessageTypeResolver`, just like the `EventGateway` does, so the event reaches the same handlers as one you publish through the gateway.
-* *If the payload class can't be loaded, the event fails* instead of being published as something unknown.
+* *If the payload class can't be loaded, the event fails* and isn't published.
 JobRunr retries the job according to its retry policy and db-scheduler retries the execution every five minutes, but Quartz deletes the job and the event is lost.
 Keep the payload classes around until their scheduled events have fired.
 * *Cancelling an event that has already fired* does nothing with the simple, Quartz and Axon Server event schedulers.
@@ -52,7 +52,7 @@ With both, catch the exception if a saga can cancel an event that has already fi
 == Configuring the event scheduler
 
 Each event scheduler converts the stored payload and metadata with a `Converter` (which replaced the Axon Framework 4 `Serializer`).
-The event scheduler builders take a converter, a `UnitOfWorkFactory` where they used to take a `TransactionManager`, and an `EventSink` where they used to take an `EventBus` as parameters.
+The builders also take a `UnitOfWorkFactory`, which replaces the `TransactionManager`, and an `EventSink`, which replaces the `EventBus`.
 
 [#stored-event-format]
 === Reading events stored by Axon Framework 4
@@ -142,7 +142,7 @@ If your `EventScheduler` bean isn't a `JobRunrEventScheduler`, the Axon Framewor
 === db-scheduler
 
 db-scheduler deletes the executions of a task that no node knows about once the first of them has been unresolved for `deleteUnresolvedAfter`, which is 14 days by default.
-Without `axoniq-legacy`, no Axon Framework 5 node knows the `AxonScheduledEvent` task of Axon Framework 4, so the pending events would be gone after that time.
+Without `axoniq-legacy`, no Axon Framework 5 node knows the `AxonScheduledEvent` task of Axon Framework 4, so db-scheduler deletes the pending events after that time.
 
 With `axoniq-legacy`, Spring Boot registers the task as the `eventDataTask` bean, whichever event scheduler your application uses, and the events fire through your `DbSchedulerEventScheduler` bean.
 If your `EventScheduler` is a different one, say the Axon Server event scheduler because you moved the event store, db-scheduler retries the events every five minutes without firing them.
@@ -151,8 +151,11 @@ Your own bean replaces the auto-configured one, so if you still use the Axon Ser
 Handlers then get that one for an `EventScheduler` parameter, so declare a `DbSchedulerEventScheduler` parameter where you cancel the events in db-scheduler.
 
 Without Spring Boot, create your `Scheduler` with the event task yourself.
-Use `DbSchedulerEventScheduler.binaryTask` if your Axon Framework 4 event scheduler used the default binary task data, or `humanReadableTask` if it was built with `useBinaryPojo(false)`, in which case you build the new event scheduler with `useBinaryPojo(false)` too.
-The task needs the event scheduler, but the event scheduler needs the `Scheduler`, so the task gets a `DbSchedulerEventSchedulerSupplier` that you hand the event scheduler to once the configuration has built it:
+Use `DbSchedulerEventScheduler.binaryTask` if your Axon Framework 4 event scheduler used the default binary task data.
+If it was built with `useBinaryPojo(false)`, use `humanReadableTask` and build the new event scheduler with `useBinaryPojo(false)` too.
+
+The task needs the event scheduler, but the event scheduler needs the `Scheduler`.
+To solve that, give the task a `DbSchedulerEventSchedulerSupplier`, and set the event scheduler on it once the configuration has built it:
 
 [source,java]
 ----
@@ -189,11 +192,12 @@ The event scheduler cancels events in the connection's default context.
 If your Axon Framework 4 application scheduled its events in another context, set that one with `defaultContext(..)`.
 
 For a DCB context you need Axon Server 2026.1.3 or later, because older versions reject every event scheduling call for it.
-An event that was pending when its context was converted to DCB still fires from Axon Server 2026.1.0 on, but you can only cancel it from 2026.1.3 on.
+An event that was pending when its context was converted to DCB still fires on Axon Server 2026.1.0 and later.
+To cancel it, you need 2026.1.3 or later.
 
 Scheduled events fire in the Axon Framework 4 format, so an Axon Framework 5 node reads a fired event like any other stored Axon Framework 4 event, under the class name of its payload.
 That's also true for the events an Axon Framework 5 node schedules, which lets Axon Framework 4 nodes read them during a rolling upgrade.
-It does mean that a scheduled `EventMessage` loses its type and fires under the class name of its payload too.
+If you schedule an `EventMessage`, its type isn't kept either: the event fires under the class name of its payload.
 
 This matters when that class name differs from the name your handlers subscribe to.
 Nested payload classes are the common case, because Axon Framework 5 names them differently than Axon Framework 4 did.
@@ -215,7 +219,7 @@ For event handlers of a class with an `@Event` name, add a handler for the name 
 
 There's no tenant-aware event scheduler yet.
 With xref:migration:paths/multi-tenancy.adoc[multi-tenancy], the Axon Server event scheduler would schedule the events of every tenant in a single context.
-So instead, the Spring Boot auto-configuration registers an `EventScheduler` that rejects each call with an `AxonConfigurationException`, unless your application defines a tenant-aware `EventScheduler` bean or disables multi-tenancy.
+The Spring Boot auto-configuration therefore registers an `EventScheduler` that rejects each call with an `AxonConfigurationException`, unless your application defines a tenant-aware `EventScheduler` bean or disables multi-tenancy.
 link:https://github.com/AxonIQ/axoniq-framework/issues/866[Issue #866,role=external,window=_blank] tracks a tenant-aware event scheduler.
 
 [#using-the-event-scheduler]
