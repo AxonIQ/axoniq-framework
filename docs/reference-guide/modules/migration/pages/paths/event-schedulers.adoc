@@ -109,8 +109,13 @@ The `SimpleEventScheduler` doesn't store anything, so it doesn't need a converte
 === Quartz
 
 The Quartz event scheduler puts the components its jobs need into the context of the Quartz `Scheduler` when it's created, so it has to exist before the Quartz `Scheduler` starts.
-Spring Boot starts the Quartz `Scheduler` after it has created the application's beans, so there's nothing to do there.
-Without Spring, create the `QuartzEventScheduler` before you call `scheduler.start()`.
+Spring Boot starts the Quartz `Scheduler` after it has created the application's beans, so defining the bean is enough.
+Without Spring Boot, start your configuration before you call `scheduler.start()`.
+Registering the `QuartzEventScheduler` as a component isn't enough, because the configuration only creates it when it starts.
+The configuration doesn't start the Quartz `Scheduler` for you.
+
+If a job fires while there's no `QuartzEventScheduler`, Quartz deletes the job and the event is lost.
+On Spring Boot this happens when you don't define a `QuartzEventScheduler` bean.
 
 Quartz doesn't retry an event that fails.
 If the payload class can't be loaded or publishing fails, the event scheduler logs the error and Quartz deletes the job.
