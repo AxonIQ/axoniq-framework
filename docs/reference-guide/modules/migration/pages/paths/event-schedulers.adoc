@@ -23,6 +23,7 @@ Handlers that use the `EventScheduler` now get it as a parameter, as <<using-the
 You can still schedule and reschedule events through the `EventScheduler`, but it's deprecated.
 Schedule new events with your preferred scheduling tool instead, as the xref:message-scheduling-guide:ROOT:index.adoc[Message Scheduling guide] explains.
 . *Wait for scheduled events to drain.* Watch the store of your scheduling library, or the scheduled events in Axon Server, until no pending events are left.
+Check for failed events as well: JobRunr moves a job to `FAILED` when its retries run out, and Quartz deletes it, leaving only an error in the log.
 . *Retire the event scheduler* once nothing Axon Framework 4 scheduled is left, and remove the remaining uses of the `EventScheduler`.
 
 [TIP]
