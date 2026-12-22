@@ -6,6 +6,7 @@ import org.axonframework.axonserver.connector.event.axon.AxonServerEventSchedule
 import org.axonframework.common.configuration.Configuration;
 import org.axonframework.eventhandling.scheduling.EventScheduler;
 import org.axonframework.eventhandling.scheduling.dbscheduler.DbSchedulerEventScheduler;
+import org.axonframework.eventhandling.scheduling.dbscheduler.DbSchedulerScheduleToken;
 import org.axonframework.eventhandling.scheduling.java.SimpleScheduleToken;
 import org.axonframework.messaging.core.MessageTypeResolver;
 import org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory;
@@ -74,6 +75,13 @@ class TwoSchedulersProbeTest {
         show("both, Axon Server @Primary", App.class, DbSchedulerBean.class, PrimaryAxonServerBean.class);
     }
 
+    private static DbSchedulerScheduleToken dbSchedulerToken(Scheduler scheduler) {
+        String id = java.util.UUID.randomUUID().toString();
+        scheduler.schedule(DbSchedulerEventScheduler.binaryTask(() -> null).instance(id),
+                           java.time.Instant.now().plusSeconds(3600));
+        return new DbSchedulerScheduleToken(id);
+    }
+
     private void show(String label, Class<?>... classes) {
         runner.withUserConfiguration(classes).run(context -> {
             if (context.getStartupFailure() != null) {
@@ -89,6 +97,14 @@ class TwoSchedulersProbeTest {
             System.out.println("PROBE beans " + label + " cancel with an Axon Server token -> " + Probe.outcome(() ->
                     context.getBean(Configuration.class).getComponent(EventScheduler.class)
                            .cancelSchedule(new SimpleScheduleToken("token"))));
+            // A handler parameter of this type resolves to the same component.
+            System.out.println("PROBE beans " + label + " cancel with a db-scheduler token: EventScheduler -> "
+                                       + Probe.outcome(() -> context.getBean(Configuration.class)
+                    .getComponent(EventScheduler.class).cancelSchedule(dbSchedulerToken(context.getBean(Scheduler.class))))
+                                       + "; DbSchedulerEventScheduler -> "
+                                       + Probe.outcome(() -> context.getBean(Configuration.class)
+                    .getComponent(DbSchedulerEventScheduler.class)
+                    .cancelSchedule(dbSchedulerToken(context.getBean(Scheduler.class)))));
         });
     }
 }
