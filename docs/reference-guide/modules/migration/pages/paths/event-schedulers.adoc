@@ -273,7 +273,9 @@ During a rolling upgrade, Axon Framework 4 and Axon Framework 5 nodes share the 
 Since both use the Axon Framework 4 format, events scheduled by one version fire on nodes of the other and can be cancelled from them.
 
 With Quartz, JobRunr and db-scheduler, Axon Framework 4 nodes pick up jobs too.
-If an Axon Framework 5 node schedules or reschedules an event with a new or renamed payload class, that event fails on any Axon Framework 4 node that picks it up.
+If an Axon Framework 5 node schedules or reschedules an event with a new or renamed payload class, an Axon Framework 4 node that picks it up can't read it.
+If that node publishes to an event store, the event fails: JobRunr and db-scheduler retry it, but Quartz deletes the job and the event is lost.
+If it uses an event bus without a store, the job succeeds and the event is lost with every scheduler, because no handler recognizes it.
 So keep the payload classes of scheduled events unchanged on both versions until the pending events have fired.
 Once no Axon Framework 4 node shares the store anymore, you can cancel such events and schedule them again with the new class.
 Event transformation doesn't help here, because it applies to events read from the event store, after they've fired.
