@@ -214,8 +214,15 @@ Sagas then receive them, and so do event handlers if the class has no `@Event` n
 The version to transform from is the `@Revision` the class had when Axon Framework 4 scheduled the event, or `0.0.0` if there was none.
 Events that Axon Framework 5 nodes schedule always have version `0.0.0`.
 
-Don't transform the events of a top-level class to its `@Event` name if a saga handles them, because the saga then misses them.
-For event handlers of a class with an `@Event` name, add a handler for the name the event arrives under instead: `@EventHandler(eventName = "com.example.PaymentDue")`.
+If a class has an `@Event` name and only event handlers handle its events, rename the events to that `@Event` name instead.
+
+[WARNING]
+====
+If a saga handles the event, don't rename it to an `@Event` name, because the saga then misses the scheduled event.
+Don't add `@Event(name = "Order$PaymentDue")` to its class either, because the saga then misses the events of that class that you publish.
+There's no error in either case.
+This applies until link:https://github.com/AxonIQ/axoniq-framework/issues/865[issue #865,role=external,window=_blank] is fixed.
+====
 
 There's no tenant-aware event scheduler yet.
 With xref:migration:paths/multi-tenancy.adoc[multi-tenancy], the Axon Server event scheduler would schedule the events of every tenant in a single context.
