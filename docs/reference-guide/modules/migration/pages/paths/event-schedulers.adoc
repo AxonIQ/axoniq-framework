@@ -1,20 +1,256 @@
-= Event Schedulers
+= Event Scheduler Migration
 :navtitle: Event Schedulers
-:reftext: Event Schedulers migration
+:reftext: Event scheduler migration
 :page-aliases: deadlines:event-schedulers.adoc
 
-Axon Framework 5 has no direct successor for the Axon Framework 4 built-in event scheduling.
-We have decided against this, as it is rather straightforward to schedule messages yourself.
-You can schedule a command or an event yourself by picking your desired scheduling library and invoke the `CommandGateway` or `EventGateway` to dispatch the message at your desired time.
-For more on how we envision message scheduling going forward, be sure to check out our Message Scheduling guide xref:message-scheduling-guide:ROOT:index.adoc[here].
+Axon Framework 5 has no built-in event scheduling.
+Scheduling a message yourself is straightforward: pick the scheduling library you like and have it dispatch the command or event through the `CommandGateway` or `EventGateway` at the time you want.
+The xref:message-scheduling-guide:ROOT:index.adoc[Message Scheduling guide] describes how we see message scheduling going forward.
 
-[NOTE]
-====
-To keep firing the events your Axon Framework 4 application already scheduled, add the `axoniq-legacy` dependency.
-It ports the Quartz, JobRunr and db-scheduler event schedulers of Axon Framework 4, which read the events those schedulers stored.
-Use them to drain these events while you move to a scheduler of your choice.
+Your Axon Framework 4 application has probably scheduled events that haven't fired yet, and your sagas may still hold the tokens to cancel them.
+To keep those events firing and cancellable, `axoniq-legacy` ports the Axon Framework 4 `EventScheduler` together with all its implementations: the `SimpleEventScheduler` and the Quartz, JobRunr, db-scheduler and Axon Server event schedulers.
+They read the events Axon Framework 4 stored, so you can migrate first and switch to a scheduler of your choice later.
 
-Axon Server fires the events it holds itself, without an event scheduler in your application.
-To cancel or reschedule these events, for example from a Saga, `axoniq-legacy` also ports the Axon Server event scheduler.
-On a DCB-based event store, it needs Axon Server 2026.1.3 or later: older versions reject each call for a DCB context.
+Migrating your scheduled events generally goes like this:
+
+. *Add draining support.*
+Add the `axoniq-legacy` dependency, which brings the `EventScheduler` API, its implementations and their Spring Boot auto-configuration.
+Then configure the event scheduler to read what Axon Framework 4 stored, as described in <<event-scheduler>>.
+. *Keep the code that cancels events.*
+`EventScheduler`, `ScheduleToken` and the token classes keep their Axon Framework 4 names and packages, so a saga with a `ScheduleToken` in its state can still cancel its event.
+Handlers that use the `EventScheduler` now get it as a parameter, as <<using-the-event-scheduler>> shows.
+. *Stop scheduling new events.*
+You can still schedule and reschedule events through the `EventScheduler`, but it's deprecated.
+Schedule new events with your preferred scheduling tool instead, as the xref:message-scheduling-guide:ROOT:index.adoc[Message Scheduling guide] explains.
+. *Wait for scheduled events to drain.* Watch the store of your scheduling library, or the scheduled events in Axon Server, until no pending events are left.
+. *Retire the event scheduler* once nothing Axon Framework 4 scheduled is left, and remove the remaining uses of the `EventScheduler`.
+
+[TIP]
 ====
+Much of this is mechanical work that OpenRewrite recipes can do for you.
+See xref:migration:openrewrite-code-conversion.adoc[OpenRewrite code conversion] for the available recipes and how
+to run them.
+====
+
+[#behavior]
+== Event scheduler behavior
+
+The ported event schedulers behave like they did in Axon Framework 4.
+A few things are worth knowing:
+
+* *Scheduling takes effect immediately*, not once the current message has been processed.
+If the handler that schedules an event fails and rolls back, the event stays scheduled.
+* *A fired event is a new event.* It gets a new identifier and the time it fired as its timestamp, and carries the payload and metadata of the scheduled event.
+The Quartz, JobRunr, db-scheduler and simple event schedulers publish it on the configuration's `EventSink`, which is the event store if your application has one, so the event gets stored like any other event you publish.
+Axon Server appends scheduled events to the event store itself.
+* *The payload class determines the type of a fired event.* The scheduling libraries store the payload under its class name.
+When the event fires, the event scheduler resolves its type from the payload class with the configured `MessageTypeResolver`, just like the `EventGateway` does, so the event reaches the same handlers as one you publish through the gateway.
+* *If the payload class can't be loaded, the event fails* instead of being published as something unknown.
+JobRunr retries the job according to its retry policy and db-scheduler retries the execution every five minutes, but Quartz deletes the job and the event is lost.
+Keep the payload classes around until their scheduled events have fired.
+* *Cancelling an event that has already fired* does nothing.
+db-scheduler is the exception: it throws a `TaskInstanceNotFoundException`, just like it did in Axon Framework 4.
+
+[#event-scheduler]
+== Configuring the event scheduler
+
+Each event scheduler converts the stored payload and metadata with a `Converter` (which replaced the Axon Framework 4 `Serializer`).
+The event scheduler builders take a converter, a `UnitOfWorkFactory` where they used to take a `TransactionManager`, and an `EventSink` where they used to take an `EventBus` as parameters.
+
+[#stored-event-format]
+=== Reading events stored by Axon Framework 4
+
+The `Converter` has to match the serializer your Axon Framework 4 event scheduler used, configuration included, such as a customized `ObjectMapper`.
+The auto-configured event schedulers of Axon Framework 4 used the _event_ serializer, so the Spring Boot auto-configurations in `axoniq-legacy` build the legacy event schedulers with the `EventConverter` accordingly.
+Configure the event converter to match your Axon Framework 4 event serializer, or define your own `EventScheduler` bean with a different converter.
+
+If your Axon Framework 4 application didn't set any `axon.serializer.*` properties or build a serializer itself, it used XStream.
+Jackson can't read XStream data, so such an event fails before it's published, and is then retried or, with Quartz, lost.
+For XStream data, configure the xref:ROOT:conversion.adoc#xstream_converter[XStreamConverter] until the Axon Framework 4 events have drained.
+
+[#spring-boot]
+=== Spring Boot
+
+With Spring Boot, `axoniq-legacy` registers an `EventScheduler` bean unless your application defines one.
+It picks the event scheduler in the same order Axon Framework 4 did:
+
+. The Axon Server event scheduler, when the Axon Server connector is on the classpath and neither `axon.axonserver.enabled` nor `axon.axonserver.event-store.enabled` is `false`.
+. The db-scheduler event scheduler, when there is a db-scheduler `Scheduler` bean.
+. The JobRunr event scheduler, when there is a JobRunr `JobScheduler` bean.
+
+Neither Quartz nor the `SimpleEventScheduler` has an auto-configuration, just as in Axon Framework 4.
+To use one of them, or a different event scheduler than the one picked for you, define the `EventScheduler` bean yourself.
+For Quartz, that could look like this:
+
+[source,java]
+----
+include::example$migration/paths/eventschedulers/QuartzEventSchedulerConfiguration.java[tag=quartz-event-scheduler,indent=0]
+----
+<1> Use the counterpart of the serializer your Axon Framework 4 event scheduler used.
+
+[#plain-configuration]
+=== Without Spring Boot
+
+Without Spring Boot, `axoniq-legacy` doesn't register an event scheduler, and neither did Axon Framework 4.
+Register it as the `EventScheduler` component of your configuration, which then starts and stops it along with the application:
+
+[source,java]
+----
+include::example$migration/paths/eventschedulers/JobRunrEventSchedulerConfiguration.java[tag=jobrunr-event-scheduler,indent=0]
+----
+
+The other event schedulers are built the same way.
+`QuartzEventScheduler` takes an `org.quartz.Scheduler` through its `scheduler(..)` builder method, and `DbSchedulerEventScheduler` a `com.github.kagkarlsson.scheduler.Scheduler`.
+The `SimpleEventScheduler` doesn't store anything, so it doesn't need a converter.
+
+[#quartz]
+=== Quartz
+
+The Quartz event scheduler puts the components its jobs need into the context of the Quartz `Scheduler` when it's created, so it has to exist before the Quartz `Scheduler` starts.
+Spring Boot starts the Quartz `Scheduler` after it has created the application's beans, so there's nothing to do there.
+Without Spring, create the `QuartzEventScheduler` before you call `scheduler.start()`.
+
+Quartz doesn't retry an event that fails.
+If the payload class can't be loaded or publishing fails, the event scheduler logs the error and Quartz deletes the job.
+
+The default `EventJobDataBinder` reads and writes job data the way Axon Framework 4 did.
+If you used a binder of your own, port it to the `EventJobDataBinder` interface of `axoniq-legacy`, keeping the job data keys it wrote, and set it with `jobDataBinder(..)`.
+
+Jobs written by Axon Framework 3.3 or earlier aren't supported.
+They hold the Axon Framework 4 `GenericEventMessage` itself, which Quartz can't load on Axon Framework 5.
+Quartz then puts the trigger in the `ERROR` state, and after that the job doesn't fire on Axon Framework 4 nodes either.
+Cancel such events and schedule them again on Axon Framework 4 before any Axon Framework 5 node joins.
+
+[#jobrunr]
+=== JobRunr
+
+JobRunr stores each event as a call to a `publish` method on the `JobRunrEventScheduler`, and when the job runs, it asks its `JobActivator` for that scheduler.
+With Spring Boot, JobRunr's activator finds the `JobRunrEventScheduler` bean.
+Without Spring Boot, configure JobRunr with a `JobActivator` that returns your `JobRunrEventScheduler`.
+If your `EventScheduler` bean isn't a `JobRunrEventScheduler`, the Axon Framework 4 jobs fail and JobRunr retries them according to its retry policy.
+
+[#db-scheduler]
+=== db-scheduler
+
+db-scheduler deletes the executions of a task that no node knows about once the first of them has been unresolved for `deleteUnresolvedAfter`, which is 14 days by default.
+Without `axoniq-legacy`, no Axon Framework 5 node knows the `AxonScheduledEvent` task of Axon Framework 4, so the pending events would be gone after that time.
+
+With `axoniq-legacy`, Spring Boot registers the task as the `eventDataTask` bean, whichever event scheduler your application uses, and the events fire through your `DbSchedulerEventScheduler` bean.
+If your `EventScheduler` is a different one, say the Axon Server event scheduler because you moved the event store, db-scheduler keeps retrying the events every five minutes without firing them until you define a `DbSchedulerEventScheduler` bean.
+Keep that bean until the events have fired.
+
+Without Spring Boot, create your `Scheduler` with the event task yourself.
+Use `DbSchedulerEventScheduler.binaryTask` if your Axon Framework 4 event scheduler used the default binary task data, or `humanReadableTask` if it was built with `useBinaryPojo(false)`, in which case you build the new event scheduler with `useBinaryPojo(false)` too.
+The task needs the event scheduler, but the event scheduler needs the `Scheduler`, so the task gets a `DbSchedulerEventSchedulerSupplier` that you hand the event scheduler to once the configuration has built it:
+
+[source,java]
+----
+include::example$migration/paths/eventschedulers/DbSchedulerEventSchedulerConfiguration.java[tag=db-scheduler-event-scheduler,indent=0]
+----
+<1> Until the supplier holds the event scheduler, db-scheduler retries the events every five minutes without firing them.
+
+If you also drain Axon Framework 4 deadlines, pass the deadline task to the same `Scheduler.create` call, as the xref:migration:paths/deadlines.adoc#deadline-manager[deadline migration] describes.
+
+[#axon-server]
+=== Axon Server
+
+Axon Server stores the events the Axon Server event scheduler schedules and appends them to the context's event store when they're due.
+They keep firing even without an event scheduler in your application.
+You only need the `AxonServerEventScheduler` of `axoniq-legacy` to cancel or reschedule them, for example from a saga that holds their tokens.
+
+Spring Boot registers it when your application uses Axon Server, and as in Axon Framework 4, it takes precedence over the JobRunr and db-scheduler event schedulers.
+Without Spring Boot, register it yourself:
+
+[source,java]
+----
+include::example$migration/paths/eventschedulers/AxonServerEventSchedulerConfiguration.java[tag=axon-server-event-scheduler,indent=0]
+----
+
+The event scheduler cancels events in the connection's default context.
+If your Axon Framework 4 application scheduled its events in another context, set that one with `defaultContext(..)`.
+
+For a DCB context you need Axon Server 2026.1.3 or later, because older versions reject every event scheduling call for it.
+An event that was pending when its context was converted to DCB still fires from Axon Server 2026.1.0 on, but you can only cancel it from 2026.1.3 on.
+
+Scheduled events fire in the Axon Framework 4 format, so an Axon Framework 5 node reads a fired event like any other stored Axon Framework 4 event, under the class name of its payload.
+That's also true for the events an Axon Framework 5 node schedules, which lets Axon Framework 4 nodes read them during a rolling upgrade.
+It does mean that a scheduled `EventMessage` loses its type and fires under the class name of its payload too.
+
+This matters when that class name differs from the name your handlers subscribe to.
+Nested payload classes are the common case, because Axon Framework 5 names them differently than Axon Framework 4 did.
+Axon Framework 4 used the class name, so a `PaymentDue` class nested in `Order` was `com.example.Order$PaymentDue`.
+Axon Framework 5 names it by its package and simple name, `com.example.PaymentDue`, so its handlers subscribe to that name.
+A payload class with an `@Event` name runs into the same mismatch.
+Event handlers and sagas then skip the event without any error.
+
+Use xref:message-transformation:index.adoc[event transformation] to give these events their Axon Framework 5 name.
+For event handlers, you can instead give a nested payload class its Axon Framework 4 name, leaving out the package because the namespace adds it: `@Event(name = "Order$PaymentDue")`.
+Sagas ignore `@Event` names, so for them event transformation is the only option at the moment.
+
+Metadata arrives as text.
+On Axon Framework 5 nodes, the text, number and boolean metadata values of events Axon Framework 4 scheduled arrive as `String` values, and other values, such as maps, lists, `UUID` or `Instant` values, arrive as the text of their serialized form.
+Check the handlers of these events for non-text metadata before you migrate.
+The same goes the other way round: Axon Framework 4 nodes read the metadata of events that Axon Framework 5 nodes schedule as `String` values.
+
+There's no tenant-aware event scheduler yet.
+With xref:migration:paths/multi-tenancy.adoc[multi-tenancy], the Axon Server event scheduler would schedule the events of every tenant in a single context.
+So instead, the Spring Boot auto-configuration registers an `EventScheduler` that rejects each call with an `AxonConfigurationException`, unless your application defines a tenant-aware `EventScheduler` bean or disables multi-tenancy.
+link:https://github.com/AxonIQ/axoniq-framework/issues/866[Issue #866,role=external,window=_blank] tracks a tenant-aware event scheduler.
+
+[#using-the-event-scheduler]
+== Using the event scheduler in handlers
+
+Axon Framework 5 doesn't inject dependencies into the fields of sagas or entities.
+Instead, declare an `EventScheduler` parameter on the handler that schedules or cancels events:
+
+[tabs]
+====
+Axon Framework 4::
++
+--
+[source,java,role=axon4]
+----
+@Inject
+private transient EventScheduler eventScheduler;
+
+@SagaEventHandler(associationProperty = "orderId")
+public void on(OrderPaid event) {
+    eventScheduler.cancelSchedule(paymentDueToken);
+}
+----
+--
+
+Axon Framework 5::
++
+--
+[source,java]
+----
+include::example$migration/paths/eventschedulers/OrderSaga.java[tag=cancel-from-handler,indent=0]
+----
+--
+====
+
+The parameter resolves to the `EventScheduler` component of your configuration, or with Spring Boot to the `EventScheduler` bean.
+That works for any handler, including the command handlers of migrated aggregates.
+The xref:migration:paths/sagas.adoc[saga migration] covers the rest of the saga.
+
+=== Testing
+
+`SagaTestFixture` still provides a `StubEventScheduler`.
+A saga handler's `EventScheduler` parameter resolves to it, moving the fixture's time publishes the events that are due by then, and the `expectScheduledEvent*` and `expectNoScheduledEvent*` assertions check which events are still scheduled.
+Axon Framework 4's `AggregateTestFixture` didn't support event schedulers.
+With `AxonTestFixture`, if a command handler under test takes an `EventScheduler`, register one as a component yourself, a `StubEventScheduler` for example.
+
+[#rolling-upgrade]
+== Rolling upgrade
+
+During a rolling upgrade, Axon Framework 4 and Axon Framework 5 nodes share the store of the scheduling library, or the Axon Server context.
+Since both use the Axon Framework 4 format, events scheduled by one version fire on nodes of the other and can be cancelled from them.
+
+With Quartz, JobRunr and db-scheduler, Axon Framework 4 nodes pick up jobs too.
+If an Axon Framework 5 node schedules or reschedules an event with a new or renamed payload class, that event fails on any Axon Framework 4 node that picks it up.
+So keep the payload classes of scheduled events unchanged on both versions until the pending events have fired.
+Once no Axon Framework 4 node shares the store anymore, you can cancel such events and schedule them again with the new class.
+Event transformation doesn't help here, because it applies to events read from the event store, after they've fired.
+
+With Axon Server, a fired event is just a stored event, so xref:message-transformation:index.adoc[event transformation] does cover renamed or removed payload classes.
