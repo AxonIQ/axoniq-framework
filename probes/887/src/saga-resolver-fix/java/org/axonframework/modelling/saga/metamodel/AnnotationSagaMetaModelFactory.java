@@ -122,7 +122,10 @@ public class AnnotationSagaMetaModelFactory implements SagaMetaModelFactory {
             this.handlers = handlers;
             this.supportedEvents = handlers.stream()
                                            .filter(handler -> handler.canHandleMessageType(EventMessage.class))
-                                           .map(this::qualifiedNameOf)
+                                           .flatMap(handler -> Boolean.getBoolean("probe.acceptClassName")
+                                                   ? java.util.stream.Stream.of(qualifiedNameOf(handler),
+                                                           new QualifiedName(handler.payloadType().getName()))
+                                                   : java.util.stream.Stream.of(qualifiedNameOf(handler)))
                                            .collect(Collectors.toUnmodifiableSet());
         }
 
@@ -151,7 +154,9 @@ public class AnnotationSagaMetaModelFactory implements SagaMetaModelFactory {
                            .map(MessageHandlingMember::payloadType)
                            .filter(type -> (Boolean.getBoolean("probe.payloadTypeFor")
                                    ? configuredResolver.resolveOrThrow(type).qualifiedName()
-                                   : new QualifiedName(type)).equals(eventName))
+                                   : new QualifiedName(type)).equals(eventName)
+                                   || Boolean.getBoolean("probe.acceptClassName")
+                                   && new QualifiedName(type.getName()).equals(eventName))
                            .<Class<?>>map(type -> type)
                            .findFirst();
         }
