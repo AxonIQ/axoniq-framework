@@ -13,6 +13,7 @@ import org.axonframework.common.configuration.ComponentBuilder;
 import org.axonframework.common.configuration.Configuration;
 import org.axonframework.messaging.LegacyScopeAwareProvider;
 import org.axonframework.messaging.ScopeAwareProvider;
+import org.axonframework.messaging.core.MessageTypeResolver;
 import org.axonframework.messaging.core.annotation.HandlerDefinition;
 import org.axonframework.messaging.core.annotation.ParameterResolverFactory;
 import org.axonframework.messaging.eventhandling.EventHandlingComponent;
@@ -208,6 +209,7 @@ public class SagaConfigurer<T> implements ComponentBuilder<EventHandlingComponen
                                                                       .sagaRepository(repository)
                                                                       .sagaType(type);
         reflectionComponentsOf(configuration).applyTo(manager);
+        configuration.getOptionalComponent(MessageTypeResolver.class).ifPresent(manager::messageTypeResolver);
         if (sagaFactory != null) {
             manager.sagaFactory(sagaFactory);
         }

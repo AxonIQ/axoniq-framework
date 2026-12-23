@@ -12,8 +12,11 @@ import org.axonframework.common.configuration.AxonConfiguration;
 import org.axonframework.common.configuration.Configuration;
 import org.axonframework.common.lifecycle.Phase;
 import org.axonframework.extension.spring.config.EventProcessorDefinition;
+import org.axonframework.messaging.core.MessageType;
+import org.axonframework.messaging.core.MessageTypeResolver;
 import org.axonframework.messaging.core.annotation.Namespace;
 import org.axonframework.messaging.eventhandling.EventHandlingComponent;
+import org.axonframework.messaging.eventhandling.annotation.Event;
 import org.axonframework.messaging.eventhandling.gateway.EventGateway;
 import org.axonframework.messaging.eventhandling.processing.streaming.pooled.PooledStreamingEventProcessorConfiguration;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.TokenStore;
@@ -45,6 +48,7 @@ import org.springframework.test.context.TestPropertySource;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -321,7 +325,55 @@ class SagaAutoConfigurationIT {
         }
     }
 
-    private static void publish(ApplicationContext context, EchoEvent event) {
+    @Nested
+    @SpringBootTest(
+            classes = {TestContext.class, NamedEventSaga.class},
+            webEnvironment = SpringBootTest.WebEnvironment.NONE
+    )
+    class NamedEventTest {
+
+        @Autowired
+        private ApplicationContext context;
+
+        @Test
+        void aPublishedEventOfANamedPayloadClassStartsTheSaga() {
+            // given
+            String id = UUID.randomUUID().toString();
+
+            // when
+            publish(context, new NamedEvent(id));
+
+            // then
+            await().atMost(TIMEOUT)
+                   .until(() -> context.getBean(EventRecorder.class).handled("NamedEventSaga", id));
+        }
+    }
+
+    @Nested
+    @SpringBootTest(
+            classes = {TestContext.class, MessageTypeResolverContext.class, SimpleSaga.class},
+            webEnvironment = SpringBootTest.WebEnvironment.NONE
+    )
+    class MessageTypeResolverTest {
+
+        @Autowired
+        private ApplicationContext context;
+
+        @Test
+        void aPublishedEventStartsTheSagaUnderTheNameOfTheMessageTypeResolverBean() {
+            // given
+            String id = UUID.randomUUID().toString();
+
+            // when
+            publish(context, new EchoEvent(id));
+
+            // then
+            await().atMost(TIMEOUT)
+                   .until(() -> context.getBean(EventRecorder.class).handled("SimpleSaga", id));
+        }
+    }
+
+    private static void publish(ApplicationContext context, Object event) {
         context.getBean(EventGateway.class)
                .publish(null, event)
                .orTimeout(TIMEOUT.toSeconds(), TimeUnit.SECONDS)
@@ -361,6 +413,15 @@ class SagaAutoConfigurationIT {
         @Bean
         public InMemorySagaStore secondaryStore() {
             return new InMemorySagaStore();
+        }
+    }
+
+    @org.springframework.context.annotation.Configuration
+    static class MessageTypeResolverContext {
+
+        @Bean
+        public MessageTypeResolver messageTypeResolver() {
+            return payloadType -> Optional.of(new MessageType("custom", payloadType.getSimpleName(), "1.0.0"));
         }
     }
 
@@ -456,6 +517,16 @@ class SagaAutoConfigurationIT {
         }
     }
 
+    @Saga
+    public static class NamedEventSaga {
+
+        @StartSaga
+        @SagaEventHandler(associationProperty = "id")
+        void on(NamedEvent event, EventRecorder recorder) {
+            recorder.record("NamedEventSaga", event.id());
+        }
+    }
+
     @Saga(sagaStore = "secondaryStore")
     public static class StoredSaga {
 
@@ -489,6 +560,11 @@ class SagaAutoConfigurationIT {
     }
 
     record EchoEvent(String id) {
+
+    }
+
+    @Event(namespace = "billing", name = "PaymentDue")
+    record NamedEvent(String id) {
 
     }
 }
