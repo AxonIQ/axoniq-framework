@@ -113,6 +113,17 @@ public interface WorkflowExecution extends DescribableComponent {
      */
     boolean hasTasks();
 
+    /**
+     * Returns a future that completes once this workflow execution has remaining capacity for the task of another
+     * event.
+     *
+     * @param taskQueueCapacity the number of queued tasks from which on there is no remaining capacity
+     * @return a future that completes once there is remaining capacity, by default a completed one
+     */
+    default CompletableFuture<Void> awaitRemainingCapacity(int taskQueueCapacity) {
+        return CompletableFuture.completedFuture(null);
+    }
+
 
     /**
      * Adds a {@code latch} task to this {@code WorkflowExecution} representing a point in time when a checkpoint can be

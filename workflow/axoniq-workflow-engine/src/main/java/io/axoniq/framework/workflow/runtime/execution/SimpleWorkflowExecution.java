@@ -38,8 +38,6 @@ import org.slf4j.LoggerFactory;
 
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
@@ -72,7 +70,7 @@ public final class SimpleWorkflowExecution
     private final WorkflowExecutionOperationsDelegation contextDelegate;
     // Why one of this execution's own appends stopped it. Set by the store callback before the body sees the failure.
     private final AtomicReference<StopReason> stopReason = new AtomicReference<>();
-    private final BlockingQueue<Consumer<WorkflowExecution>> taskQueue = new ArrayBlockingQueue<>(1000);
+    private final WorkflowExecutionTaskQueue taskQueue = new WorkflowExecutionTaskQueue(this::isRunning);
     private final EventWaitConditions eventWaitConditions;
     private final RunningSteps runningSteps;
     private final ReachedSteps reachedSteps;
@@ -94,11 +92,7 @@ public final class SimpleWorkflowExecution
 
                         @Override
                         public void appendTask(Consumer<WorkflowExecution> task) {
-                            if (taskQueue.offer(task)) {
-                                return;
-                            }
-                            // whoops, we're overloading this workflow with events. STOP!!!
-                            throw new RuntimeException("Too many tasks to perform workflow instance");
+                            taskQueue.add(task);
                         }
                     },
                     CheckpointWorkStateListener.NO_OP
@@ -566,7 +560,7 @@ public final class SimpleWorkflowExecution
         // Unblock the workflow driver thread parked on taskQueue.take() inside the current step's await() loop.
         // The task sets the driver thread's interrupt flag; the next taskQueue.take() observes it and throws
         // InterruptedException, propagating up so the driver thread exits cleanly.
-        taskQueue.offer(i -> Thread.currentThread().interrupt());
+        taskQueue.add(i -> Thread.currentThread().interrupt());
     }
 
     @Override
@@ -607,6 +601,11 @@ public final class SimpleWorkflowExecution
     @Override
     public boolean hasTasks() {
         return !this.taskQueue.isEmpty();
+    }
+
+    @Override
+    public CompletableFuture<Void> awaitRemainingCapacity(int taskQueueCapacity) {
+        return taskQueue.awaitRemainingCapacity(taskQueueCapacity);
     }
 
     private boolean isForeignStep(EventMessage eventMessage) {
