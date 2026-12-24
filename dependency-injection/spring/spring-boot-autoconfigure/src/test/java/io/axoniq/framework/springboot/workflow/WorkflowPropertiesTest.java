@@ -10,6 +10,7 @@ package io.axoniq.framework.springboot.workflow;
 import io.axoniq.framework.springboot.WorkflowProperties;
 import io.axoniq.framework.springboot.autoconfig.WorkflowAutoConfiguration;
 import io.axoniq.framework.workflow.configuration.WorkflowConfigurationDefaults;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowEngine;
 import org.axonframework.eventsourcing.snapshot.api.SnapshotPolicy;
 import org.junit.jupiter.api.*;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
@@ -88,6 +89,21 @@ class WorkflowPropertiesTest {
         contextRunner.run(context -> assertThat(
                 context.getBean(WorkflowProperties.class).getCheckpointInterval()
         ).isZero());
+    }
+
+    @Test
+    void taskQueueCapacityBindsFromTheApplicationProperties() {
+        contextRunner.withPropertyValues("axon.workflow.task-queue-capacity=50")
+                     .run(context -> assertThat(
+                             context.getBean(WorkflowProperties.class).getTaskQueueCapacity()
+                     ).isEqualTo(50));
+    }
+
+    @Test
+    void taskQueueCapacityDefaultsToTheDefaultOfTheWorkflowModule() {
+        contextRunner.run(context -> assertThat(
+                context.getBean(WorkflowProperties.class).getTaskQueueCapacity()
+        ).isEqualTo(WorkflowEngine.DEFAULT_TASK_QUEUE_CAPACITY));
     }
 
     @Test

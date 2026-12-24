@@ -70,6 +70,12 @@ public class WorkflowEngine implements
      * release needs no such bound: the processor already caps it at its claim extension threshold.
      */
     static final Duration DEFAULT_RESTORE_TIMEOUT = Duration.ofSeconds(30);
+    /**
+     * The default number of tasks that may wait for one workflow before its next events have to wait.
+     */
+    public static final int DEFAULT_TASK_QUEUE_CAPACITY = 1000;
+    // The longest an event waits for a full workflow. Its batch fails after that, so the segment is released.
+    private static final Duration DEFAULT_CAPACITY_TIMEOUT = Duration.ofSeconds(60);
     private static final Logger logger = LoggerFactory.getLogger(WorkflowEngine.class);
     private final WorkflowConfigurationRegistry<?> workflowConfigurationRegistry;
     private final WorkflowExecutionRepository workflowExecutionRepository;
@@ -79,6 +85,9 @@ public class WorkflowEngine implements
     private final WorkflowEngineCatchUpSupport catchUpSupport = new WorkflowEngineCatchUpSupport();
     private final WorkflowEngineSequencingPolicy segmentedRouting;
     private final UnsafeCheckpointWorkIndex checkpointWorkIndex = new UnsafeCheckpointWorkIndex();
+    private int taskQueueCapacity = DEFAULT_TASK_QUEUE_CAPACITY;
+    // Package-private so a test can shrink it instead of waiting out the production timeout.
+    Duration capacityTimeout = DEFAULT_CAPACITY_TIMEOUT;
     // Package-private so a test can check whether a segment loaded its open waits.
     final WaitAssociationIndex waitIndex;
     // Package-private so a test can shrink it instead of waiting out the production timeout.
@@ -167,6 +176,17 @@ public class WorkflowEngine implements
     }
 
     /**
+     * Sets the number of tasks that may wait for one workflow before the handling of an event for it has to wait.
+     *
+     * @param taskQueueCapacity the number of tasks that may wait for one workflow, by default
+     *                          {@value #DEFAULT_TASK_QUEUE_CAPACITY}
+     */
+    @Internal
+    public void setTaskQueueCapacity(int taskQueueCapacity) {
+        this.taskQueueCapacity = taskQueueCapacity;
+    }
+
+    /**
      * Enables hibernation: a workflow that only waits for an external event or a deadline is removed from memory, and
      * restored from the event store when that event arrives or that deadline expires.
      * <p>
@@ -220,7 +240,7 @@ public class WorkflowEngine implements
             // always find them.
             waitIndex.evolve(event);
             // Skip events whose workflowId isn't owned by this engine (expected in multi-module setups).
-            if (!hibernationSupport.deliver(workflowId, event, context)) {
+            if (!deliver(workflowId, event, context)) {
                 logger.debug("Ignoring event [{}] for workflowId [{}] - no matching execution in this engine.",
                              event.type(), workflowId);
                 activateSegmentWhenCaughtUp(segment, currentToken);
@@ -271,9 +291,28 @@ public class WorkflowEngine implements
         }
         for (var workflowId : workflowIds) {
             if (WorkflowSegmentOwnership.ownedBy(segment, workflowId)) {
-                hibernationSupport.deliver(workflowId, event, context);
+                deliver(workflowId, event, context);
             }
         }
+    }
+
+    /**
+     * Delivers the event to the given workflow. When that workflow has no remaining capacity afterwards, the unit of
+     * work stays open until it has some again, so the event processor hands its segment no further events. It waits
+     * before the processor stores its position, so no lock on that position is held meanwhile.
+     */
+    private boolean deliver(String workflowId, EventMessage event, ProcessingContext context) {
+        boolean delivered = hibernationSupport.deliver(workflowId, event, context);
+        workflowExecutionRepository.findById(workflowId)
+                                   .map(execution -> execution.awaitRemainingCapacity(taskQueueCapacity))
+                                   .filter(remainingCapacity -> !remainingCapacity.isDone())
+                                   .ifPresent(remainingCapacity -> context.onPostInvocation(
+                                           // Copied, as orTimeout completes the future it is invoked on.
+                                           ignored -> remainingCapacity.copy()
+                                                                       .orTimeout(capacityTimeout.toMillis(),
+                                                                                  TimeUnit.MILLISECONDS)
+                                   ));
+        return delivered;
     }
 
     private Set<String> checkAndCreateNewInstance(EventMessage eventMessage,

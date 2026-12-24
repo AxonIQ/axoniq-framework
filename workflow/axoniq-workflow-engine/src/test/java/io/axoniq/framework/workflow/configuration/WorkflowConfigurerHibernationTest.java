@@ -39,6 +39,7 @@ import io.axoniq.framework.workflow.runtime.util.MetadataUtils;
 import org.axonframework.common.configuration.AxonConfiguration;
 import org.axonframework.common.configuration.Configuration;
 import org.axonframework.common.infra.ComponentDescriptor;
+import org.axonframework.conversion.ConversionException;
 import org.axonframework.eventsourcing.eventstore.AppendCondition;
 import org.axonframework.eventsourcing.eventstore.EventStorageEngine;
 import org.axonframework.eventsourcing.eventstore.EventStore;
@@ -64,6 +65,7 @@ import org.axonframework.modelling.repository.Repository;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.*;
 
+import java.lang.reflect.Type;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -253,7 +255,7 @@ class WorkflowConfigurerHibernationTest {
         }
 
         @Test
-        void getsItsQueuedEventsAfterAWakeFailedToHandThemOver() throws InterruptedException {
+        void isCancelledByACancellationHandedOverBehindAFullQueueOfEvents() throws InterruptedException {
             // given: a hibernated workflow that waits for its order to be paid, with as many payments queued as its
             // queue holds, and the load of the wake of the first payment held
             var configuration = start(true);
@@ -269,49 +271,37 @@ class WorkflowConfigurerHibernationTest {
                      ));
             assertThat(storageEngine.awaitHeldSourcing()).isTrue();
 
-            // when: a cancellation wakes the workflow, and its request finds no room behind the queued payments
+            // when: a cancellation wakes the workflow, and its request is handed over behind the queued payments
+            var cancellation = cancellationService(configuration).requestWorkflowCancellation(workflowId, null)
+                                                                 .orTimeout(10, TimeUnit.SECONDS);
+
+            // then: a request always finds room behind the queued events, so the cancellation is not lost
+            assertThatCode(cancellation::join).doesNotThrowAnyException();
+            storageEngine.releaseHeldSourcing();
+            awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.CANCELLED);
+        }
+
+        @Test
+        void getsItsQueuedEventsAfterAWakeFailedToHandThemOver() throws InterruptedException {
+            // given: a hibernated workflow that waits for its order to be paid, with a queued payment that cannot be
+            // read for now, and the load of the wake of that payment held
+            var configuration = start(true);
+            var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
+            awaitHibernated(configuration, workflowId);
+            storageEngine.holdSourcingOf(workflowId);
+            var payment = new TemporarilyUnreadableEvent(new MessageType("paid"), Map.of("orderId", "order-1"));
+            WorkflowEngineHibernationAccess.deliver(engine(configuration), workflowId, payment);
+            assertThat(storageEngine.awaitHeldSourcing()).isTrue();
+
+            // when: a cancellation wakes the workflow, and the payment cannot be handed over
             var cancellation = cancellationService(configuration).requestWorkflowCancellation(workflowId, null)
                                                                  .orTimeout(10, TimeUnit.SECONDS);
 
             // then: the cancellation fails, and the next wake starts the workflow, which gets its payment
             assertThatThrownBy(cancellation::join)
                     .hasMessageContaining("could not be woken from hibernation")
-                    .hasRootCauseMessage("Too many tasks to perform workflow instance");
-            storageEngine.releaseHeldSourcing();
-            awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED);
-        }
-
-        @Test
-        void failsACancellationAskedAgainBeforeTheRetryOfAFailedHandOver() throws InterruptedException {
-            // given: a hibernated workflow with as many payments queued as its queue holds, the load of the wake of the
-            // first payment held, and a cancellation whose wake failed to hand its request over
-            var configuration = start(true);
-            var engine = engine(configuration);
-            var manager = find(configuration, WorkflowManager.class).orElseThrow();
-            var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
-            awaitHibernated(configuration, workflowId);
-            storageEngine.holdSourcingOf(workflowId);
-            IntStream.range(0, WorkflowEngineHibernationAccess.maxQueuedEvents())
-                     .forEach(i -> WorkflowEngineHibernationAccess.deliver(
-                             engine,
-                             workflowId,
-                             new GenericEventMessage(new MessageType("paid"), Map.of("orderId", "order-1"))
-                     ));
-            assertThat(storageEngine.awaitHeldSourcing()).isTrue();
-            assertThatThrownBy(() -> manager.findOne(WorkflowStateQuery.byWorkflowId(workflowId))
-                                            .requestWorkflowCancellation(null)
-                                            .orTimeout(10, TimeUnit.SECONDS)
-                                            .join())
-                    .hasMessageContaining("could not be woken from hibernation");
-
-            // when: the cancellation is asked again while the workflow is still hibernated
-            var again = manager.findOne(WorkflowStateQuery.byWorkflowId(workflowId))
-                               .requestWorkflowCancellation(null)
-                               .orTimeout(10, TimeUnit.SECONDS);
-
-            // then: it fails as well, instead of reporting a cancellation that never happened
-            assertThat(WorkflowEngineHibernationAccess.isHibernated(engine, workflowId)).isTrue();
-            assertThatThrownBy(again::join).hasMessageContaining("could not be woken from hibernation");
+                    .hasRootCauseMessage("The payload cannot be read.");
+            payment.readable.set(true);
             storageEngine.releaseHeldSourcing();
             awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED);
         }
@@ -1383,6 +1373,26 @@ class WorkflowConfigurerHibernationTest {
                            ProcessingContext processingContext,
                            WorkflowConfiguration<?> workflowConfiguration) {
             super(workflowId, payload, processingContext, workflowConfiguration);
+        }
+    }
+
+    /**
+     * An event whose payload cannot be read until it is marked readable.
+     */
+    private static class TemporarilyUnreadableEvent extends GenericEventMessage {
+
+        private final AtomicBoolean readable = new AtomicBoolean();
+
+        private TemporarilyUnreadableEvent(MessageType type, Object payload) {
+            super(type, payload);
+        }
+
+        @Override
+        public <T> @Nullable T payloadAs(Class<T> type) {
+            if (!readable.get()) {
+                throw new ConversionException("The payload cannot be read.");
+            }
+            return super.payloadAs(type);
         }
     }
 }
