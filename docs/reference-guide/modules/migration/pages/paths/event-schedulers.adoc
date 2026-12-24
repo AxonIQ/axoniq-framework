@@ -176,16 +176,17 @@ Scheduled events fire in the Axon Framework 4 format, so an Axon Framework 5 nod
 That's also true for the events an Axon Framework 5 node schedules, which lets Axon Framework 4 nodes read them during a rolling upgrade.
 It does mean that a scheduled `EventMessage` loses its type and fires under the class name of its payload too.
 
-This matters when that class name differs from the name your handlers subscribe to.
+Sagas receive these events, because a saga subscribes to the class name of a payload class too.
+Event handlers only subscribe to the Axon Framework 5 name, so for them it matters when that name differs from the class name.
 Nested payload classes are the common case, because Axon Framework 5 names them differently than Axon Framework 4 did.
 Axon Framework 4 used the class name, so a `PaymentDue` class nested in `Order` was `com.example.Order$PaymentDue`.
 Axon Framework 5 names it by its package and simple name, `com.example.PaymentDue`, so its handlers subscribe to that name.
 A payload class with an `@Event` name runs into the same mismatch.
-Event handlers and sagas then skip the event without any error.
+Event handlers then skip the event without any error.
 
 Use xref:message-transformation:index.adoc[event transformation] to give these events their Axon Framework 5 name.
-For event handlers, you can instead give a nested payload class its Axon Framework 4 name, leaving out the package because the namespace adds it: `@Event(name = "Order$PaymentDue")`.
-Sagas ignore `@Event` names, so for them event transformation is the only option at the moment.
+You can instead give a nested payload class its Axon Framework 4 name, leaving out the package because the namespace adds it: `@Event(name = "Order$PaymentDue")`.
+Sagas receive the events in both cases.
 
 Metadata arrives as text.
 On Axon Framework 5 nodes, the text, number and boolean metadata values of events Axon Framework 4 scheduled arrive as `String` values, and other values, such as maps, lists, `UUID` or `Instant` values, arrive as the text of their serialized form.

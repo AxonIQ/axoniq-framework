@@ -502,7 +502,7 @@ class AxonServerEventSchedulerIT {
         }
 
         @Test
-        void sagaMissesTheEventOfANestedPayloadClass() {
+        void sagaReceivesTheEventOfANestedPayloadClass() {
             // given a Saga that starts on a nested payload class
             AxonFramework5Reader reader = new AxonFramework5Reader(Flavor.JACKSON);
             InMemorySagaStore sagaStore = new InMemorySagaStore();
@@ -519,14 +519,13 @@ class AxonServerEventSchedulerIT {
             // when
             axonFramework5Scheduler(Flavor.JACKSON).schedule(trigger(), PAYLOAD);
 
-            // then the Saga subscribes by package and simple name, whatever @Event name the class has
+            // then the Saga subscribes by the class name the event carries, next to the package and simple name
             EventMessage fired = reader.awaitEventOfType(new MessageType(CompatPayload.class.getName(), "0.0.0"));
-            assertThat(sagaManager.supports(fired.type().qualifiedName())).isFalse();
+            assertThat(sagaManager.supports(fired.type().qualifiedName())).isTrue();
             assertThat(sagaManager.supports(new QualifiedName(CompatPayload.class))).isTrue();
-            // and handing it the event regardless starts no Saga
             handle(sagaManager, fired);
             assertThat(sagaStore.findSagas(ReminderSaga.class, new AssociationValue("text", PAYLOAD.getText())))
-                    .isEmpty();
+                    .hasSize(1);
         }
 
         private AnnotatedEventHandlingComponent<EventRecorder> eventHandlingComponent(EventRecorder recorder) {
