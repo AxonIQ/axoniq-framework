@@ -87,6 +87,13 @@ public class WorkflowProperties {
      * Defaults to {@code 0}, which requests a checkpoint after every event.
      */
     private long checkpointInterval = 0L;
+
+    /**
+     * The number of tasks that may wait for one workflow before its next events have to wait.
+     * <p>
+     * Defaults to {@code 1000}.
+     */
+    private int taskQueueCapacity = 1000;
     private final HistoryProcessorProperties history = new HistoryProcessorProperties();
     private final SnapshotProperties snapshots = new SnapshotProperties();
 
@@ -223,6 +230,28 @@ public class WorkflowProperties {
      */
     public void setCheckpointInterval(long checkpointInterval) {
         this.checkpointInterval = checkpointInterval;
+    }
+
+    /**
+     * Returns the number of tasks that may wait for one workflow before its next events have to wait.
+     * <p>
+     * Defaults to {@code 1000}.
+     *
+     * @return the number of tasks that may wait for one workflow
+     */
+    public int getTaskQueueCapacity() {
+        return taskQueueCapacity;
+    }
+
+    /**
+     * Sets the number of tasks that may wait for one workflow before its next events have to wait.
+     * <p>
+     * Defaults to {@code 1000}.
+     *
+     * @param taskQueueCapacity the number of tasks that may wait for one workflow, at least {@code 1}
+     */
+    public void setTaskQueueCapacity(int taskQueueCapacity) {
+        this.taskQueueCapacity = taskQueueCapacity;
     }
 
     /**
