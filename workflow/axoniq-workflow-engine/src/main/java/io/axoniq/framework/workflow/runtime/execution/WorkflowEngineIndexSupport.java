@@ -76,6 +76,7 @@ final class WorkflowEngineIndexSupport {
     static final Duration POSITION_INTERVAL = Duration.ofSeconds(10);
 
     private final WorkflowIndex index;
+    private final EventSourcedWorkflowIndex eventSourced;
     private final String module;
     private final UnitOfWorkFactory unitOfWorkFactory;
     private final Predicate<String> runsHere;
@@ -85,16 +86,19 @@ final class WorkflowEngineIndexSupport {
      * Creates the index support of an engine.
      *
      * @param index             the index to keep current and to claim from
+     * @param eventSourced      the index to read from while the rows of the other index cannot answer
      * @param module            the name of the workflow module, which keeps its rows apart from those of other modules
      * @param unitOfWorkFactory creates the unit of work the tail of a claim is read in
      * @param runsHere          whether the engine holds a workflow that may still hibernate: in memory and not
      *                          terminal, or hibernated
      */
     WorkflowEngineIndexSupport(WorkflowIndex index,
+                               EventSourcedWorkflowIndex eventSourced,
                                String module,
                                UnitOfWorkFactory unitOfWorkFactory,
                                Predicate<String> runsHere) {
         this.index = Objects.requireNonNull(index, "The WorkflowIndex must not be null.");
+        this.eventSourced = Objects.requireNonNull(eventSourced, "The EventSourcedWorkflowIndex must not be null.");
         this.module = Objects.requireNonNull(module, "The module name must not be null.");
         this.unitOfWorkFactory = Objects.requireNonNull(unitOfWorkFactory, "The UnitOfWorkFactory must not be null.");
         this.runsHere = Objects.requireNonNull(runsHere, "The runs here predicate must not be null.");
@@ -108,7 +112,7 @@ final class WorkflowEngineIndexSupport {
      * @param event   an event that carries a workflow id and that the segment owns
      */
     void record(@Nullable Segment segment, @Nullable TrackingToken token, EventMessage event) {
-        if (segment == null) {
+        if (segment == null || index.isEventSourced()) {
             return;
         }
         var changes = changesOf(event);
@@ -148,7 +152,7 @@ final class WorkflowEngineIndexSupport {
      * @param workflowId the identifier of the workflow
      */
     void ended(@Nullable Segment segment, String workflowId) {
-        if (segment != null) {
+        if (segment != null && !index.isEventSourced()) {
             pendingOf(segment).note(null, List.of(new WorkflowEnded(workflowId)));
         }
     }
@@ -189,7 +193,7 @@ final class WorkflowEngineIndexSupport {
     }
 
     private void noteWakesAt(@Nullable Segment segment, String workflowId, Optional<Instant> wakesAt) {
-        if (segment != null) {
+        if (segment != null && !index.isEventSourced()) {
             pendingOf(segment).noteWakesAt(workflowId, wakesAt);
         }
     }
@@ -260,6 +264,36 @@ final class WorkflowEngineIndexSupport {
     }
 
     /**
+     * Answers the claim of the given segment from the stored rows when they can, and from the event store otherwise.
+     *
+     * @param segment         the claimed segment
+     * @param claimedFrom     the stored token the segment resumes from, or {@code null} when it has consumed nothing
+     * @param sourcingContext the context of the claim
+     * @return a future with what the claim restores
+     */
+    CompletableFuture<ClaimedRows> claim(Segment segment,
+                                         @Nullable TrackingToken claimedFrom,
+                                         ProcessingContext sourcingContext) {
+        return claimStoredRows(segment, claimedFrom, sourcingContext).thenCompose(
+                stored -> stored.map(CompletableFuture::completedFuture).orElseGet(
+                        () -> eventSourced.loadRunningWorkflows(sourcingContext).thenApply(
+                                running -> new ClaimedRows(running, null, new HibernatedWorkflows(Map.of()))
+                        )
+                )
+        );
+    }
+
+    /**
+     * Sources the open waits of every segment, for a claim whose {@link ClaimedRows} hold none.
+     *
+     * @param sourcingContext the context of the claim
+     * @return a future with the open waits, to pass to {@link #sourced(Segment, Collection, Collection)}
+     */
+    CompletableFuture<Collection<WaitAssociation>> loadWaitAssociations(ProcessingContext sourcingContext) {
+        return eventSourced.loadWaitAssociations(sourcingContext);
+    }
+
+    /**
      * Answers the claim of the given segment from its rows and the tail. A workflow counts as hibernated when its row
      * carries a wake time and the tail holds none of its events: a workflow that progressed closed a wait or ended.
      *
@@ -269,9 +303,12 @@ final class WorkflowEngineIndexSupport {
      * @return a future with the rows of the claim, or empty when the rows cannot answer it and the claim must source,
      * see {@link #sourced(Segment, Collection, Collection)}
      */
-    CompletableFuture<Optional<ClaimedRows>> claim(Segment segment,
-                                                   @Nullable TrackingToken claimedFrom,
-                                                   ProcessingContext sourcingContext) {
+    CompletableFuture<Optional<ClaimedRows>> claimStoredRows(Segment segment,
+                                                             @Nullable TrackingToken claimedFrom,
+                                                             ProcessingContext sourcingContext) {
+        if (index.isEventSourced()) {
+            return CompletableFuture.completedFuture(Optional.empty());
+        }
         // Changes noted while this node held the segment before are covered by the rows and the tail read now.
         pending.remove(segment.getSegmentId());
         return index.load(module, segment, null).thenCompose(loaded -> {
@@ -307,15 +344,26 @@ final class WorkflowEngineIndexSupport {
 
     /**
      * Returns which of the given workflows run, the way a claim of every segment at once finds them: from their rows,
-     * and the lifecycle events after the lowest token position of the module.
+     * and the lifecycle events after the lowest token position of the module. Sources them from the event store when
+     * no rows are stored, the module is not initialized, a segment has no position, or the rows cannot be read.
      *
      * @param workflowIds the identifiers of the workflows to check
      * @param context     the context whose resources the events are read with
-     * @return a future with the running workflows, or empty when the module is not initialized, a segment has no
-     * position, or the rows cannot be read, so the caller sources the {@link RunningWorkflows} instead
+     * @return a future with the running workflows
      */
-    CompletableFuture<Optional<Set<String>>> running(Collection<String> workflowIds, ProcessingContext context) {
-        var eventStore = eventStoreOf(context);
+    CompletableFuture<Set<String>> running(Collection<String> workflowIds, ProcessingContext context) {
+        return runningInStoredRows(workflowIds, context).thenCompose(
+                stored -> stored.map(CompletableFuture::completedFuture).orElseGet(
+                        () -> eventSourced.loadWorkflows(module, workflowIds, context).thenApply(
+                                rows -> rows.map(WorkflowIndexRows::runningWorkflowIds).orElse(Set.of())
+                        )
+                )
+        );
+    }
+
+    private CompletableFuture<Optional<Set<String>>> runningInStoredRows(Collection<String> workflowIds,
+                                                                         ProcessingContext context) {
+        var eventStore = index.isEventSourced() ? null : eventStoreOf(context);
         if (eventStore == null) {
             return CompletableFuture.completedFuture(Optional.empty());
         }
@@ -392,7 +440,8 @@ final class WorkflowEngineIndexSupport {
 
     /**
      * Notes the running workflows and open waits a claim sourced as the rows of the segment, replacing all others.
-     * When the claim found the module not initialized, also initializes the index with them.
+     * When the claim found the module not initialized, also initializes the index with them. Does nothing for an index
+     * that stores no rows.
      *
      * @param segment            the claimed segment
      * @param runningWorkflowIds the identifiers of the sourced running workflows, of any segment
@@ -402,6 +451,9 @@ final class WorkflowEngineIndexSupport {
     CompletableFuture<Void> sourced(Segment segment,
                                     Collection<String> runningWorkflowIds,
                                     Collection<WaitAssociation> waits) {
+        if (index.isEventSourced()) {
+            return CompletableFuture.completedFuture(null);
+        }
         var pendingChanges = pendingOf(segment);
         var changes = new ArrayList<WorkflowIndexChange>();
         var running = new HashSet<String>();
@@ -467,14 +519,15 @@ final class WorkflowEngineIndexSupport {
     }
 
     /**
-     * What a claim of a segment uses instead of sourcing.
+     * What a claim of a segment restores.
      *
-     * @param runningWorkflowIds the identifiers of the running workflows of the segment
-     * @param waits              the open waits of the segment
+     * @param runningWorkflowIds the identifiers of running workflows, at least those of the segment
+     * @param waits              the open waits of the segment, or {@code null} when the claim still has to source them,
+     *                           see {@link #loadWaitAssociations(ProcessingContext)}
      * @param hibernated         the workflows of the segment to keep out of memory
      */
     record ClaimedRows(Set<String> runningWorkflowIds,
-                       List<WaitAssociation> waits,
+                       @Nullable List<WaitAssociation> waits,
                        HibernatedWorkflows hibernated) {
 
     }

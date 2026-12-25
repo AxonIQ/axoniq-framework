@@ -32,8 +32,9 @@ import java.util.function.Function;
  * token past that event, so the rows hold every change up to any stored token. Rows ahead of the token are harmless,
  * as applying the events after the token again gives the same rows. This holds only while every node that processes a
  * workflow module keeps the same index, and only the engine decides when the processor stores a token. So a module
- * with an index refuses to start when its processor has ordinary event handling components, stores its tokens in
- * another way, or keeps them in memory while the index survives a restart.
+ * with an index that is not {@link #isEventSourced() event sourced} refuses to start when its processor has ordinary
+ * event handling components, stores its tokens in another way, or keeps them in memory while the index survives a
+ * restart.
  * <p>
  * The index must be in the database of the token store. The rows then join the transaction of the token, so the owner
  * check of the token also guards the rows: a node that lost its segment stores neither.
@@ -54,7 +55,8 @@ import java.util.function.Function;
  * take effect as a whole or not at all. Storing a change twice has the same outcome as storing it once. An
  * initialization never removes a row, as another claim may already have stored a later change.
  * <p>
- * One optional index serves every workflow module. Register it once; each module hands it to its engine:
+ * One index serves every workflow module, by default the {@link EventSourcedWorkflowIndex}. Register another one once;
+ * each module hands it to its engine:
  * <pre>{@code
  * WorkflowConfigurer.create()
  *                   .registerWorkflowIndex(config -> new JpaWorkflowIndex(
@@ -70,6 +72,19 @@ import java.util.function.Function;
  */
 @Internal
 public interface WorkflowIndex {
+
+    /**
+     * Indicates whether this index reads the event store every time, instead of storing its rows. The engine writes the
+     * row changes of an index that stores them with the tokens of the event processor, so a workflow module is then
+     * stricter about that processor, see the class description.
+     * <p>
+     * By default, an index stores its rows.
+     *
+     * @return {@code true} when this index reads the event store every time, {@code false} when it stores its rows
+     */
+    default boolean isEventSourced() {
+        return false;
+    }
 
     /**
      * Loads the rows the given segment owns in the given module, or nothing when the module is not initialized.
@@ -163,8 +178,8 @@ public interface WorkflowIndex {
             if (!failures.isEmpty()) {
                 var exception = new AxonConfigurationException(
                         "The workflow index cannot read its tables " + unreadable + ". Create them before the "
-                                + "application starts, or turn the workflow index off, in Spring Boot with "
-                                + "axon.workflow.index.enabled=false.",
+                                + "application starts, or go back to the default index, in Spring Boot by removing "
+                                + "axon.workflow.index.store.",
                         failures.getFirst()
                 );
                 failures.stream().skip(1).forEach(exception::addSuppressed);

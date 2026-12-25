@@ -129,18 +129,30 @@ public class WorkflowConfigurer implements ApplicationConfigurer {
         var snapshots = requireNonNull(snapshotConfiguration, "The snapshot configuration function must not be null.")
                 .apply(new WorkflowSnapshotConfiguration());
         if (snapshots.enabled()) {
-            delegate.componentRegistry(cr -> cr.registerComponent(
-                    SnapshotPolicy.class,
-                    WorkflowConfigurationDefaults.WORKFLOW_STATE_SNAPSHOT_POLICY,
-                    c -> snapshots.workflowState()
-            ));
+            delegate.componentRegistry(cr -> cr
+                    .registerComponent(
+                            SnapshotPolicy.class,
+                            WorkflowConfigurationDefaults.RUNNING_WORKFLOWS_SNAPSHOT_POLICY,
+                            c -> snapshots.runningWorkflows()
+                    )
+                    .registerComponent(
+                            SnapshotPolicy.class,
+                            WorkflowConfigurationDefaults.WORKFLOW_STATE_SNAPSHOT_POLICY,
+                            c -> snapshots.workflowState()
+                    )
+                    .registerComponent(
+                            SnapshotPolicy.class,
+                            WorkflowConfigurationDefaults.WAIT_ASSOCIATIONS_SNAPSHOT_POLICY,
+                            c -> snapshots.waitAssociations()
+                    ));
         }
         return this;
     }
 
     /**
-     * Registers the {@link WorkflowIndex} all workflow modules share, so a segment claim reads only its own rows.
-     * Without an index, which is the default, a claim sources all running workflows from the event store.
+     * Registers the {@link WorkflowIndex} all workflow modules share, so a segment claim reads only its own rows. It
+     * replaces the default, an {@link io.axoniq.framework.workflow.runtime.execution.EventSourcedWorkflowIndex}, which
+     * sources all running workflows and open waits from the event store on every claim.
      * <p>
      * Example usage:
      * <pre>{@code

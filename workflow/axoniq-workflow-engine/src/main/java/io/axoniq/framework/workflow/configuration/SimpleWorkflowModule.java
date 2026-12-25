@@ -62,7 +62,6 @@ import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.function.Function;
 
@@ -315,14 +314,14 @@ class SimpleWorkflowModule<C extends WorkflowContext>
                                           c.getComponent(WorkflowExecutionRepository.class, executionRepositoryName()),
                                           c.getComponent(WorkflowCancellationService.class, cancellationServiceName()),
                                           c.getComponent(WorkflowStore.class),
+                                          c.getComponent(WorkflowIndex.class),
+                                          name,
                                           c.getComponent(UnitOfWorkFactory.class)
                                   ))
                                   .onStart(Phase.LOCAL_MESSAGE_HANDLER_REGISTRATIONS, (c, engine) -> {
                                       engine.setCheckpointingSupport(
                                               c.getComponent(WorkflowEngineCheckpointingSupport.class)
                                       );
-                                      c.getOptionalComponent(WorkflowIndex.class)
-                                       .ifPresent(index -> engine.enableIndex(index, name));
                                       var hibernationConfiguration = hibernation;
                                       if (hibernationConfiguration != null) {
                                           engine.enableHibernation(
@@ -353,24 +352,21 @@ class SimpleWorkflowModule<C extends WorkflowContext>
 
     private ComponentDefinition<WorkflowManager> workflowManager() {
         return ComponentDefinition.ofTypeAndName(WorkflowManager.class, managerName())
-                                  .withBuilder(c -> withIndex(c, new SimpleWorkflowManager(
+                                  .withBuilder(c -> new SimpleWorkflowManager(
                                           c.getComponent(
                                                   MutableWorkflowHistoryRepository.class, historyRepositoryName()
                                           ),
                                           c.getComponent(WorkflowExecutionRepository.class, executionRepositoryName()),
                                           c.getComponent(WorkflowCancellationService.class, cancellationServiceName()),
                                           c.getComponent(WorkflowStore.class),
+                                          c.getComponent(WorkflowIndex.class),
+                                          name,
                                           c.getComponent(UnitOfWorkFactory.class),
                                           c.getComponent(
                                                   ExecutorService.class,
                                                   WorkflowConfigurationDefaults.WORKFLOW_ENGINE_EXECUTOR
                                           )
-                                  )));
-    }
-
-    private SimpleWorkflowManager withIndex(Configuration config, SimpleWorkflowManager manager) {
-        config.getOptionalComponent(WorkflowIndex.class).ifPresent(index -> manager.enableIndex(index, name));
-        return manager;
+                                  ));
     }
 
     private String managerName() {
@@ -429,7 +425,8 @@ class SimpleWorkflowModule<C extends WorkflowContext>
             PooledStreamingEventProcessorConfiguration psepConfig
     ) {
         defaultProcessorConfig(config, psepConfig);
-        if (config.getOptionalComponent(WorkflowIndex.class).isPresent()) {
+        var index = config.getComponent(WorkflowIndex.class);
+        if (!index.isEventSourced()) {
             // The engine writes the rows of the index while the processor stores a token. A position that is not
             // stored checks no owner, so the claim of the segment is checked instead.
             psepConfig.progressStrategyFactoryBuilder(CheckpointingProgressStrategyFactory.detecting(
@@ -449,8 +446,7 @@ class SimpleWorkflowModule<C extends WorkflowContext>
                                       .addSegmentChangeListener(config.getComponent(
                                               WorkflowSegmentChangeListener.class, segmentChangeListenerName()
                                       ));
-        var index = config.getOptionalComponent(WorkflowIndex.class).orElse(null);
-        if (index == null) {
+        if (index.isEventSourced()) {
             return processorConfig;
         }
         requireDurableTokenStore(index, processorConfig.tokenStore());
@@ -478,8 +474,9 @@ class SimpleWorkflowModule<C extends WorkflowContext>
         if (tokenStore != null && tokenStore.getClass().getName().startsWith(MONGO_TOKEN_STORE)) {
             throw new AxonConfigurationException(
                     "The event processor of workflow module " + name + " keeps its tokens in a MongoTokenStore, "
-                            + "which the workflow index does not support. Run without a workflow index: set "
-                            + "axon.workflow.index.enabled=false in a Spring Boot application, or do not register one."
+                            + "which a workflow index that stores its rows does not support. Use the default "
+                            + "workflow index: remove axon.workflow.index.store in a Spring Boot application, or do "
+                            + "not register an index."
             );
         }
         if (!(index instanceof InMemoryWorkflowIndex) && tokenStore instanceof InMemoryTokenStore) {
@@ -505,17 +502,18 @@ class SimpleWorkflowModule<C extends WorkflowContext>
     }
 
     /**
-     * Returns the given progress strategy, unless the processor would store tokens on its own. With a workflow index,
-     * the engine stores the row changes before the processor stores a token past them. A processor with ordinary event
-     * handling components stores a token at the end of every batch instead, and one with another progress strategy may
-     * store tokens past changes that are not stored yet. Either way, a later claim could miss running workflows.
+     * Returns the given progress strategy, unless the processor would store tokens on its own. With an index that
+     * stores its rows, the engine stores the row changes before the processor stores a token past them. A processor
+     * with ordinary event handling components stores a token at the end of every batch instead, and one with another
+     * progress strategy may store tokens past changes that are not stored yet. Either way, a later claim could miss
+     * running workflows.
      */
     private SegmentProgressStrategyFactory requireFullyDeferred(SegmentProgressStrategyFactory progressStrategy) {
         if (!(progressStrategy instanceof CheckpointingProgressStrategyFactory checkpointing)
                 || !checkpointing.isFullyDeferred()) {
             throw new AxonConfigurationException(
                     "The event processor of workflow module " + name + " must let the workflow engine decide when "
-                            + "to store its tokens, as the engine keeps a workflow index. Remove the event handling "
+                            + "to store its tokens, as the workflow index stores its rows. Remove the event handling "
                             + "components that do not checkpoint on their own from this processor, and do not replace "
                             + "its progress strategy."
             );
@@ -534,9 +532,8 @@ class SimpleWorkflowModule<C extends WorkflowContext>
                                               // tables of the index does not help.
                                               c.getComponent(PooledStreamingEventProcessorConfiguration.class);
                                               WorkflowEngine engine = c.getComponent(WorkflowEngine.class, engineName);
-                                              return c.getOptionalComponent(WorkflowIndex.class)
-                                                      .map(WorkflowIndex::checkTables)
-                                                      .orElseGet(() -> CompletableFuture.completedFuture(null))
+                                              return c.getComponent(WorkflowIndex.class)
+                                                      .checkTables()
                                                       .thenCompose(checked -> c.getComponent(
                                                               StreamableEventSource.class
                                                       ).latestToken(null))

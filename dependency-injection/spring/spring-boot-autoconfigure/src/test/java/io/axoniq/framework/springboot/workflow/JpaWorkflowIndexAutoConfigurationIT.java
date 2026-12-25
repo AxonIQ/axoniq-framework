@@ -12,6 +12,7 @@ import io.axoniq.framework.testcontainer.SharedAxonServerContainer;
 import io.axoniq.framework.workflow.annotation.Workflow;
 import io.axoniq.framework.workflow.dsl.simple.SimpleWorkflowContext;
 import io.axoniq.framework.workflow.index.jpa.JpaWorkflowIndex;
+import io.axoniq.framework.workflow.runtime.execution.EventSourcedWorkflowIndex;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndex;
 import jakarta.persistence.EntityManagerFactory;
 import org.axonframework.common.configuration.AxonConfiguration;
@@ -46,17 +47,17 @@ import static org.awaitility.Awaitility.await;
 
 /**
  * Verifies, on the real autoconfiguration chain with Axon Server as the event store and PostgreSQL for the token store
- * and the workflow index, that a JPA {@link WorkflowIndex} is registered by default, that the workflow engine keeps
- * its rows in it, that a restarted application restores a waiting workflow from those rows, that
- * {@code axon.workflow.index.enabled=false} turns it off, and that a {@code WorkflowIndex} bean of the application
- * replaces it.
+ * and the workflow index, that {@code axon.workflow.index.store=jpa} registers a JPA {@link WorkflowIndex}, that the
+ * workflow engine keeps its rows in it, that a restarted application restores a waiting workflow from those rows, that
+ * the engine reads from the event store without the property, and that a {@code WorkflowIndex} bean of the application
+ * replaces both.
  *
  * @author Stefan Dragisic
  */
 class JpaWorkflowIndexAutoConfigurationIT {
 
     private static final String START_EVENT = "io.axoniq.index.IndexTestStarted";
-    private static final String INDEX_ENABLED = "--axon.workflow.index.enabled=true";
+    private static final String JPA_INDEX = "--axon.workflow.index.store=jpa";
 
     // No @Container: its stop after the class would take the container of the whole build away from other tests.
     private static final AxonServerContainer axonServer = SharedAxonServerContainer.INSTANCE;
@@ -75,11 +76,11 @@ class JpaWorkflowIndexAutoConfigurationIT {
     }
 
     @Nested
-    class WithTheIndexEnabled {
+    class WithTheJpaIndex {
 
         @Test
         void storesTheRowOfAWaitingWorkflowAndRemovesItWhenTheWorkflowCompletes() {
-            try (var context = contextWith(WaitingWorkflowApplication.class, INDEX_ENABLED)) {
+            try (var context = contextWith(WaitingWorkflowApplication.class, JPA_INDEX)) {
                 // given
                 var configuration = context.getBean(AxonConfiguration.class);
                 var workflowId = newOrderId();
@@ -102,12 +103,12 @@ class JpaWorkflowIndexAutoConfigurationIT {
         void restoresAWaitingWorkflowFromItsRowAfterARestart() {
             // given - a workflow that waits for its payment, in an application that stops
             var workflowId = newOrderId();
-            try (var context = contextWith(WaitingWorkflowApplication.class, INDEX_ENABLED)) {
+            try (var context = contextWith(WaitingWorkflowApplication.class, JPA_INDEX)) {
                 publishStart(context.getBean(AxonConfiguration.class), workflowId);
                 awaitIndexed(context, workflowId);
             }
 
-            try (var context = contextWith(WaitingWorkflowApplication.class, INDEX_ENABLED)) {
+            try (var context = contextWith(WaitingWorkflowApplication.class, JPA_INDEX)) {
                 // when - the payment arrives in the restarted application
                 assertThat(indexedWorkflowIds(context)).contains(workflowId);
                 publishPaid(context.getBean(AxonConfiguration.class), workflowId);
@@ -119,7 +120,7 @@ class JpaWorkflowIndexAutoConfigurationIT {
 
         @Test
         void yieldsToAWorkflowIndexBeanOfTheApplication() {
-            try (var context = contextWith(WithOwnWorkflowIndex.class, INDEX_ENABLED)) {
+            try (var context = contextWith(WithOwnWorkflowIndex.class, JPA_INDEX)) {
                 assertThat(context.getBeansOfType(WorkflowIndex.class))
                         .containsOnlyKeys("ownWorkflowIndex");
             }
@@ -132,7 +133,7 @@ class JpaWorkflowIndexAutoConfigurationIT {
         @Test
         void registersNoWorkflowIndex() {
             try (var context = start(WaitingWorkflowApplication.class,
-                                     INDEX_ENABLED,
+                                     JPA_INDEX,
                                      "--axon.workflow.enabled=false")) {
                 assertThat(context.getBeansOfType(WorkflowIndex.class)).isEmpty();
             }
@@ -143,20 +144,9 @@ class JpaWorkflowIndexAutoConfigurationIT {
     class WithoutTheProperty {
 
         @Test
-        void registersAJpaWorkflowIndex() {
+        void readsFromTheEventStore() {
             try (var context = contextWith(WaitingWorkflowApplication.class)) {
-                assertThat(context.getBean(WorkflowIndex.class)).isInstanceOf(JpaWorkflowIndex.class);
-            }
-        }
-    }
-
-    @Nested
-    class WithThePropertyOff {
-
-        @Test
-        void registersNoWorkflowIndex() {
-            try (var context = contextWith(WaitingWorkflowApplication.class, "--axon.workflow.index.enabled=false")) {
-                assertThat(context.getBeansOfType(WorkflowIndex.class)).isEmpty();
+                assertThat(context.getBean(WorkflowIndex.class)).isInstanceOf(EventSourcedWorkflowIndex.class);
             }
         }
     }

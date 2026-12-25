@@ -82,6 +82,7 @@ public class WorkflowEngine implements
     private final UnitOfWorkFactory unitOfWorkFactory;
     private final WorkflowEngineCatchUpSupport catchUpSupport = new WorkflowEngineCatchUpSupport();
     private final WorkflowEngineSequencingPolicy segmentedRouting;
+    private final WorkflowEngineIndexSupport index;
     private final UnsafeCheckpointWorkIndex checkpointWorkIndex = new UnsafeCheckpointWorkIndex();
     // Package-private so a test can check whether a segment loaded its open waits.
     final WaitAssociationIndex waitIndex;
@@ -90,7 +91,6 @@ public class WorkflowEngine implements
     private WorkflowEngineCheckpointingSupport checkpointingSupport;
     // Package-private so a test can run an idle scan instead of waiting for the interval.
     WorkflowEngineHibernation hibernationSupport;
-    private @Nullable WorkflowEngineIndexSupport index;
 
     /**
      * Creates a new workflow engine. Be sure to follow-up construction of a {@code WorkflowEngine} with an invocation
@@ -106,6 +106,9 @@ public class WorkflowEngine implements
      * @param workflowCancellationService   workflow cancellation service
      * @param workflowStore                 dedicated store for workflow information, like {@link RunningWorkflows} and
      *                                      {@link WorkflowState}
+     * @param workflowIndex                 the index a segment claim reads its running workflows and open waits from
+     * @param name                          the name of the workflow module, which keeps its rows in the index apart
+     *                                      from those of other modules
      * @param unitOfWorkFactory             a unit of work factory dedicated to construct a unit of work during
      *                                      {@link #start(TrackingToken, boolean)} of this engine
      */
@@ -115,6 +118,8 @@ public class WorkflowEngine implements
             WorkflowExecutionRepository workflowExecutionRepository,
             WorkflowCancellationService workflowCancellationService,
             WorkflowStore workflowStore,
+            WorkflowIndex workflowIndex,
+            String name,
             UnitOfWorkFactory unitOfWorkFactory
     ) {
         this.workflowConfigurationRegistry = requireNonNull(
@@ -129,6 +134,11 @@ public class WorkflowEngine implements
         this.workflowStore = requireNonNull(workflowStore, "The WorkflowStore must not be null.");
         this.unitOfWorkFactory = requireNonNull(unitOfWorkFactory, "The UnitOfWorkFactory must not be null.");
         this.waitIndex = new WaitAssociationIndex(this::tracksWaitsOf);
+        this.index = new WorkflowEngineIndexSupport(workflowIndex,
+                                                    new EventSourcedWorkflowIndex(workflowStore),
+                                                    name,
+                                                    unitOfWorkFactory,
+                                                    this::tracksWaitsOf);
         this.hibernationSupport = WorkflowEngineHibernation.disabled(workflowExecutionRepository);
         this.segmentedRouting = new WorkflowEngineSequencingPolicy();
         EntitlementManager.INSTANCE.registerAddon(WorkflowAxoniqAddon.class);
@@ -159,8 +169,9 @@ public class WorkflowEngine implements
      * <p>
      * The component is set outside the
      * {@link #WorkflowEngine(WorkflowConfigurationRegistry, WorkflowExecutionRepository, WorkflowCancellationService,
-     * WorkflowStore, UnitOfWorkFactory)}, because they require <b>this</b> {@code WorkflowEngine} itself to function.
-     * Hence, a cyclic dependency would exist upon start-up if completion otherwise.
+     * WorkflowStore, WorkflowIndex, String, UnitOfWorkFactory)}, because they require <b>this</b>
+     * {@code WorkflowEngine} itself to function. Hence, a cyclic dependency would exist upon start-up if completion
+     * otherwise.
      *
      * @param checkpointingSupport provides checkpointing support to this {@code WorkflowEngine}
      */
@@ -195,20 +206,8 @@ public class WorkflowEngine implements
         this.hibernationSupport = new WorkflowEngineHibernationSupport(
                 scheduler, clock, workflowExecutionRepository, workflowCancellationService, checkpointWorkIndex,
                 unitOfWorkFactory, () -> restoreTimeout, this::loadWorkflow, idleScanInterval, awakenRetryInterval,
-                wakeExecutor, () -> index
+                wakeExecutor, index
         );
-    }
-
-    /**
-     * Enables the given {@link WorkflowIndex}, so a claimed segment reads its workflows and waits from the rows of the
-     * index instead of sourcing them. Internal, because the workflow module calls it when an index is configured.
-     *
-     * @param workflowIndex the index to keep current and to claim from
-     * @param name          the name of the workflow module, which keeps its rows apart from those of other modules
-     */
-    @Internal
-    public void enableIndex(WorkflowIndex workflowIndex, String name) {
-        this.index = new WorkflowEngineIndexSupport(workflowIndex, name, unitOfWorkFactory, this::tracksWaitsOf);
     }
 
     @Override
@@ -233,9 +232,7 @@ public class WorkflowEngine implements
                 checkpointingSupport.requestCheckpoint(segment, currentToken);
                 return MessageStream.empty();
             }
-            if (index != null) {
-                index.record(segment, currentToken, event);
-            }
+            index.record(segment, currentToken, event);
             // The owning segment opens and closes the workflow's waits in its own event order, so its later events
             // always find them.
             waitIndex.evolve(event);
@@ -378,10 +375,7 @@ public class WorkflowEngine implements
     public CompletableFuture<Void> onCheckpointStore(Segment segment,
                                                      TrackingToken token,
                                                      ProcessingContext processingContext) {
-        var support = index;
-        return support == null
-                ? CompletableFuture.completedFuture(null)
-                : support.store(segment, token, processingContext);
+        return index.store(segment, token, processingContext);
     }
 
     /**
@@ -507,37 +501,23 @@ public class WorkflowEngine implements
     }
 
     /**
-     * Restores the running workflows of the claimed segment from the rows of the {@link WorkflowIndex} when they can
-     * answer the claim, and from the {@link RunningWorkflows} the {@link WorkflowStore} sources otherwise.
+     * Restores the running workflows of the claimed segment, which it reads from the {@link WorkflowIndex}.
      */
-    private CompletableFuture<ClaimedWorkflows> restoreClaimedWorkflows(Segment segment,
-                                                                       @Nullable TrackingToken claimedFrom,
-                                                                       ProcessingContext sourcingContext,
-                                                                       ProcessingContext executionContext,
-                                                                       SegmentClaim claim) {
-        var support = index;
-        var fromRows = support == null
-                ? CompletableFuture.completedFuture(Optional.<WorkflowEngineIndexSupport.ClaimedRows>empty())
-                : support.claim(segment, claimedFrom, sourcingContext);
-        return fromRows.thenCompose(rows -> {
-            if (support != null && rows.isPresent()) {
-                var claimed = rows.get();
-                return restoreRunningWorkflows(segment,
-                                               claimed.runningWorkflowIds(),
-                                               sourcingContext,
-                                               executionContext,
-                                               adoptsAsHibernated(segment, claimed.hibernated(), claim))
-                        .thenApply(ignored -> new ClaimedWorkflows(claimed.runningWorkflowIds(), claimed.waits()));
-            }
-            return workflowStore.loadRunningWorkflows(sourcingContext).thenCompose(
-                    running -> restoreRunningWorkflows(segment,
-                                                       running.workflowIds(),
-                                                       sourcingContext,
-                                                       executionContext,
-                                                       workflowId -> false)
-                            .thenApply(ignored -> new ClaimedWorkflows(running.workflowIds(), null))
-            );
-        });
+    private CompletableFuture<WorkflowEngineIndexSupport.ClaimedRows> restoreClaimedWorkflows(
+            Segment segment,
+            @Nullable TrackingToken claimedFrom,
+            ProcessingContext sourcingContext,
+            ProcessingContext executionContext,
+            SegmentClaim claim
+    ) {
+        return index.claim(segment, claimedFrom, sourcingContext).thenCompose(
+                claimed -> restoreRunningWorkflows(segment,
+                                                   claimed.runningWorkflowIds(),
+                                                   sourcingContext,
+                                                   executionContext,
+                                                   adoptsAsHibernated(segment, claimed.hibernated(), claim))
+                        .thenApply(ignored -> claimed)
+        );
     }
 
     /**
@@ -545,30 +525,24 @@ public class WorkflowEngine implements
      * the segment unloaded, so it hands each event to every workflow it owns, and the restored workflows still start.
      * The timeout completes the copy the result would arrive on, so a late result never marks the segment loaded.
      * <p>
-     * With a {@link WorkflowIndex}, the sourced workflows and waits become the rows of the segment once the load
+     * With an index that stores its rows, the sourced workflows and waits become the rows of the segment once the load
      * succeeds. When the load fails or times out, the index is neither initialized nor overwritten: the segment stores
      * only the changes of the events it handles, and an uninitialized module initializes on a later claim.
      */
     private CompletableFuture<Void> loadWaitAssociations(Segment segment,
                                                          Collection<String> runningWorkflowIds,
                                                          ProcessingContext sourcingContext) {
-        var support = index;
-        var loaded = workflowStore.loadWaitAssociations(sourcingContext)
-                                  .copy()
-                                  .orTimeout(restoreTimeout.toMillis(), TimeUnit.MILLISECONDS)
-                                  .thenCompose(waitAssociations -> {
-                                      indexWaits(segment, waitAssociations.waitAssociations()
-                                                                          .stream()
-                                                                          .filter(wait -> WorkflowSegmentOwnership.ownedBy(
-                                                                                  segment, wait.workflowId()
-                                                                          ))
-                                                                          .toList());
-                                      return support == null
-                                              ? CompletableFuture.<Void>completedFuture(null)
-                                              : support.sourced(segment,
-                                                                runningWorkflowIds,
-                                                                waitAssociations.waitAssociations());
-                                  });
+        var loaded = index.loadWaitAssociations(sourcingContext)
+                          .copy()
+                          .orTimeout(restoreTimeout.toMillis(), TimeUnit.MILLISECONDS)
+                          .thenCompose(waits -> {
+                              indexWaits(segment,
+                                         waits.stream()
+                                              .filter(wait -> WorkflowSegmentOwnership.ownedBy(segment,
+                                                                                               wait.workflowId()))
+                                              .toList());
+                              return index.sourced(segment, runningWorkflowIds, waits);
+                          });
         return loaded.exceptionally(failure -> {
             logger.warn("Could not load the open waits of segment {} within {}; it hands each event to every "
                                 + "workflow it owns.",
@@ -580,18 +554,6 @@ public class WorkflowEngine implements
     private void indexWaits(Segment segment, List<WaitAssociation> waits) {
         waitIndex.segmentLoaded(segment, waits);
         logger.debug("Loaded {} open wait(s) of segment {}.", waits.size(), segment.getSegmentId());
-    }
-
-    /**
-     * What the claim of a segment restored from.
-     *
-     * @param runningWorkflowIds the identifiers of running workflows, at least those of the segment
-     * @param waits              the open waits of the segment from the rows of the {@link WorkflowIndex}, or
-     *                           {@code null} when the claim sources them
-     */
-    private record ClaimedWorkflows(Collection<String> runningWorkflowIds,
-                                    @Nullable List<WaitAssociation> waits) {
-
     }
 
     /**
@@ -695,9 +657,7 @@ public class WorkflowEngine implements
                                          .filter(id -> WorkflowSegmentOwnership.ownedBy(segment, id))
                                          .filter(adoptsAsHibernated.negate())
                                          .toList();
-        if (index != null) {
-            ownedIds.forEach(workflowId -> index.restored(segment, workflowId));
-        }
+        ownedIds.forEach(workflowId -> index.restored(segment, workflowId));
         if (ownedIds.isEmpty()) {
             logger.debug("No running workflows to rehydrate for segment {}.",
                          segment.getSegmentId());
@@ -880,10 +840,8 @@ public class WorkflowEngine implements
         var terminalExecutions = workflowExecutionRepository.findAll(terminal);
         workflowExecutionRepository.removeAll(terminal);
         terminalExecutions.forEach(execution -> checkpointWorkIndex.unregister(execution.workflowId()));
-        if (index != null) {
-            // A row that outlived its workflow would be restored by every claim.
-            terminalExecutions.forEach(execution -> index.ended(segment, execution.workflowId()));
-        }
+        // A row that outlived its workflow would be restored by every claim.
+        terminalExecutions.forEach(execution -> index.ended(segment, execution.workflowId()));
         var executionsToStart = workflowExecutionRepository.findAll(owned.and(execution -> !execution.isRunning()));
         // From here on, a woken workflow of this segment starts itself, as it is not among the executions started here.
         hibernationSupport.arm(segment);

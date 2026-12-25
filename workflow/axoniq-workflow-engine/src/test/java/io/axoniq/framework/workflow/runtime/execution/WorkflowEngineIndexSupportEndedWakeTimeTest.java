@@ -35,6 +35,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 /**
  * Tests that the {@link WorkflowEngineIndexSupport} never stores a wake time for a workflow whose end it already
@@ -49,8 +50,9 @@ class WorkflowEngineIndexSupportEndedWakeTimeTest {
     private final UnitOfWorkFactory unitOfWorkFactory = new SimpleUnitOfWorkFactory(EmptyApplicationContext.INSTANCE);
     private final RecordingWorkflowIndex index = new RecordingWorkflowIndex();
     // This node still holds a copy of every workflow, which may hibernate.
+    private final EventSourcedWorkflowIndex eventSourced = new EventSourcedWorkflowIndex(mock(WorkflowStore.class));
     private final WorkflowEngineIndexSupport testSubject =
-            new WorkflowEngineIndexSupport(index, MODULE, unitOfWorkFactory, workflowId -> true);
+            new WorkflowEngineIndexSupport(index, eventSourced, MODULE, unitOfWorkFactory, workflowId -> true);
 
     @Test
     void storesNoWakeTimeAfterTheEndOfTheWorkflow() {

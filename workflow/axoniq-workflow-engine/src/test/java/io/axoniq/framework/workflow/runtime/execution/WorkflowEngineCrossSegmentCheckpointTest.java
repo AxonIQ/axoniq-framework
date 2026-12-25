@@ -135,6 +135,8 @@ class WorkflowEngineCrossSegmentCheckpointTest {
                                             repository,
                                             mock(WorkflowCancellationService.class),
                                             mock(WorkflowStore.class),
+                                            new EventSourcedWorkflowIndex(mock(WorkflowStore.class)),
+                                            "orders",
                                             mock(UnitOfWorkFactory.class));
         checkpointingSupport = new WorkflowEngineCheckpointingSupport(workflowEngine, 0L);
         workflowEngine.setCheckpointingSupport(checkpointingSupport);

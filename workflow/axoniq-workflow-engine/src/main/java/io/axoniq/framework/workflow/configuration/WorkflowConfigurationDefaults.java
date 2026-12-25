@@ -13,10 +13,12 @@ import io.axoniq.framework.workflow.runtime.execution.DefaultExecuteStepActionRe
 import io.axoniq.framework.workflow.runtime.execution.DefaultWorkflowScheduler;
 import io.axoniq.framework.workflow.runtime.execution.EventSourcedRunningWorkflows;
 import io.axoniq.framework.workflow.runtime.execution.EventSourcedWaitAssociations;
+import io.axoniq.framework.workflow.runtime.execution.EventSourcedWorkflowIndex;
 import io.axoniq.framework.workflow.runtime.execution.EventSourcedWorkflowState;
 import io.axoniq.framework.workflow.runtime.execution.EventSourcedWorkflowStore;
 import io.axoniq.framework.workflow.runtime.execution.ExecuteStepActionResolver;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowEventTagResolver;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowIndex;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowScheduler;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowStore;
 import io.axoniq.framework.workflow.runtime.execution.payload.PayloadReducerRegistry;
@@ -70,10 +72,10 @@ public class WorkflowConfigurationDefaults implements ConfigurationEnhancer {
     public static final String WORKFLOW_ENGINE_EXECUTOR = "WorkflowEngineExecutor";
     /**
      * Name of the {@link SnapshotPolicy} component of the running-workflow list.
-     *
-     * @deprecated the running-workflow list is no longer snapshotted, so a component under this name is ignored
+     * <p>
+     * The list is snapshotted only when a component is registered under this name. Snapshotting then requires a
+     * {@link org.axonframework.eventsourcing.snapshot.store.SnapshotStore} component.
      */
-    @Deprecated(forRemoval = true, since = "5.5.0")
     public static final String RUNNING_WORKFLOWS_SNAPSHOT_POLICY = "RunningWorkflowsSnapshotPolicy";
     /**
      * Name of the {@link SnapshotPolicy} component of the workflow state.
@@ -82,6 +84,13 @@ public class WorkflowConfigurationDefaults implements ConfigurationEnhancer {
      * Snapshotting then requires a {@link org.axonframework.eventsourcing.snapshot.store.SnapshotStore} component.
      */
     public static final String WORKFLOW_STATE_SNAPSHOT_POLICY = "WorkflowStateSnapshotPolicy";
+    /**
+     * Name of the {@link SnapshotPolicy} component of the open-wait list.
+     * <p>
+     * The list is snapshotted only when a component is registered under this name. Snapshotting then requires a
+     * {@link org.axonframework.eventsourcing.snapshot.store.SnapshotStore} component.
+     */
+    public static final String WAIT_ASSOCIATIONS_SNAPSHOT_POLICY = "WaitAssociationsSnapshotPolicy";
     /**
      * Order for this enhancer.
      * <p>
@@ -134,6 +143,7 @@ public class WorkflowConfigurationDefaults implements ConfigurationEnhancer {
         registerWaitAssociationsModule(componentRegistry);
         registerWorkflowEngineExecutor(componentRegistry);
         registerWorkflowStore(componentRegistry);
+        registerWorkflowIndex(componentRegistry);
     }
 
     private void registerPayloadReducerRegistry(ComponentRegistry componentRegistry) {
@@ -192,7 +202,11 @@ public class WorkflowConfigurationDefaults implements ConfigurationEnhancer {
                 }).build())
                 .entityFactory(c -> (identifier, firstEvent, context) -> new EventSourcedRunningWorkflows())
                 .criteriaResolver(c -> (identifier, context) -> EventSourcedRunningWorkflows.criteriaBuilder());
-        // Not snapshotted: one snapshot of every running workflow does not scale, and the workflow index replaces it.
+        if (componentRegistry.hasComponent(SnapshotPolicy.class, RUNNING_WORKFLOWS_SNAPSHOT_POLICY)) {
+            module.snapshotPolicy((ComponentBuilder<SnapshotPolicy>) c -> c.getComponent(
+                    SnapshotPolicy.class, RUNNING_WORKFLOWS_SNAPSHOT_POLICY
+            ));
+        }
         componentRegistry.registerModule(module.build());
         componentRegistry.registerIfNotPresent(Clock.class, cfg -> ClockUtils.get());
     }
@@ -205,7 +219,11 @@ public class WorkflowConfigurationDefaults implements ConfigurationEnhancer {
                 }).build())
                 .entityFactory(c -> (identifier, firstEvent, context) -> new EventSourcedWaitAssociations())
                 .criteriaResolver(c -> (identifier, context) -> EventSourcedWaitAssociations.criteriaBuilder());
-        // Not snapshotted: one snapshot of every open wait does not scale, and the workflow index replaces it.
+        if (componentRegistry.hasComponent(SnapshotPolicy.class, WAIT_ASSOCIATIONS_SNAPSHOT_POLICY)) {
+            module.snapshotPolicy((ComponentBuilder<SnapshotPolicy>) c -> c.getComponent(
+                    SnapshotPolicy.class, WAIT_ASSOCIATIONS_SNAPSHOT_POLICY
+            ));
+        }
         componentRegistry.registerModule(module.build());
     }
 
@@ -275,6 +293,12 @@ public class WorkflowConfigurationDefaults implements ConfigurationEnhancer {
                                                          waitAssociationsRepository,
                                                          workflowStateRepository);
                 });
+    }
+
+    void registerWorkflowIndex(ComponentRegistry componentRegistry) {
+        componentRegistry.registerIfNotPresent(
+                WorkflowIndex.class, cfg -> new EventSourcedWorkflowIndex(cfg.getComponent(WorkflowStore.class))
+        );
     }
 
     @Override

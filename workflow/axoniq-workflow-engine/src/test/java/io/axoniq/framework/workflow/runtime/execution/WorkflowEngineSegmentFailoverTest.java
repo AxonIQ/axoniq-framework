@@ -65,6 +65,8 @@ class WorkflowEngineSegmentFailoverTest {
                 repository,
                 mock(WorkflowCancellationService.class),
                 workflowStore,
+                new EventSourcedWorkflowIndex(workflowStore),
+                "orders",
                 restoreUnitOfWorkFactory()
         );
         workflowEngine.setCheckpointingSupport(mock(WorkflowEngineCheckpointingSupport.class));

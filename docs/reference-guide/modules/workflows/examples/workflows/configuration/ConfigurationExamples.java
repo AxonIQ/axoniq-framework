@@ -205,7 +205,9 @@ public class ConfigurationExamples {
         WorkflowConfigurer.create()
                           .snapshots(snapshots -> snapshots
                                   .enabled(true)
-                                  .workflowState(SnapshotPolicy.afterEvents(200)));    // <1>
+                                  .runningWorkflows(SnapshotPolicy.afterEvents(500))   // <1>
+                                  .workflowState(SnapshotPolicy.afterEvents(200))      // <2>
+                                  .waitAssociations(SnapshotPolicy.afterEvents(500))); // <3>
         // end::snapshots[]
     }
 

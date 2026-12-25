@@ -99,6 +99,8 @@ class WorkflowEngineRestoreFaultIsolationTest {
                 new InMemoryWorkflowExecutionRepository(),
                 mock(WorkflowCancellationService.class),
                 workflowStore,
+                new EventSourcedWorkflowIndex(workflowStore),
+                "orders",
                 restoreUnitOfWorkFactory()
         );
         workflowEngine.setCheckpointingSupport(new WorkflowEngineCheckpointingSupport(workflowEngine, 0L));

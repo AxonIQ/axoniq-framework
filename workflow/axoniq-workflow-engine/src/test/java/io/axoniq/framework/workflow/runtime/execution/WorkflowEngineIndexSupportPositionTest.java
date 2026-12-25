@@ -36,6 +36,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 /**
  * Tests which position of a segment the {@link WorkflowEngineIndexSupport} stores with a token, for the workflow
@@ -49,8 +50,9 @@ class WorkflowEngineIndexSupportPositionTest {
 
     private final UnitOfWorkFactory unitOfWorkFactory = new SimpleUnitOfWorkFactory(EmptyApplicationContext.INSTANCE);
     private final RecordingWorkflowIndex index = new RecordingWorkflowIndex();
+    private final EventSourcedWorkflowIndex eventSourced = new EventSourcedWorkflowIndex(mock(WorkflowStore.class));
     private final WorkflowEngineIndexSupport testSubject =
-            new WorkflowEngineIndexSupport(index, MODULE, unitOfWorkFactory, workflowId -> true);
+            new WorkflowEngineIndexSupport(index, eventSourced, MODULE, unitOfWorkFactory, workflowId -> true);
 
     @Test
     void isThePositionOfTheTokenStoredWithTheChanges() {
@@ -90,6 +92,20 @@ class WorkflowEngineIndexSupportPositionTest {
 
         // then
         assertThat(index.positions).containsExactly(position(5L), position(7L));
+    }
+
+    @Test
+    void isNotStoredByAnIndexThatStoresNoRows() {
+        // given
+        index.eventSourced = true;
+        var token = new GlobalSequenceTrackingToken(5);
+        recordStart("order-1", token);
+
+        // when
+        store(token);
+
+        // then
+        assertThat(index.positions).isEmpty();
     }
 
     @Test
@@ -134,6 +150,12 @@ class WorkflowEngineIndexSupportPositionTest {
     private static final class RecordingWorkflowIndex implements WorkflowIndex {
 
         private final List<SegmentPosition> positions = new CopyOnWriteArrayList<>();
+        private boolean eventSourced;
+
+        @Override
+        public boolean isEventSourced() {
+            return eventSourced;
+        }
 
         @Override
         public CompletableFuture<Void> store(String module,

@@ -99,7 +99,7 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
     private final Duration idleScanInterval;
     private final Duration awakenRetryInterval;
     private final Executor wakeExecutor;
-    private final Supplier<@Nullable WorkflowEngineIndexSupport> indexSupport;
+    private final WorkflowEngineIndexSupport index;
     private final LockFactory lockFactory = PessimisticLockFactory.usingDefaults();
     private final Map<String, Hibernation> hibernations = new ConcurrentHashMap<>();
     // The hibernated workflows of each segment by segment id, so a segment's are found directly.
@@ -129,8 +129,7 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
      * @param awakenRetryInterval the longest wait before a failed wake is tried again
      * @param wakeExecutor        runs the wakes, which load from the store, so they never run on the timer thread or
      *                            the event processor thread
-     * @param indexSupport        supplies the index support of the engine, or {@code null} without a
-     *                            {@link WorkflowIndex}
+     * @param index               the index support of the engine, which notes the wake times
      */
     WorkflowEngineHibernationSupport(WorkflowScheduler scheduler,
                                      Clock clock,
@@ -143,7 +142,7 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
                                      Duration idleScanInterval,
                                      Duration awakenRetryInterval,
                                      Executor wakeExecutor,
-                                     Supplier<@Nullable WorkflowEngineIndexSupport> indexSupport) {
+                                     WorkflowEngineIndexSupport index) {
         this.scheduler = Objects.requireNonNull(scheduler, "The WorkflowScheduler must not be null.");
         this.clock = Objects.requireNonNull(clock, "The Clock must not be null.");
         this.repository = Objects.requireNonNull(repository, "The WorkflowExecutionRepository must not be null.");
@@ -158,7 +157,7 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
         this.awakenRetryInterval = Objects.requireNonNull(awakenRetryInterval,
                                                           "The awaken retry interval must not be null.");
         this.wakeExecutor = Objects.requireNonNull(wakeExecutor, "The wake Executor must not be null.");
-        this.indexSupport = Objects.requireNonNull(indexSupport, "The index support supplier must not be null.");
+        this.index = Objects.requireNonNull(index, "The WorkflowEngineIndexSupport must not be null.");
     }
 
     /**
@@ -475,10 +474,7 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
                     return;
                 }
                 recordHibernation(workflowId, segment, deadline.get(), CompletableFuture.completedFuture(null));
-                var index = indexSupport.get();
-                if (index != null) {
-                    index.wakesAt(segment, workflowId, deadline.get());
-                }
+                index.wakesAt(segment, workflowId, deadline.get());
             }
             repository.remove(workflowId);
             checkpointWorkIndex.unregister(workflowId);
@@ -670,10 +666,7 @@ final class WorkflowEngineHibernationSupport implements WorkflowEngineHibernatio
         }
         queuedEvents.remove(workflowId);
         removeHibernation(workflowId, hibernation);
-        var index = indexSupport.get();
-        if (index != null) {
-            index.clearWakesAt(hibernation.segment(), workflowId);
-        }
+        index.clearWakesAt(hibernation.segment(), workflowId);
         hibernation.wakeTimer().cancel();
         // A wake held until its segment started finds the workflow gone and does nothing.
         hibernation.armed().complete(null);

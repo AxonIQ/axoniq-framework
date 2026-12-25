@@ -27,15 +27,19 @@ of date after a crash, so a claim then loads every hibernated workflow of the se
 
 ## Decision
 
-The engine has a **workflow index**: a store of rows, cut per segment, written with the token of the
-processor. The events stay the source of truth, and the rows are derived from them. A Spring Boot application with
-JPA has it by default. Without it, a segment claim sources the two lists and keeps no workflow hibernated.
+The engine always reads through a **workflow index**. The default, `EventSourcedWorkflowIndex`, stores nothing: it
+sources the two lists on every segment claim, and keeps no workflow hibernated. It needs no tables, and works with every
+token store and processor setup, so an upgrade changes nothing.
+
+The other workflow indexes are a store of rows, cut per segment, written with the token of the processor. The events
+stay the source of truth, and the rows are derived from them. The rest of this decision is about them.
 
 ### Rows
 
-`WorkflowIndex` is the SPI, registered through `WorkflowConfigurer.registerWorkflowIndex(...)`. `InMemoryWorkflowIndex` and
-`JpaWorkflowIndex` implement it. One workflow index serves every workflow module, as each row carries the name of its
-module.
+`WorkflowIndex` is the SPI, registered through `WorkflowConfigurer.registerWorkflowIndex(...)`.
+`InMemoryWorkflowIndex`, `JpaWorkflowIndex` and `JdbcWorkflowIndex` store rows. The engine and the workflow module ask
+an index only whether it is event sourced or stores rows, through `isEventSourced()`. One workflow index serves every
+workflow module, as each row carries the name of its module.
 
 - one row per running workflow: module, workflow id, segment key, and a nullable `wakesAt`
 - one row per open wait: module, workflow id, step name, segment key, event name, associations
@@ -113,7 +117,7 @@ later change.
 ### Start checks
 
 The token can only be the position of the rows while the engine decides when the processor stores a token, and while
-the tokens survive a restart whenever the index does. A workflow module with an index therefore refuses to start when
+the tokens survive a restart whenever the index does. A workflow module with an index that stores rows therefore refuses to start when
 its processor has event handling components of its own, uses another progress strategy, or keeps its tokens in an
 `InMemoryTokenStore` while the index is not an `InMemoryWorkflowIndex`.
 
@@ -140,6 +144,8 @@ the rows are stored in the transaction of the token. So the workflow index must 
   token position in the index needs no change to Axon Framework.
 - **A workflow index in another database than the token store.** Rejected. Its rows need a transaction of their own, so
   the owner check of the token does not guard them. It takes an extra setting, and the rows cannot hold `wakesAt`.
+- **An index that stores rows by default.** Rejected. It needs tables, and a node without it moves the tokens past
+  changes the rows do not hold, so an upgrade would need new tables and a stop of every node.
 - **Keeping the hibernation snapshot per segment next to the rows.** Rejected. It holds the same fact as `wakesAt` in a
   second place, it needs a `SnapshotStore`, and it is missing after a crash. `wakesAt` in the row is stored with the
   token, so it is there after a crash too.
@@ -164,16 +170,14 @@ the rows are stored in the transaction of the token. So the workflow index must 
 - The first claim with an empty workflow index sources the two lists and initializes the index for the whole module.
   Its rows carry no `wakesAt`, so the segment claims of that start load every running workflow. A split or a merge
   does not source.
-- Every node of a workflow module must run with the same index. A rolling upgrade from a version without it is not
-  supported: stop every node of the old version first. Turning the index off and on again, or resetting the tokens of
+- Every node of a workflow module must run with the same index. A rolling change from the default index to one that
+  stores rows is not supported: stop every node first. Going back to the default index and returning later, or resetting the tokens of
   the workflow processor, means emptying the index, its initialization included.
-- A workflow module with an index refuses to start when its processor could store a token past changes the rows do
+- A workflow module with an index that stores rows refuses to start when its processor could store a token past changes the rows do
   not hold.
-- The engine no longer snapshots the running-workflow list and the open-wait list: one snapshot of every running
-  workflow or open wait does not scale, and the index replaces both. The lists remain for the initialization of the
-  index and for an engine without one. The snapshot of each workflow state stays.
+- The default index sources the running-workflow list and the open-wait list, so both keep their optional snapshots. An
+  index that stores rows sources them only to initialize a module.
 - `Checkpointing` has one more default method. It does nothing unless a component overrides it.
 - An application chooses `JpaWorkflowIndex`, `JdbcWorkflowIndex` or `InMemoryWorkflowIndex`. The JPA and the JDBC index
-  share their tables. Spring Boot picks the index of the type of the token store, and JPA when the token store does not
-  tell. `WorkflowIndex` and the types of its methods are `@Internal`: they are a storage detail of the engine and may
+  share their tables. In Spring Boot, `axon.workflow.index.store` chooses the JPA or the JDBC index. `WorkflowIndex` and the types of its methods are `@Internal`: they are a storage detail of the engine and may
   change with it.

@@ -31,6 +31,7 @@ import org.axonframework.messaging.eventhandling.processing.streaming.token.stor
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.inmemory.InMemoryTokenStore;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.jpa.JpaTokenStore;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.jpa.JpaTokenStoreConfiguration;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.*;
 
 import java.util.ArrayList;
@@ -43,8 +44,8 @@ import java.util.function.UnaryOperator;
 import static org.assertj.core.api.Assertions.*;
 
 /**
- * Tests that a workflow module with a {@link WorkflowIndex} refuses to start when its processor could store a token
- * past row changes the index does not hold yet.
+ * Tests that a workflow module with a {@link WorkflowIndex} that stores its rows refuses to start when its processor
+ * could store a token past row changes the index does not hold yet, and that the default index has no such rule.
  *
  * @author Stefan Dragisic
  */
@@ -143,11 +144,46 @@ class SimpleWorkflowModuleWorkflowIndexStartTest {
         }
     }
 
-    private void start(WorkflowIndex index, UnaryOperator<PooledStreamingEventProcessorConfiguration> processor) {
+    @Nested
+    class WithTheDefaultIndex {
+
+        @Test
+        void startsWhileTheTokensAreSharedWithOtherNodes() {
+            // given -- the tokens are in a database, and the default index stores no rows next to them
+            Supplier<TokenStore> sharedTokenStore = () -> new JpaTokenStore(
+                    new JpaTransactionalExecutorProvider(entityManagerFactory),
+                    new JacksonConverter(),
+                    JpaTokenStoreConfiguration.DEFAULT
+            );
+            UnaryOperator<PooledStreamingEventProcessorConfiguration> inTransactions =
+                    processor -> processor.unitOfWorkFactory(new TransactionalUnitOfWorkFactory(
+                            new EntityManagerTransactionManager(entityManagerPerThread()),
+                            processor.unitOfWorkFactory()
+                    ));
+
+            // when / then
+            assertThatCode(() -> start(null, inTransactions, sharedTokenStore)).doesNotThrowAnyException();
+        }
+
+        @Test
+        void startsWithAProcessorThatStoresItsTokensInAnotherWay() {
+            // given
+            UnaryOperator<PooledStreamingEventProcessorConfiguration> storingTokensOnItsOwn =
+                    processor -> processor.progressStrategyFactoryBuilder(
+                            components -> SegmentProgressStrategyFactory.tokenStoring()
+                    );
+
+            // when / then
+            assertThatCode(() -> start(null, storingTokensOnItsOwn)).doesNotThrowAnyException();
+        }
+    }
+
+    private void start(@Nullable WorkflowIndex index,
+                       UnaryOperator<PooledStreamingEventProcessorConfiguration> processor) {
         start(index, processor, InMemoryTokenStore::new);
     }
 
-    private void start(WorkflowIndex index,
+    private void start(@Nullable WorkflowIndex index,
                        UnaryOperator<PooledStreamingEventProcessorConfiguration> processor,
                        Supplier<TokenStore> tokenStore) {
         var module = WorkflowModule.configure(MODULE, TestContext.class)
@@ -160,7 +196,10 @@ class SimpleWorkflowModuleWorkflowIndexStartTest {
                                                      .notCustomized())
                                    .processorConfiguration(processor::apply)
                                    .contextFactory(c -> TestContext::new);
-        var configurer = WorkflowConfigurer.create().registerWorkflowIndex(config -> index);
+        var configurer = WorkflowConfigurer.create();
+        if (index != null) {
+            configurer.registerWorkflowIndex(config -> index);
+        }
         configurer.componentRegistry(cr -> cr
                 .registerComponent(EventStorageEngine.class, cfg -> new InMemoryEventStorageEngine())
                 .registerComponent(TokenStore.class, cfg -> tokenStore.get())

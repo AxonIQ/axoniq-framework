@@ -7,7 +7,6 @@
  */
 package io.axoniq.framework.springboot.autoconfig;
 
-import io.axoniq.framework.workflow.index.inmemory.InMemoryWorkflowIndex;
 import io.axoniq.framework.workflow.index.jpa.JpaWorkflowIndex;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowEngine;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndex;
@@ -15,12 +14,7 @@ import jakarta.persistence.EntityManagerFactory;
 import org.axonframework.conversion.GeneralConverter;
 import org.axonframework.extension.springboot.util.RegisterDefaultEntities;
 import org.axonframework.messaging.core.unitofwork.transaction.jpa.JpaTransactionalExecutorProvider;
-import org.axonframework.messaging.eventhandling.processing.streaming.token.store.TokenStore;
-import org.axonframework.messaging.eventhandling.processing.streaming.token.store.inmemory.InMemoryTokenStore;
-import org.axonframework.messaging.eventhandling.processing.streaming.token.store.jdbc.JdbcTokenStore;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -28,12 +22,11 @@ import org.springframework.context.annotation.Bean;
 
 /**
  * Spring Boot autoconfiguration that registers a {@link JpaWorkflowIndex} on the application's
- * {@code EntityManagerFactory}, and adds its entities to the persistence unit.
+ * {@code EntityManagerFactory}, and adds its entities to the persistence unit, when {@code axon.workflow.index.store}
+ * is {@code jpa}.
  * <p>
- * Set {@code axon.workflow.index.enabled=false} to turn it off, or declare your own {@link WorkflowIndex} bean to
- * replace it. The index must be in the database of the token store, so turn it off when the token store uses another
- * one. A {@link JdbcTokenStore} bean gets the {@link JdbcWorkflowIndexAutoConfiguration JDBC index} instead.
- * An {@link InMemoryTokenStore} bean gets an {@link InMemoryWorkflowIndex}, as its tokens start over after a restart.
+ * Not registered by default, as the index needs tables of its own and every node of the application must use it.
+ * Declare your own {@link WorkflowIndex} bean to replace it. The index must be in the database of the token store.
  *
  * @author Stefan Dragisic
  * @since 5.5.0
@@ -45,9 +38,8 @@ import org.springframework.context.annotation.Bean;
         }
 )
 @ConditionalOnClass({EntityManagerFactory.class, WorkflowEngine.class})
-@ConditionalOnBean(EntityManagerFactory.class)
 @ConditionalOnProperty(prefix = "axon.workflow", name = "enabled", matchIfMissing = true)
-@ConditionalOnProperty(prefix = "axon.workflow.index", name = "enabled", havingValue = "true", matchIfMissing = true)
+@ConditionalOnProperty(prefix = "axon.workflow.index", name = "store", havingValue = "jpa")
 @RegisterDefaultEntities(packages = {
         "io.axoniq.framework.workflow.index.jpa",
 })
@@ -58,20 +50,11 @@ public class JpaWorkflowIndexAutoConfiguration {
      *
      * @param entityManagerFactory the JPA {@link EntityManagerFactory} used for persistence
      * @param converter            the {@link GeneralConverter} for the associations of an open wait
-     * @param tokenStore           the token store the index is stored with
-     * @return a {@link WorkflowIndex} backed by JPA, or an {@link InMemoryWorkflowIndex} when the token store is an
-     * {@link InMemoryTokenStore}
+     * @return a {@link WorkflowIndex} backed by JPA
      */
     @Bean
-    @ConditionalOnMissingBean({WorkflowIndex.class, JdbcTokenStore.class})
-    @ConditionalOnBean(GeneralConverter.class)
-    public WorkflowIndex jpaWorkflowIndex(EntityManagerFactory entityManagerFactory,
-                                          GeneralConverter converter,
-                                          ObjectProvider<TokenStore> tokenStore) {
-        if (tokenStore.getIfAvailable() instanceof InMemoryTokenStore) {
-            // Tokens in memory start over after a restart, so the rows have to as well.
-            return new InMemoryWorkflowIndex();
-        }
+    @ConditionalOnMissingBean
+    public WorkflowIndex jpaWorkflowIndex(EntityManagerFactory entityManagerFactory, GeneralConverter converter) {
         return new JpaWorkflowIndex(new JpaTransactionalExecutorProvider(entityManagerFactory), converter);
     }
 }

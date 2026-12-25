@@ -288,6 +288,8 @@ class SimpleWorkflowManagerTest {
                                          executions,
                                          cancellations,
                                          store,
+                                         new EventSourcedWorkflowIndex(store),
+                                         "orders",
                                          new SimpleUnitOfWorkFactory(EmptyApplicationContext.INSTANCE),
                                          Runnable::run);
     }

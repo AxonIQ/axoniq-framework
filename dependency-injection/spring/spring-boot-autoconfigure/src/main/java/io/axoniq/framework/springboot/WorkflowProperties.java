@@ -8,7 +8,6 @@
 package io.axoniq.framework.springboot;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.boot.context.properties.DeprecatedConfigurationProperty;
 
 /**
  * The workflow properties exposed to Spring Boot applications under the {@code axon.workflow} prefix.
@@ -264,25 +263,50 @@ public class WorkflowProperties {
      */
     public static class IndexProperties {
 
-        private boolean enabled = true;
+        private IndexStore store = IndexStore.EVENT_STORE;
 
         /**
-         * Returns whether a workflow index is registered.
+         * Returns where the workflow index reads from.
+         * <p>
+         * Defaults to {@link IndexStore#EVENT_STORE}.
          *
-         * @return whether a workflow index is registered
+         * @return where the workflow index reads from
          */
-        public boolean isEnabled() {
-            return enabled;
+        public IndexStore getStore() {
+            return store;
         }
 
         /**
-         * Sets whether a workflow index is registered.
+         * Sets where the workflow index reads from.
+         * <p>
+         * Defaults to {@link IndexStore#EVENT_STORE}.
          *
-         * @param enabled whether a workflow index is registered
+         * @param store where the workflow index reads from
          */
-        public void setEnabled(boolean enabled) {
-            this.enabled = enabled;
+        public void setStore(IndexStore store) {
+            this.store = store;
         }
+    }
+
+    /**
+     * The places a workflow index can read from.
+     */
+    public enum IndexStore {
+
+        /**
+         * Reads the event store on every segment claim. Needs no tables and works with every token store.
+         */
+        EVENT_STORE,
+
+        /**
+         * Keeps rows through JPA, on the {@code EntityManagerFactory} of the application.
+         */
+        JPA,
+
+        /**
+         * Keeps rows through JDBC, on the {@code DataSource} of the application.
+         */
+        JDBC
     }
 
     /**
@@ -295,6 +319,7 @@ public class WorkflowProperties {
         private boolean enabled = false;
         private final SnapshotPolicyProperties runningWorkflows = new SnapshotPolicyProperties();
         private final SnapshotPolicyProperties workflowState = new SnapshotPolicyProperties();
+        private final SnapshotPolicyProperties waitAssociations = new SnapshotPolicyProperties();
 
         /**
          * Returns whether snapshots are taken.
@@ -316,15 +341,10 @@ public class WorkflowProperties {
 
         /**
          * The snapshot properties of the running-workflow list, under the
-         * {@code axon.workflow.snapshots.running-workflows} prefix. They have no effect.
+         * {@code axon.workflow.snapshots.running-workflows} prefix.
          *
          * @return the snapshot properties of the running-workflow list
-         * @deprecated the running-workflow list is not snapshotted. Without a workflow index, a segment claim reads
-         * the whole running-workflow list from the event store; keep {@code axon.workflow.index.enabled} on to avoid that
          */
-        @Deprecated(forRemoval = true, since = "5.5.0")
-        @DeprecatedConfigurationProperty(reason = "The running-workflow list is no longer snapshotted.",
-                since = "5.5.0")
         public SnapshotPolicyProperties getRunningWorkflows() {
             return runningWorkflows;
         }
@@ -337,6 +357,16 @@ public class WorkflowProperties {
          */
         public SnapshotPolicyProperties getWorkflowState() {
             return workflowState;
+        }
+
+        /**
+         * The snapshot properties of the open-wait list, under the
+         * {@code axon.workflow.snapshots.wait-associations} prefix.
+         *
+         * @return the snapshot properties of the open-wait list
+         */
+        public SnapshotPolicyProperties getWaitAssociations() {
+            return waitAssociations;
         }
     }
 

@@ -130,7 +130,7 @@ class JdbcWorkflowIndexTest extends WorkflowIndexTestSuite {
                     .havingCause()
                     .isInstanceOf(AxonConfigurationException.class)
                     .withMessageContaining("[WorkflowIndexWaitEntry, WorkflowIndexSegmentEntry]")
-                    .withMessageContaining("axon.workflow.index.enabled=false");
+                    .withMessageContaining("axon.workflow.index.store");
         }
     }
 

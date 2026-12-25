@@ -56,6 +56,8 @@ class WorkflowEngineSegmentCallbackTest {
                                         repository,
                                         cancellationService,
                                         workflowStore,
+                                        new EventSourcedWorkflowIndex(workflowStore),
+                                        "orders",
                                         restoreUnitOfWorkFactory());
         engine.setCheckpointingSupport(new WorkflowEngineCheckpointingSupport(engine, 0L));
         engine.restoreTimeout = SHORT_TIMEOUT;
@@ -165,6 +167,8 @@ class WorkflowEngineSegmentCallbackTest {
                                         new InMemoryWorkflowExecutionRepository(),
                                         mock(WorkflowCancellationService.class),
                                         mock(WorkflowStore.class),
+                                        new EventSourcedWorkflowIndex(mock(WorkflowStore.class)),
+                                        "orders",
                                         restoreUnitOfWorkFactory());
 
         assertThat(engine.restoreTimeout).isEqualTo(WorkflowEngine.DEFAULT_RESTORE_TIMEOUT);

@@ -98,9 +98,10 @@ class SimpleWorkflowManagerWorkflowIndexTest {
                                                 new InMemoryWorkflowExecutionRepository(),
                                                 new WorkflowCancellationService(),
                                                 workflowStore,
+                                                index,
+                                                MODULE,
                                                 unitOfWorkFactory,
                                                 Runnable::run);
-        testSubject.enableIndex(index, MODULE);
     }
 
     @Test

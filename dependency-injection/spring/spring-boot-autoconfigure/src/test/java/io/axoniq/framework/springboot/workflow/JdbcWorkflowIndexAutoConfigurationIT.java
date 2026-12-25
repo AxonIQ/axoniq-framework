@@ -53,8 +53,9 @@ import static org.awaitility.Awaitility.await;
 
 /**
  * Verifies, on the real autoconfiguration chain without JPA, with Axon Server as the event store and PostgreSQL for
- * the {@link JdbcTokenStore} and the workflow index, that a {@link JdbcWorkflowIndex} is registered, that it writes its
- * rows with the token, and that a restarted application restores a waiting workflow from those rows.
+ * the {@link JdbcTokenStore} and the workflow index, that {@code axon.workflow.index.store=jdbc} registers a
+ * {@link JdbcWorkflowIndex}, that it writes its rows with the token, and that a restarted application restores a
+ * waiting workflow from those rows.
  *
  * @author Stefan Dragisic
  */
@@ -101,7 +102,7 @@ class JdbcWorkflowIndexAutoConfigurationIT {
     }
 
     @Test
-    void registersAJdbcIndexWithTheJdbcTokenStore() {
+    void registersAJdbcIndexNextToTheJdbcTokenStore() {
         try (var context = contextWith(WaitingWorkflowApplication.class)) {
             assertThat(context.getBean(TokenStore.class)).isInstanceOf(JdbcTokenStore.class);
             assertThat(context.getBean(WorkflowIndex.class)).isInstanceOf(JdbcWorkflowIndex.class);
@@ -159,6 +160,7 @@ class JdbcWorkflowIndexAutoConfigurationIT {
                         "axon.postgresql.enabled", "false",
                         "axon.springcloud.enabled", "false",
                         "axon.multitenancy.enabled", "false",
+                        "axon.workflow.index.store", "jdbc",
                         "spring.datasource.url", postgres.getJdbcUrl(),
                         "spring.datasource.username", postgres.getUsername(),
                         "spring.datasource.password", postgres.getPassword()

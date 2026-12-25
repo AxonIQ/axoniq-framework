@@ -47,6 +47,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 /**
  * Tests that a claim through the {@link WorkflowEngineIndexSupport} applies the lifecycle events after the claimed
@@ -65,8 +66,9 @@ class WorkflowEngineIndexSupportClaimTest {
     private final UnitOfWorkFactory unitOfWorkFactory =
             new SimpleUnitOfWorkFactory(new EventStoreApplicationContext(eventStore));
     private final WorkflowIndex index = inMemoryIndex();
+    private final EventSourcedWorkflowIndex eventSourced = new EventSourcedWorkflowIndex(mock(WorkflowStore.class));
     private final WorkflowEngineIndexSupport testSubject =
-            new WorkflowEngineIndexSupport(index, MODULE, unitOfWorkFactory, workflowId -> true);
+            new WorkflowEngineIndexSupport(index, eventSourced, MODULE, unitOfWorkFactory, workflowId -> true);
 
     @Test
     void appliesTheLifecycleEventsAfterTheClaimedTokenToTheRows() {
@@ -87,7 +89,7 @@ class WorkflowEngineIndexSupportClaimTest {
 
         // when
         var claimed = unitOfWorkFactory.create()
-                                       .executeWithResult(context -> testSubject.claim(
+                                       .executeWithResult(context -> testSubject.claimStoredRows(
                                                Segment.ROOT_SEGMENT,
                                                new GlobalSequenceTrackingToken(positionOfTheRows),
                                                context
@@ -118,7 +120,9 @@ class WorkflowEngineIndexSupportClaimTest {
         // when: this node claims the segment again and stores its next token
         var claimedFrom = new GlobalSequenceTrackingToken(positionOfTheRows + 1);
         unitOfWorkFactory.create()
-                         .executeWithResult(context -> testSubject.claim(Segment.ROOT_SEGMENT, claimedFrom, context))
+                         .executeWithResult(context -> testSubject.claimStoredRows(
+                                 Segment.ROOT_SEGMENT, claimedFrom, context
+                         ))
                          .orTimeout(5, TimeUnit.SECONDS)
                          .join();
         unitOfWorkFactory.create()
@@ -185,6 +189,7 @@ class WorkflowEngineIndexSupportClaimTest {
         void logsNoWarningWhenAnotherClaimInitializedTheModuleAtTheSameTime() {
             // given: the claim of another node initializes the module while this claim initializes it too
             var support = new WorkflowEngineIndexSupport(new FailingInitialization(index, true),
+                                                         eventSourced,
                                                          MODULE,
                                                          unitOfWorkFactory,
                                                          workflowId -> true);
@@ -205,6 +210,7 @@ class WorkflowEngineIndexSupportClaimTest {
         void logsAWarningWhenTheModuleStaysUninitialized() {
             // given
             var support = new WorkflowEngineIndexSupport(new FailingInitialization(index, false),
+                                                         eventSourced,
                                                          MODULE,
                                                          unitOfWorkFactory,
                                                          workflowId -> true);
@@ -223,9 +229,9 @@ class WorkflowEngineIndexSupportClaimTest {
 
         private void claimUninitialized(WorkflowEngineIndexSupport support) {
             var claimed = unitOfWorkFactory.create()
-                                           .executeWithResult(context -> support.claim(Segment.ROOT_SEGMENT,
-                                                                                       null,
-                                                                                       context))
+                                           .executeWithResult(context -> support.claimStoredRows(
+                                                   Segment.ROOT_SEGMENT, null, context
+                                           ))
                                            .orTimeout(5, TimeUnit.SECONDS)
                                            .join();
             assertThat(claimed).isEmpty();
@@ -251,7 +257,9 @@ class WorkflowEngineIndexSupportClaimTest {
 
     private Optional<WorkflowEngineIndexSupport.ClaimedRows> claimWith(TrackingToken token) {
         return unitOfWorkFactory.create()
-                                .executeWithResult(context -> testSubject.claim(Segment.ROOT_SEGMENT, token, context))
+                                .executeWithResult(context -> testSubject.claimStoredRows(
+                                        Segment.ROOT_SEGMENT, token, context
+                                ))
                                 .orTimeout(5, TimeUnit.SECONDS)
                                 .join();
     }

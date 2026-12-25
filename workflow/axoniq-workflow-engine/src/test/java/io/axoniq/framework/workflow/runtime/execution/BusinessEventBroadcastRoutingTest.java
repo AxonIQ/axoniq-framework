@@ -200,6 +200,8 @@ class BusinessEventBroadcastRoutingTest {
                                     repository,
                                     mock(WorkflowCancellationService.class),
                                     mock(WorkflowStore.class),
+                                    new EventSourcedWorkflowIndex(mock(WorkflowStore.class)),
+                                    "orders",
                                     mock(UnitOfWorkFactory.class));
         checkpointingSupport = new WorkflowEngineCheckpointingSupport(engine, 0L);
         engine.setCheckpointingSupport(checkpointingSupport);

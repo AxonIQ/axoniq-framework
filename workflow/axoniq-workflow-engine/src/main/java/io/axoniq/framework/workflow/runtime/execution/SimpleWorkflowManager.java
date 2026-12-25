@@ -51,9 +51,9 @@ public class SimpleWorkflowManager implements WorkflowManager {
     private final WorkflowExecutionRepository executionRepository;
     private final WorkflowCancellationService cancellationService;
     private final WorkflowStore workflowStore;
+    private final WorkflowEngineIndexSupport index;
     private final UnitOfWorkFactory unitOfWorkFactory;
     private final Executor executor;
-    private @Nullable WorkflowEngineIndexSupport index;
 
     /**
      * Creates a Workflow Manager using a history projection and live cancellation delivery.
@@ -62,6 +62,9 @@ public class SimpleWorkflowManager implements WorkflowManager {
      * @param executionRepository repository containing live workflow executions
      * @param cancellationService service delivering cancellation requests to live workflows
      * @param workflowStore       store the state of a non-live workflow is sourced from
+     * @param workflowIndex       index that tells which workflows run
+     * @param name                name of the workflow module, which keeps its rows in the index apart from those of
+     *                            other modules
      * @param unitOfWorkFactory   factory for the unit of work each such sourcing runs in
      * @param executor            executor used for asynchronous manager operations
      */
@@ -69,6 +72,8 @@ public class SimpleWorkflowManager implements WorkflowManager {
                                  WorkflowExecutionRepository executionRepository,
                                  WorkflowCancellationService cancellationService,
                                  WorkflowStore workflowStore,
+                                 WorkflowIndex workflowIndex,
+                                 String name,
                                  UnitOfWorkFactory unitOfWorkFactory,
                                  Executor executor) {
         this.historyRepository = Objects.requireNonNull(historyRepository,
@@ -81,19 +86,12 @@ public class SimpleWorkflowManager implements WorkflowManager {
         this.unitOfWorkFactory = Objects.requireNonNull(unitOfWorkFactory,
                                                         "The UnitOfWorkFactory must not be null.");
         this.executor = Objects.requireNonNull(executor, "The executor must not be null.");
-    }
-
-    /**
-     * Lets a query for live workflows find which candidates run in the given {@link WorkflowIndex}, instead of sourcing
-     * every running workflow. Internal, because the workflow module calls it when an index is configured.
-     *
-     * @param workflowIndex the index to read
-     * @param name          the name of the workflow module, which keeps its rows apart from those of other modules
-     */
-    @Internal
-    public void enableIndex(WorkflowIndex workflowIndex, String name) {
         // Only reads, so it runs no workflow and notes no wake time.
-        this.index = new WorkflowEngineIndexSupport(workflowIndex, name, unitOfWorkFactory, workflowId -> false);
+        this.index = new WorkflowEngineIndexSupport(workflowIndex,
+                                                    new EventSourcedWorkflowIndex(workflowStore),
+                                                    name,
+                                                    unitOfWorkFactory,
+                                                    workflowId -> false);
     }
 
     private static Stream<String> explicitWorkflowIds(WorkflowStateQuery query) {
@@ -213,31 +211,18 @@ public class SimpleWorkflowManager implements WorkflowManager {
 
     /**
      * Returns a filter for the running workflows among the given candidates. A workflow registered for cancellation
-     * runs on this node. For the others, the filter reads the index when it can tell, and the sourced
-     * {@link RunningWorkflows} otherwise.
+     * runs on this node. For the others, the filter reads the {@link WorkflowIndex}.
      */
     private CompletableFuture<Predicate<String>> running(List<String> candidates, Set<String> registered) {
         var unknown = candidates.stream().filter(workflowId -> !registered.contains(workflowId)).toList();
         if (unknown.isEmpty()) {
             return CompletableFuture.completedFuture(registered::contains);
         }
-        return unitOfWorkFactory.create("workflow-manager-running-workflows").executeWithResult(context -> {
-            var fromIndex = index == null
-                    ? CompletableFuture.completedFuture(Optional.<Set<String>>empty())
-                    : index.running(unknown, context);
-            return fromIndex.thenCompose(running -> {
-                if (running.isPresent()) {
-                    Set<String> fromRows = running.get();
-                    Predicate<String> filter = workflowId -> registered.contains(workflowId)
-                            || fromRows.contains(workflowId);
-                    return CompletableFuture.completedFuture(filter);
-                }
-                return workflowStore.loadRunningWorkflows(context).thenApply(
-                        sourced -> (Predicate<String>) workflowId -> registered.contains(workflowId)
-                                || sourced.contains(workflowId)
-                );
-            });
-        });
+        return unitOfWorkFactory.create("workflow-manager-running-workflows").executeWithResult(
+                context -> index.running(unknown, context).thenApply(
+                        running -> workflowId -> registered.contains(workflowId) || running.contains(workflowId)
+                )
+        );
     }
 
     private CompletableFuture<Optional<WorkflowState>> singleMatch(WorkflowStateQuery query) {
