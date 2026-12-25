@@ -7,8 +7,10 @@
  */
 package io.axoniq.framework.workflow.configuration;
 
+import io.axoniq.framework.workflow.runtime.execution.WorkflowIndex;
 import org.axonframework.common.configuration.ApplicationConfigurer;
 import org.axonframework.common.configuration.AxonConfiguration;
+import org.axonframework.common.configuration.ComponentBuilder;
 import org.axonframework.common.configuration.ComponentRegistry;
 import org.axonframework.common.configuration.LifecycleRegistry;
 import org.axonframework.eventsourcing.configuration.EventSourcingConfigurer;
@@ -144,6 +146,35 @@ public class WorkflowConfigurer implements ApplicationConfigurer {
                             c -> snapshots.waitAssociations()
                     ));
         }
+        return this;
+    }
+
+    /**
+     * Registers the {@link WorkflowIndex} all workflow modules share, so a segment claim reads only its own rows. It
+     * replaces the default, an {@link io.axoniq.framework.workflow.runtime.execution.EventSourcedWorkflowIndex}, which
+     * sources all running workflows and open waits from the event store on every claim.
+     * <p>
+     * Example usage:
+     * <pre>{@code
+     * WorkflowConfigurer.create()
+     *                   .registerWorkflowIndex(config -> new JpaWorkflowIndex(
+     *                           new JpaTransactionalExecutorProvider(entityManagerFactory),
+     *                           config.getComponent(Converter.class)
+     *                   ));
+     * }</pre>
+     * <p>
+     * An {@link io.axoniq.framework.workflow.index.inmemory.InMemoryWorkflowIndex} only fits a single node whose tokens
+     * are in an
+     * {@link org.axonframework.messaging.eventhandling.processing.streaming.token.store.inmemory.InMemoryTokenStore},
+     * and a workflow module refuses any other combination.
+     *
+     * @param indexBuilder builds the {@link WorkflowIndex} from the configuration
+     * @return this configurer, for a fluent API
+     * @since 5.5.0
+     */
+    public WorkflowConfigurer registerWorkflowIndex(ComponentBuilder<WorkflowIndex> indexBuilder) {
+        requireNonNull(indexBuilder, "The WorkflowIndex builder must not be null.");
+        delegate.componentRegistry(cr -> cr.registerComponent(WorkflowIndex.class, indexBuilder));
         return this;
     }
 

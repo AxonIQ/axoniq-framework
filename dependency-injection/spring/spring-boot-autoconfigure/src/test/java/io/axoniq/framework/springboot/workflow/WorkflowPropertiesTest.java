@@ -157,6 +157,18 @@ class WorkflowPropertiesTest {
         }
     }
 
+    @Test
+    void theWorkflowIndexReadsTheEventStoreUnlessThePropertyNamesAnotherStore() {
+        contextRunner.run(context -> assertThat(context.getBean(WorkflowProperties.class).getIndex().getStore())
+                .isEqualTo(WorkflowProperties.IndexStore.EVENT_STORE));
+        contextRunner.withPropertyValues("axon.workflow.index.store=event-store")
+                     .run(context -> assertThat(context.getBean(WorkflowProperties.class).getIndex().getStore())
+                             .isEqualTo(WorkflowProperties.IndexStore.EVENT_STORE));
+        contextRunner.withPropertyValues("axon.workflow.index.store=jdbc")
+                     .run(context -> assertThat(context.getBean(WorkflowProperties.class).getIndex().getStore())
+                             .isEqualTo(WorkflowProperties.IndexStore.JDBC));
+    }
+
     @Configuration
     @EnableConfigurationProperties(WorkflowProperties.class)
     static class TestConfiguration {

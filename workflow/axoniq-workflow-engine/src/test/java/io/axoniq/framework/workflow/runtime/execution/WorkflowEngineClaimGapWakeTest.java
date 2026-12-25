@@ -135,6 +135,8 @@ class WorkflowEngineClaimGapWakeTest {
                 new InMemoryWorkflowExecutionRepository(),
                 mock(WorkflowCancellationService.class),
                 workflowStore,
+                new EventSourcedWorkflowIndex(workflowStore),
+                "orders",
                 restoreUnitOfWorkFactory()
         );
         checkpointingSupport = new WorkflowEngineCheckpointingSupport(workflowEngine, 0L);

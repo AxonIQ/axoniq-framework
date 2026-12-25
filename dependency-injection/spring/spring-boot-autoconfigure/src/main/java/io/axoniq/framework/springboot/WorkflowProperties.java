@@ -89,6 +89,7 @@ public class WorkflowProperties {
     private long checkpointInterval = 0L;
     private final HistoryProcessorProperties history = new HistoryProcessorProperties();
     private final SnapshotProperties snapshots = new SnapshotProperties();
+    private final IndexProperties index = new IndexProperties();
 
     /**
      * Returns the number of segments to initialize the workflow event processor with.
@@ -246,6 +247,66 @@ public class WorkflowProperties {
      */
     public SnapshotProperties getSnapshots() {
         return snapshots;
+    }
+
+    /**
+     * The workflow index properties of the workflow engine, under the {@code axon.workflow.index} prefix.
+     *
+     * @return the workflow index properties of the workflow engine
+     */
+    public IndexProperties getIndex() {
+        return index;
+    }
+
+    /**
+     * The properties of the workflow index, the store a segment claim reads its running workflows and open waits from.
+     */
+    public static class IndexProperties {
+
+        private IndexStore store = IndexStore.EVENT_STORE;
+
+        /**
+         * Returns where the workflow index reads from.
+         * <p>
+         * Defaults to {@link IndexStore#EVENT_STORE}.
+         *
+         * @return where the workflow index reads from
+         */
+        public IndexStore getStore() {
+            return store;
+        }
+
+        /**
+         * Sets where the workflow index reads from.
+         * <p>
+         * Defaults to {@link IndexStore#EVENT_STORE}.
+         *
+         * @param store where the workflow index reads from
+         */
+        public void setStore(IndexStore store) {
+            this.store = store;
+        }
+    }
+
+    /**
+     * The places a workflow index can read from.
+     */
+    public enum IndexStore {
+
+        /**
+         * Reads the event store on every segment claim. Needs no tables and works with every token store.
+         */
+        EVENT_STORE,
+
+        /**
+         * Keeps rows through JPA, on the {@code EntityManagerFactory} of the application.
+         */
+        JPA,
+
+        /**
+         * Keeps rows through JDBC, on the {@code DataSource} of the application.
+         */
+        JDBC
     }
 
     /**

@@ -3,6 +3,24 @@
 
 All the enhancements and features which have been introduced to our major releases of the Axoniq Framework are noted here.
 
+[#release_5_5]
+== Release 5.5
+
+=== Features
+
+- Workflow index: tells the workflow engine which workflows run and which waits are open when a node claims a segment. The default one reads the event store, as before. The JPA and the JDBC workflow index store rows per segment, so a segment claim reads only the running workflows, the open waits and the hibernated workflows of its own segment. A query of the workflow manager for live workflows, such as a cancellation, then reads the rows of its candidates instead of sourcing every running workflow. A hibernated workflow stays out of memory across a segment claim, also after a crash. See xref:workflows:configuration.adoc#workflow-index[Workflow index].
+
+=== Upgrade notes
+
+The workflow index needs no change on upgrade: the default one has no tables, no settings and no new start checks.
+
+To store rows, set `axon.workflow.index.store` to `jpa` or `jdbc` in a Spring Boot application, or register the workflow index on the `WorkflowConfigurer`.
+Such a workflow index needs four tables in the database of the token store, and every node must use it.
+So stop every node before the change, see xref:workflows:configuration.adoc#workflow-index-upgrades[Upgrades and token resets].
+
+`findMany(...).requestStepCancellation(...)` of the workflow manager answers `true` only when it recorded a step cancellation, as `findOne(...)` does.
+It answers `false` for an unknown step or a step that is cancelled already, even when a live workflow matched.
+
 [#release_5_4]
 == Release 5.4
 

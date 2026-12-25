@@ -12,10 +12,12 @@ import io.axoniq.framework.workflow.dsl.api.WorkflowContext;
 import io.axoniq.framework.workflow.history.inmemory.InMemoryWorkflowHistoryRepository;
 import io.axoniq.framework.workflow.history.inmemory.MutableWorkflowHistoryRepository;
 import io.axoniq.framework.workflow.history.inmemory.WorkflowHistoryProjector;
+import io.axoniq.framework.workflow.index.inmemory.InMemoryWorkflowIndex;
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowConfiguration;
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowContextFactory;
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowDefinition;
 import io.axoniq.framework.workflow.runtime.api.manager.WorkflowManager;
+import io.axoniq.framework.messaging.eventstreaming.checkpoint.CheckpointingProgressStrategyFactory;
 import io.axoniq.framework.workflow.runtime.execution.CheckpointingEventHandlingComponentHandlingAny;
 import io.axoniq.framework.workflow.runtime.execution.EventHandlingComponentHandlingAny;
 import io.axoniq.framework.workflow.runtime.execution.InMemoryWorkflowExecutionRepository;
@@ -26,6 +28,7 @@ import io.axoniq.framework.workflow.runtime.execution.WorkflowConfigurationRegis
 import io.axoniq.framework.workflow.runtime.execution.WorkflowEngine;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowEngineCheckpointingSupport;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowExecutionRepository;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowIndex;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowScheduler;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowStore;
 import io.axoniq.framework.workflow.runtime.util.MetadataUtils;
@@ -48,6 +51,7 @@ import org.axonframework.messaging.eventhandling.configuration.EventProcessorMod
 import org.axonframework.messaging.eventhandling.processing.streaming.pooled.PooledStreamingEventProcessorConfiguration;
 import org.axonframework.messaging.eventhandling.processing.streaming.pooled.PooledStreamingEventProcessorModule;
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.SequenceOverridingEventHandlingComponent;
+import org.axonframework.messaging.eventhandling.processing.streaming.progress.SegmentProgressStrategyFactory;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.TokenStore;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.inmemory.InMemoryTokenStore;
 import org.axonframework.messaging.eventstreaming.EventCriteria;
@@ -95,6 +99,7 @@ class SimpleWorkflowModule<C extends WorkflowContext>
      */
     private static final int POST_PROCESSOR_SHUTDOWN_PHASE = Phase.LOCAL_MESSAGE_HANDLER_REGISTRATIONS;
     private static final int PRE_PROCESSOR_START_PHASE = Phase.INBOUND_EVENT_CONNECTORS - 10;
+    private static final String MONGO_TOKEN_STORE = "io.axoniq.framework.mongo.token.MongoTokenStore";
 
     private final Class<C> contextType;
     private final List<ComponentBuilder<List<ConditionedWorkflowConfiguration<C>>>> configBuilders = new ArrayList<>();
@@ -309,6 +314,8 @@ class SimpleWorkflowModule<C extends WorkflowContext>
                                           c.getComponent(WorkflowExecutionRepository.class, executionRepositoryName()),
                                           c.getComponent(WorkflowCancellationService.class, cancellationServiceName()),
                                           c.getComponent(WorkflowStore.class),
+                                          c.getComponent(WorkflowIndex.class),
+                                          name,
                                           c.getComponent(UnitOfWorkFactory.class)
                                   ))
                                   .onStart(Phase.LOCAL_MESSAGE_HANDLER_REGISTRATIONS, (c, engine) -> {
@@ -352,6 +359,8 @@ class SimpleWorkflowModule<C extends WorkflowContext>
                                           c.getComponent(WorkflowExecutionRepository.class, executionRepositoryName()),
                                           c.getComponent(WorkflowCancellationService.class, cancellationServiceName()),
                                           c.getComponent(WorkflowStore.class),
+                                          c.getComponent(WorkflowIndex.class),
+                                          name,
                                           c.getComponent(UnitOfWorkFactory.class),
                                           c.getComponent(
                                                   ExecutorService.class,
@@ -415,16 +424,101 @@ class SimpleWorkflowModule<C extends WorkflowContext>
             Configuration config,
             PooledStreamingEventProcessorConfiguration psepConfig
     ) {
-        return engineConfigCustomizer.apply(defaultProcessorConfig(config, psepConfig))
-                                     // Start at the head of the stream. A workflow reacts to events published after
-                                     // it was deployed. The pooled streaming default (first token) would start a
-                                     // workflow for every historical start event, duplicating work still owned by
-                                     // the process it replaces.
-                                     .initialToken(source -> source.latestToken(null))
-                                     .eventCriteria(SimpleWorkflowModule::eventCriteria)
-                                     .addSegmentChangeListener(config.getComponent(
-                                             WorkflowSegmentChangeListener.class, segmentChangeListenerName()
-                                     ));
+        defaultProcessorConfig(config, psepConfig);
+        var index = config.getComponent(WorkflowIndex.class);
+        if (!index.isEventSourced()) {
+            // The engine writes the rows of the index while the processor stores a token. A position that is not
+            // stored checks no owner, so the claim of the segment is checked instead.
+            psepConfig.progressStrategyFactoryBuilder(CheckpointingProgressStrategyFactory.detecting(
+                    psepConfig.processorName(),
+                    // Read once the processor is constructed: a later customization may set the token store.
+                    psepConfig::tokenStore
+            ));
+        }
+        var processorConfig =
+                engineConfigCustomizer.apply(psepConfig)
+                                      // Start at the head of the stream. A workflow reacts to events published after
+                                      // it was deployed. The pooled streaming default (first token) would start a
+                                      // workflow for every historical start event, duplicating work still owned by
+                                      // the process it replaces.
+                                      .initialToken(source -> source.latestToken(null))
+                                      .eventCriteria(SimpleWorkflowModule::eventCriteria)
+                                      .addSegmentChangeListener(config.getComponent(
+                                              WorkflowSegmentChangeListener.class, segmentChangeListenerName()
+                                      ));
+        if (index.isEventSourced()) {
+            return processorConfig;
+        }
+        requireDurableTokenStore(index, processorConfig.tokenStore());
+        var progressStrategy = processorConfig.progressStrategyFactoryBuilder();
+        return processorConfig.progressStrategyFactoryBuilder(
+                components -> requireFullyDeferred(progressStrategy.apply(components))
+        );
+    }
+
+    /**
+     * Fails when the workflow index may survive a restart while the processor keeps its tokens in memory. The token is
+     * the position of the index: after a restart, a processor without stored tokens starts at the head of the stream,
+     * while the index is still initialized, so its claims would miss the workflows whose start the index did not store
+     * yet. Every index other than an {@link InMemoryWorkflowIndex} is taken to survive a restart.
+     * <p>
+     * Also fails when an {@link InMemoryWorkflowIndex} is combined with any other token store: such a token store may be
+     * shared by several nodes, and the rows of one node do not hold the changes another node made before it advanced
+     * the token of a segment.
+     * <p>
+     * Also fails with a {@code MongoTokenStore}: no workflow index stores its rows in MongoDB, so the rows cannot join
+     * the transaction of the token.
+     */
+    private void requireDurableTokenStore(WorkflowIndex index, @Nullable TokenStore tokenStore) {
+        // By name, as the MongoDB module is not a dependency of the engine.
+        if (tokenStore != null && tokenStore.getClass().getName().startsWith(MONGO_TOKEN_STORE)) {
+            throw new AxonConfigurationException(
+                    "The event processor of workflow module " + name + " keeps its tokens in a MongoTokenStore, "
+                            + "which a workflow index that stores its rows does not support. Use the default "
+                            + "workflow index: remove axon.workflow.index.store in a Spring Boot application, or do "
+                            + "not register an index."
+            );
+        }
+        if (!(index instanceof InMemoryWorkflowIndex) && tokenStore instanceof InMemoryTokenStore) {
+            throw new AxonConfigurationException(
+                    "The event processor of workflow module " + name + " keeps its tokens in an InMemoryTokenStore, "
+                            + "while the workflow engine keeps a workflow index that may survive a restart, a "
+                            + index.getClass().getName() + ". After a restart, a claim would miss the running "
+                            + "workflows whose start the index did not store yet. Register a durable TokenStore, such "
+                            + "as a JpaTokenStore, or set one through the processorConfiguration of the workflow "
+                            + "module."
+            );
+        }
+        if (index instanceof InMemoryWorkflowIndex && tokenStore != null
+                && !(tokenStore instanceof InMemoryTokenStore)) {
+            throw new AxonConfigurationException(
+                    "The event processor of workflow module " + name + " keeps its tokens in a "
+                            + tokenStore.getClass().getName() + ", while the workflow engine keeps its workflow "
+                            + "index in an InMemoryWorkflowIndex. Another node may advance a segment past changes "
+                            + "the rows of this node do not hold, so a later claim would miss running workflows. "
+                            + "Register a JpaWorkflowIndex or a JdbcWorkflowIndex in the database of the token store."
+            );
+        }
+    }
+
+    /**
+     * Returns the given progress strategy, unless the processor would store tokens on its own. With an index that
+     * stores its rows, the engine stores the row changes before the processor stores a token past them. A processor
+     * with ordinary event handling components stores a token at the end of every batch instead, and one with another
+     * progress strategy may store tokens past changes that are not stored yet. Either way, a later claim could miss
+     * running workflows.
+     */
+    private SegmentProgressStrategyFactory requireFullyDeferred(SegmentProgressStrategyFactory progressStrategy) {
+        if (!(progressStrategy instanceof CheckpointingProgressStrategyFactory checkpointing)
+                || !checkpointing.isFullyDeferred()) {
+            throw new AxonConfigurationException(
+                    "The event processor of workflow module " + name + " must let the workflow engine decide when "
+                            + "to store its tokens, as the workflow index stores its rows. Remove the event handling "
+                            + "components that do not checkpoint on their own from this processor, and do not replace "
+                            + "its progress strategy."
+            );
+        }
+        return progressStrategy;
     }
 
     private ComponentDefinition<Object> engineStartHandlerComponent(String moduleName, String engineName) {
@@ -434,9 +528,15 @@ class SimpleWorkflowModule<C extends WorkflowContext>
                                           PRE_PROCESSOR_START_PHASE,
                                           (c, ignored) -> {
                                               requireEventStore(moduleName, c);
+                                              // Checks the token store first: with an unsupported one, creating the
+                                              // tables of the index does not help.
+                                              c.getComponent(PooledStreamingEventProcessorConfiguration.class);
                                               WorkflowEngine engine = c.getComponent(WorkflowEngine.class, engineName);
-                                              return c.getComponent(StreamableEventSource.class)
-                                                      .latestToken(null)
+                                              return c.getComponent(WorkflowIndex.class)
+                                                      .checkTables()
+                                                      .thenCompose(checked -> c.getComponent(
+                                                              StreamableEventSource.class
+                                                      ).latestToken(null))
                                                       .thenCompose(engine::start);
                                           }
                                   );

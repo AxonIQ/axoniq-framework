@@ -29,10 +29,13 @@ import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Flow;
 import java.util.concurrent.SubmissionPublisher;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 /**
@@ -48,6 +51,7 @@ public class SimpleWorkflowManager implements WorkflowManager {
     private final WorkflowExecutionRepository executionRepository;
     private final WorkflowCancellationService cancellationService;
     private final WorkflowStore workflowStore;
+    private final WorkflowEngineIndexSupport index;
     private final UnitOfWorkFactory unitOfWorkFactory;
     private final Executor executor;
 
@@ -58,6 +62,9 @@ public class SimpleWorkflowManager implements WorkflowManager {
      * @param executionRepository repository containing live workflow executions
      * @param cancellationService service delivering cancellation requests to live workflows
      * @param workflowStore       store the state of a non-live workflow is sourced from
+     * @param workflowIndex       index that tells which workflows run
+     * @param name                name of the workflow module, which keeps its rows in the index apart from those of
+     *                            other modules
      * @param unitOfWorkFactory   factory for the unit of work each such sourcing runs in
      * @param executor            executor used for asynchronous manager operations
      */
@@ -65,6 +72,8 @@ public class SimpleWorkflowManager implements WorkflowManager {
                                  WorkflowExecutionRepository executionRepository,
                                  WorkflowCancellationService cancellationService,
                                  WorkflowStore workflowStore,
+                                 WorkflowIndex workflowIndex,
+                                 String name,
                                  UnitOfWorkFactory unitOfWorkFactory,
                                  Executor executor) {
         this.historyRepository = Objects.requireNonNull(historyRepository,
@@ -77,6 +86,12 @@ public class SimpleWorkflowManager implements WorkflowManager {
         this.unitOfWorkFactory = Objects.requireNonNull(unitOfWorkFactory,
                                                         "The UnitOfWorkFactory must not be null.");
         this.executor = Objects.requireNonNull(executor, "The executor must not be null.");
+        // Only reads, so it runs no workflow and notes no wake time.
+        this.index = new WorkflowEngineIndexSupport(workflowIndex,
+                                                    new EventSourcedWorkflowIndex(workflowStore),
+                                                    name,
+                                                    unitOfWorkFactory,
+                                                    workflowId -> false);
     }
 
     private static Stream<String> explicitWorkflowIds(WorkflowStateQuery query) {
@@ -125,6 +140,18 @@ public class SimpleWorkflowManager implements WorkflowManager {
      * it exists and still matches the query.
      */
     private CompletableFuture<List<WorkflowState>> matching(WorkflowStateQuery query) {
+        return matching(query, Set.of(), candidates -> CompletableFuture.completedFuture(workflowId -> true));
+    }
+
+    /**
+     * Resolves the states matching a query, like {@link #matching(WorkflowStateQuery)}, with the given extra
+     * candidates, sourcing only the candidates the filter accepts that the given function returns for them.
+     */
+    private CompletableFuture<List<WorkflowState>> matching(
+            WorkflowStateQuery query,
+            Set<String> extraCandidates,
+            Function<List<String>, CompletableFuture<Predicate<String>>> sourceable
+    ) {
         return executionRepository.findAll(query)
                                   .thenCombine(historyRepository.findAll(query), (liveExecutions, history) -> {
                                       var byId = new LinkedHashMap<String, WorkflowState>();
@@ -132,10 +159,13 @@ public class SimpleWorkflowManager implements WorkflowManager {
                                       var candidates = new LinkedHashSet<String>();
                                       history.stream().map(WorkflowHistory::workflowId).forEach(candidates::add);
                                       explicitWorkflowIds(query).forEach(candidates::add);
+                                      candidates.addAll(extraCandidates);
                                       candidates.removeAll(byId.keySet());
                                       return new Merge(byId, List.copyOf(candidates));
                                   })
-                                  .thenCompose(merge -> sourceAll(merge.candidates()).thenApply(sourced -> {
+                                  .thenCompose(merge -> sourceable.apply(merge.candidates()).thenCompose(
+                                          filter -> sourceAll(merge.candidates().stream().filter(filter).toList())
+                                  ).thenApply(sourced -> {
                                       for (WorkflowState state : sourced) {
                                           if (WorkflowStateQueryMatcher.matches(query, state)) {
                                               merge.byId().putIfAbsent(state.workflowId(), state);
@@ -165,26 +195,34 @@ public class SimpleWorkflowManager implements WorkflowManager {
 
     /**
      * Resolves the live workflows matching a query: the executions in memory, plus the workflows registered for
-     * cancellation that are not in memory, sourced from the {@link WorkflowStore}. A workflow that runs on another
-     * segment is not registered here, so it never matches.
+     * cancellation that are not in memory, plus the other {@link RunningWorkflows running workflows} among the
+     * candidates. Every one that is not in memory is sourced from the {@link WorkflowStore}. Only the workflows in
+     * memory or registered for cancellation are returned, as this node cannot cancel a workflow that runs on another.
      */
     private CompletableFuture<List<WorkflowState>> matchingLive(WorkflowStateQuery query) {
         // TODO #872 - Source only the workflows the query can match, instead of every workflow that is not in memory.
-        return executionRepository.findAll(query).thenCompose(executions -> {
-            var byId = new LinkedHashMap<String, WorkflowState>();
-            executions.forEach(execution -> byId.putIfAbsent(execution.state().workflowId(), execution.state()));
-            var notInMemory = cancellationService.registeredWorkflowIds()
-                                                 .stream()
-                                                 .filter(workflowId -> executionRepository.findById(workflowId)
-                                                                                          .isEmpty())
-                                                 .toList();
-            return sourceAll(notInMemory).thenApply(sourced -> {
-                sourced.stream()
-                       .filter(state -> WorkflowStateQueryMatcher.matches(query, state))
-                       .forEach(state -> byId.putIfAbsent(state.workflowId(), state));
-                return List.copyOf(byId.values());
-            });
-        });
+        var registered = cancellationService.registeredWorkflowIds();
+        return matching(query, registered, candidates -> running(candidates, registered))
+                .thenApply(states -> states.stream()
+                                           .filter(state -> registered.contains(state.workflowId())
+                                                   || executionRepository.findById(state.workflowId()).isPresent())
+                                           .toList());
+    }
+
+    /**
+     * Returns a filter for the running workflows among the given candidates. A workflow registered for cancellation
+     * runs on this node. For the others, the filter reads the {@link WorkflowIndex}.
+     */
+    private CompletableFuture<Predicate<String>> running(List<String> candidates, Set<String> registered) {
+        var unknown = candidates.stream().filter(workflowId -> !registered.contains(workflowId)).toList();
+        if (unknown.isEmpty()) {
+            return CompletableFuture.completedFuture(registered::contains);
+        }
+        return unitOfWorkFactory.create("workflow-manager-running-workflows").executeWithResult(
+                context -> index.running(unknown, context).thenApply(
+                        running -> workflowId -> registered.contains(workflowId) || running.contains(workflowId)
+                )
+        );
     }
 
     private CompletableFuture<Optional<WorkflowState>> singleMatch(WorkflowStateQuery query) {
@@ -342,7 +380,8 @@ public class SimpleWorkflowManager implements WorkflowManager {
                     )));
                 }
                 return CompletableFuture.allOf(operations.toArray(CompletableFuture[]::new))
-                                        .thenApply(ignored -> !operations.isEmpty());
+                                        .thenApply(ignored -> operations.stream()
+                                                                        .anyMatch(CompletableFuture::resultNow));
             });
         }
 
