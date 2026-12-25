@@ -1,2 +1,4 @@
+*** xref:migration:paths/deadlines.adoc[[.advanced-framework]#Deadline Migration#]
+*** xref:migration:paths/event-schedulers.adoc[[.advanced-framework]#Event Scheduler Migration#]
 *** xref:advanced-migration:paths/5.0-to-5.1.adoc[]
 *** xref:advanced-migration:paths/5.2.0-to-5.2.1.adoc[]

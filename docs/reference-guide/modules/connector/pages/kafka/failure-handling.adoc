@@ -1,0 +1,114 @@
+[.axoniq-feature]
+[#kafka_failure_handling]
+= Handling Failures
+:navtitle: Failure Handling
+
+A record from Kafka can fail in two ways: the handler of its event fails, or the record carries no event that the codec can decode.
+The two sources deal with both differently, because a streamable source leaves failures to its pooled streaming processor, while a subscribable source deals with them itself.
+
+[#streamable_failures]
+== Failures of a streamable source
+
+A pooled streaming processor that reads a streamable source handles failed events as it does for events from the event store: with its error handling, and, when configured, with its xref:dead-letter-queue:index.adoc[dead-letter queue].
+The dead-letter queue parks a failed event together with all later events of the same sequence, by default the same partition, so that the events of a sequence are never processed out of order.
+The application retries the parked events through the processor, and Axoniq Platform shows and manages them.
+
+A failure of the source itself, such as a record that the `FAIL` undecodable-record policy rejects or a lost position, fails the processor's event stream.
+The processor reports it as an error, and retries according to its error handling.
+
+[#failed_records]
+== Failed events of a subscribable source
+
+The subscribable source deals with an event whose handling fails itself, according to its `FailedRecordPolicy`:
+
+[cols="1,3"]
+|===
+|Policy |Behavior
+
+|`RETRY` (default)
+|Processes the record again after a delay that grows with every attempt, from `retry-initial-backoff` to `retry-max-backoff`. Only the record's partition waits; its offset is not committed past the record until it is processed.
+
+|`SKIP`
+|Logs a warning and continues with the next record. The event is not processed again.
+|===
+
+With xref:kafka/consuming.adoc#batches[batches], the policy applies to the whole batch.
+
+The policy only sees the failures that the subscribing processor's error handler propagates, as the default `PropagatingErrorHandler` does.
+With an error handler that logs failures instead, the event counts as processed: its offset is committed, and the policy never applies.
+Records that carry no event, or cannot be deserialized or decoded, are not subject to this policy, but to the `UndecodableRecordPolicy`, see <<undecodable_records>>.
+
+To park failed events rather than retry or skip them, read the topic with a streamable source, and configure a dead-letter queue for its processor, see <<streamable_failures>>.
+
+[#consumer_failures]
+== Rebalances and consumer failures
+
+A failed offset commit, for example during a rebalance, is logged as a warning: the records it covers are delivered again, to the same or to another member of the group.
+When Kafka takes a partition away while its records are processed, the source stops processing that partition's records after the record, or the batch, in progress, waiting at most the revocation timeout for it, and commits the progress.
+A consumer that fails unexpectedly, for example because the broker is unreachable or its host name does not resolve yet, rejoins the group with a new Kafka consumer, after a delay that grows with consecutive failures.
+A failure that retrying cannot resolve, such as invalid client settings or failed authentication or authorization, stops all consumers of the source instead, also with several consumers per instance: the source logs the failure once, as an error, and reports it through its status, see <<source_status>>.
+
+[#source_status]
+== Source status and health
+
+A subscribable source deals with failed events itself, so the subscribing processor that reads it does not report an error when the source stops.
+The `KafkaConnectorStatus` component, which the connector registers, reports the status of every subscribable source by name instead: `Running`, `Stopped`, or `Failed` with the failure that stopped its consumers, such as failed authentication or an error on a consumer's thread.
+It reports the source itself, also when an event transformation decorates it.
+
+[source,java]
+----
+include::example$connector/kafka/KafkaConfig.java[tag=status,indent=0]
+----
+
+A failed source stays failed until it starts consuming again, for example after the application restarts.
+Transient failures, such as an unreachable broker, are retried and leave the source running.
+
+A running source may still not progress on single partitions.
+`Running.stoppedPartitions()` lists them, with the offset and the reason:
+
+* `UNDECODABLE_RECORD`: the `FAIL` undecodable-record policy rejected the record at that offset, see <<undecodable_records>>.
+* `RETENTION_GAP`: the committed offset no longer exists, and the `FAIL` retention gap policy applies.
+* `RETRYING`: the `RETRY` failed-record policy retries the record at that offset, with the number of failed attempts and the last failure.
+
+A partition leaves the list once it progresses again, or once Kafka assigns it to another consumer, which then reports it.
+Each application instance reports the partitions its own consumers own.
+
+`KafkaSourceStatus` is sealed: a `switch` over `Running`, `Stopped` and `Failed` covers every status, without a `default` branch.
+
+In Spring Boot, with Spring Boot Actuator on the classpath, the `kafkaConnector` health indicator reports `DOWN` while a subscribable source has failed, with the status of every source and the cause of each failure in its details, and `UP` otherwise.
+The details of a running source also list its stopped partitions.
+Those leave the indicator `UP`: restarting the application does not resolve them, so they call for an alert rather than a restart.
+The details include the messages of the exceptions that stopped a source or failed a retried record, which can carry data of the events involved.
+Spring Boot shows health details only as far as `management.endpoint.health.show-details` allows, which is `never` by default; keep it restricted, for example to `when-authorized`, where that data must not leak.
+Disable the indicator with `management.health.kafka-connector.enabled=false`.
+
+A source that failed, for example because authentication failed, stays stopped until the application restarts.
+To have the platform restart the application, include the indicator in the liveness group of Spring Boot's health endpoint, which Kubernetes liveness probes use:
+
+[source,text]
+----
+management.endpoint.health.probes.enabled=true
+management.endpoint.health.group.liveness.include=livenessState,kafkaConnector
+----
+
+Spring Boot recommends keeping external systems out of liveness checks, because their outage would restart every instance at once.
+The `kafkaConnector` indicator only reports `DOWN` for failures that retrying cannot resolve, not while Kafka is unreachable, so an outage of Kafka does not restart the application.
+
+Streamable sources are not part of this status: a failure of a streamable source fails the event stream of the pooled streaming processor that reads it, and the processor reports it as an error and retries it according to its error handling.
+
+[#undecodable_records]
+== Records that carry no event
+
+Topics are not always written by Axon applications alone.
+The `UndecodableRecordPolicy` decides what happens to a record that carries no event in the format of the configured codec.
+The same policy applies to malformed records: a record whose key or value cannot be deserialized, or that the codec fails to decode, whatever the exception it throws, such as a record with an unreadable timestamp header.
+`SKIP_AND_LOG`, the default, skips the record with a warning naming its position and, for a malformed record, the cause.
+A skipped record still counts as consumed.
+
+`FAIL` stops consumption at that record:
+
+* The streamable source fails the event stream with an `UndecodableRecordException`. The processor reports the problem, and when it retries, reopens the stream from its last stored position and hits the record again.
+* The subscribable source stops consuming the record's partition at that record, and logs an error. The `FailedRecordPolicy` does not apply, so the record is neither retried nor skipped: the partition stays paused, and its committed offset never moves past the record. Other partitions are not affected. The partition is consumed again from that record when Kafka assigns it again, for example after a restart.
+
+To get past such a record, fix the codec, or switch to `SKIP_AND_LOG`.
+For the subscribable source, moving the consumer group's offset past the record also works, for example with Kafka's `kafka-consumer-groups` tool while the application is stopped.

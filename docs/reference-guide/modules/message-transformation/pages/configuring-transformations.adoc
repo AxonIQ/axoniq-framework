@@ -51,6 +51,13 @@ include::example$messagetransformation/configuringtransformations/SpringConfigur
 Both approaches do the same thing: they provide one `EventTransformerChain` component, and the event store then applies it on every read.
 Register no chain and the event store is left untouched.
 
+[#event_sources]
+=== Event sources other than the event store
+
+Event processors can also read from sources other than the event store, such as the sources of the xref:connector:kafka/index.adoc[Kafka connector].
+The same enhancer decorates every component registered as a `StreamableEventSource` or `SubscribableEventSource` with the chain, so their events are transformed as they are read, just like those of the event store.
+Components registered as a more specific type are not decorated: the event store, for instance, already has its own decorator, and an event bus only carries events published by the application itself.
+
 The chain is built once at startup and is immutable afterwards.
 The xref:message-transformation:demo.adoc[course catalog example] assembles a fuller chain the same way, adding a rename, a split, and more version hops alongside the drop shown here.
 

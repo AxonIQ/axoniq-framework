@@ -55,8 +55,19 @@ See xref:multi-tenancy:tenant-sequencing.adoc[Tenant sequencing] for command and
 **Tenant-aware dead-letter queues are not supported yet.**
 Nothing yet replaces the extension's `MultiTenantDeadLetterProcessor#forTenant`, so a dead letter is not routed per tenant for the time being.
 
-**Event scheduling and deadlines have no equivalent.**
-The extension's `MultiTenantEventScheduler` has nothing to be made tenant-aware, since Axon Framework 5 carries neither an event scheduler nor a deadline manager, as xref:migration:paths/index.adoc#what-is-not-yet-there[what is not yet there] covers.
+**Event schedulers are not tenant-aware yet.**
+Nothing replaces the extension's `MultiTenantEventScheduler` so far.
+The event schedulers in `axoniq-legacy`, which keep events scheduled by Axon Framework 4 nodes firing, schedule in a single context.
+That's why, under multi-tenancy, the Spring Boot auto-configuration of `axoniq-legacy` registers an `EventScheduler` that rejects each call, until you define a tenant-aware `EventScheduler` bean or disable multi-tenancy.
+The xref:migration:paths/event-schedulers.adoc#axon-server[event scheduler migration] has the details, and link:https://github.com/AxonIQ/axoniq-framework/issues/866[issue #866,role=external,window=_blank] tracks a tenant-aware event scheduler.
+
+**Saga deadlines lose their tenant.**
+The extension had no tenant-aware deadline manager, but its `TenantCorrelationProvider` put `tenantId` on every deadline, so a fired deadline still found its tenant.
+The deadline managers in `axoniq-legacy` keep their deadlines in a single store and copy only the correlation data into a deadline, which no longer includes `tenantId`.
+A deadline that a running saga schedules therefore fires without a tenant, and its handler fails as soon as it sends a command or appends an event.
+Registering a `CorrelationDataProvider` for `tenantId` across the application carries the tenant into the deadline again.
+Deadlines that Axon Framework 4 stored already carry `tenantId`.
+link:https://github.com/AxonIQ/axoniq-framework/issues/886[Issue #886,role=external,window=_blank] tracks tenant-aware sagas and deadlines.
 
 [#step-dependency]
 == Step 1: Swap the dependency

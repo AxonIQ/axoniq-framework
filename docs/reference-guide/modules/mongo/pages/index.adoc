@@ -1,6 +1,6 @@
 [.axoniq-feature]
-= Mongo Support Module
-:navtitle: Mongo support module
+= Mongo
+:navtitle: Mongo
 
 The Axoniq MongoDB module stores the state of Axoniq Framework components in link:https://www.mongodb.com/[MongoDB].
 It provides two components:
@@ -43,7 +43,7 @@ The module is tested against MongoDB 7.0, using version 5.15 of the MongoDB Java
 |===
 |Page |Contents
 
-|xref:mongo:mongo-template.adoc[MongoDB setup]
+|xref:mongo:mongo-template.adoc[Configuration]
 |The `MongoTemplate` that provides the collections both components use, including the database and collection names, the transaction components and how they interact, and what to keep in mind when mixing MongoDB with relational components.
 
 |xref:mongo:token-store.adoc[Token Store]
