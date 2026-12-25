@@ -266,6 +266,9 @@ public final class CheckpointingProgressStrategy implements SegmentProgressStrat
      * cover the agreed position) does it fall back to persisting the
      * {@link TrackingTokenUtils#lowerBound(java.util.Collection) lowerBound} of the reported tokens, so the claim can still be
      * released and the uncovered tail is simply reprocessed on the next claim.
+     * <p>
+     * A position the stored token already covers is not persisted. A participant reports such a position when the
+     * segment only skipped events since the last event it handled.
      */
     @Override
     public CompletableFuture<Void> onSegmentReleased(ProcessingContext processingContext) {
@@ -285,7 +288,7 @@ public final class CheckpointingProgressStrategy implements SegmentProgressStrat
                                         + "storing the lowest reported safe token.",
                                 segment, error);
                     return TrackingTokenUtils.lowerBound(reported.values());
-                })), processingContext)
+                })).thenApply(this::unlessStored), processingContext)
                 // The claim must be released regardless of whether a final token could be stored: if a component's
                 // release future failed (so no safe token could even be determined) or the store itself failed, leave
                 // the stored token where it is and let the uncovered tail be reprocessed from there on the next claim.
@@ -297,6 +300,17 @@ public final class CheckpointingProgressStrategy implements SegmentProgressStrat
                                 segment, error);
                     return emptyCompletedFuture();
                 });
+    }
+
+    /**
+     * Returns {@code null} when the stored token already covers the given {@code position}, as there is nothing to
+     * store, and the {@code position} otherwise.
+     */
+    private @Nullable TrackingToken unlessStored(@Nullable TrackingToken position) {
+        TrackingToken stored = context.lastStoredToken();
+        return position != null && stored != null && TrackingTokenUtils.coversWhenUnwrapped(stored, position)
+                ? null
+                : position;
     }
 
     @Override

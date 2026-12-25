@@ -13,6 +13,9 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
 import org.apache.logging.log4j.core.Logger;
 import org.apache.logging.log4j.core.test.appender.ListAppender;
+import org.axonframework.messaging.core.unitofwork.ProcessingContext;
+import org.axonframework.messaging.core.unitofwork.UnitOfWorkTestUtils;
+import org.axonframework.messaging.eventhandling.processing.streaming.progress.SegmentProgressContext;
 import org.axonframework.messaging.eventhandling.processing.streaming.progress.SegmentProgressStrategyFactory;
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.GlobalSequenceTrackingToken;
@@ -23,6 +26,8 @@ import org.junit.jupiter.api.*;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -102,6 +107,82 @@ class CheckpointingProgressStrategyTest extends CheckpointingProgressStrategyTes
                            .stream()
                            .filter(event -> event.getLevel() == Level.WARN)
                            .toList();
+        }
+    }
+
+    @Nested
+    class ReleaseBehindTheStoredToken {
+
+        @Test
+        void aReleasePositionTheStoredTokenAlreadyCoversIsNotPersisted() {
+            // given -- the stored token moved to position 5 past skipped events, the participant handled up to 3
+            RecordingProgressContext context = new RecordingProgressContext(new GlobalSequenceTrackingToken(5L));
+            Checkpointing participant = new Checkpointing() {
+                @Override
+                public CompletableFuture<TrackingToken> onCheckpointAdvanced(Segment segment,
+                                                                             TrackingToken requested) {
+                    return CompletableFuture.completedFuture(requested);
+                }
+
+                @Override
+                public CompletableFuture<TrackingToken> onSegmentReleased(Segment segment, TrackingToken upTo) {
+                    return CompletableFuture.completedFuture(new GlobalSequenceTrackingToken(3L));
+                }
+            };
+            CheckpointingProgressStrategy testSubject =
+                    new CheckpointingProgressStrategy(context, List.of(participant), false);
+
+            // when
+            UnitOfWorkTestUtils.SIMPLE_FACTORY.create()
+                                              .executeWithResult(testSubject::onSegmentReleased)
+                                              .orTimeout(2, TimeUnit.SECONDS)
+                                              .join();
+
+            // then
+            assertThat(context.persisted).isEmpty();
+        }
+    }
+
+    /**
+     * A {@link SegmentProgressContext} of a segment that consumed and stored up to the same position, recording the
+     * positions it is asked to persist.
+     */
+    private static class RecordingProgressContext implements SegmentProgressContext {
+
+        private final TrackingToken position;
+        private final List<TrackingToken> persisted = new CopyOnWriteArrayList<>();
+
+        private RecordingProgressContext(TrackingToken position) {
+            this.position = position;
+        }
+
+        @Override
+        public Segment segment() {
+            return Segment.ROOT_SEGMENT;
+        }
+
+        @Override
+        public TrackingToken lastConsumedToken() {
+            return position;
+        }
+
+        @Override
+        public TrackingToken lastStoredToken() {
+            return position;
+        }
+
+        @Override
+        public void scheduleWorker() {
+            // No worker to schedule.
+        }
+
+        @Override
+        public CompletableFuture<Void> persistProgress(@Nullable TrackingToken candidate,
+                                                       ProcessingContext processingContext) {
+            if (candidate != null) {
+                persisted.add(candidate);
+            }
+            return CompletableFuture.completedFuture(null);
         }
     }
 
