@@ -147,8 +147,7 @@ public class WorkflowConfigurer implements ApplicationConfigurer {
      * WorkflowConfigurer.create()
      *                   .registerWorkflowIndex(config -> new JpaWorkflowIndex(
      *                           new JpaTransactionalExecutorProvider(entityManagerFactory),
-     *                           config.getComponent(Converter.class),
-     *                           JpaWorkflowIndexConfiguration.DEFAULT
+     *                           config.getComponent(Converter.class)
      *                   ));
      * }</pre>
      * <p>

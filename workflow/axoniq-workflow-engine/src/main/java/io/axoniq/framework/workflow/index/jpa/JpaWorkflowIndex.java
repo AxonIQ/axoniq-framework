@@ -46,15 +46,12 @@ import static java.util.Objects.requireNonNull;
 /**
  * JPA implementation of {@link WorkflowIndex}, on the entities {@link WorkflowIndexEntry},
  * {@link WorkflowIndexWaitEntry}, {@link WorkflowIndexInitialization} and {@link WorkflowIndexSegmentEntry}. Give it
- * the {@link TransactionalExecutorProvider} of the token store, so the rows and the token commit together. When the
- * index lives in another database, use
- * {@link JpaWorkflowIndexConfiguration#storesWithToken(boolean) storesWithToken(false)}.
+ * the {@link TransactionalExecutorProvider} of the token store, so the rows and the token commit together.
  * <p>
  * Example usage:
  * <pre>{@code
  * WorkflowConfigurer.create().registerWorkflowIndex(config -> new JpaWorkflowIndex(
- *         new JpaTransactionalExecutorProvider(entityManagerFactory), config.getComponent(Converter.class),
- *         JpaWorkflowIndexConfiguration.DEFAULT));
+ *         new JpaTransactionalExecutorProvider(entityManagerFactory), config.getComponent(Converter.class)));
  * }</pre>
  *
  * @author Stefan Dragisic
@@ -71,23 +68,19 @@ public class JpaWorkflowIndex implements WorkflowIndex {
 
     private final TransactionalExecutorProvider<EntityManager> transactionalExecutorProvider;
     private final Converter converter;
-    private final boolean storesWithToken;
 
     /**
      * Creates a JPA workflow index.
      *
      * @param transactionalExecutorProvider provides the {@link TransactionalExecutor} every statement runs through
      * @param converter                     converts the associations of a wait to and from the bytes of its row
-     * @param configuration                 the configuration of this index
      */
     public JpaWorkflowIndex(TransactionalExecutorProvider<EntityManager> transactionalExecutorProvider,
-                            Converter converter,
-                            JpaWorkflowIndexConfiguration configuration) {
+                            Converter converter) {
         this.transactionalExecutorProvider = requireNonNull(
                 transactionalExecutorProvider, "The TransactionalExecutorProvider must not be null."
         );
         this.converter = requireNonNull(converter, "The Converter must not be null.");
-        this.storesWithToken = requireNonNull(configuration, "The configuration must not be null.").storesWithToken();
     }
 
     @Override
@@ -272,11 +265,6 @@ public class JpaWorkflowIndex implements WorkflowIndex {
                                                       .getResultList()
                 )
         );
-    }
-
-    @Override
-    public boolean storesWithToken() {
-        return storesWithToken;
     }
 
     private void apply(EntityManager entityManager, String module, WorkflowIndexChange change, List<Object> added) {

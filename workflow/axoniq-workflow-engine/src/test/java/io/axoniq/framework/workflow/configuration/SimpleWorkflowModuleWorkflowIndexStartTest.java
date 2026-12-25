@@ -11,7 +11,6 @@ import io.axoniq.framework.workflow.configuration.AbstractEventSourcedEntityRepo
 import io.axoniq.framework.workflow.dsl.api.EventConditions;
 import io.axoniq.framework.workflow.index.inmemory.InMemoryWorkflowIndex;
 import io.axoniq.framework.workflow.index.jpa.JpaWorkflowIndex;
-import io.axoniq.framework.workflow.index.jpa.JpaWorkflowIndexConfiguration;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndex;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
@@ -77,8 +76,7 @@ class SimpleWorkflowModuleWorkflowIndexStartTest {
     void refusesAnIndexThatSurvivesARestartWhileTheTokensAreKeptInMemory() {
         // given
         var index = new JpaWorkflowIndex(new JpaTransactionalExecutorProvider(entityManagerFactory),
-                                         new JacksonConverter(),
-                                         JpaWorkflowIndexConfiguration.DEFAULT);
+                                         new JacksonConverter());
 
         // when / then
         assertThatThrownBy(() -> start(index, UnaryOperator.identity()))
@@ -132,8 +130,7 @@ class SimpleWorkflowModuleWorkflowIndexStartTest {
                 "jakarta.persistence.schema-generation.database.action", "none"
         ))) {
             var index = new JpaWorkflowIndex(new JpaTransactionalExecutorProvider(withoutTables),
-                                             new JacksonConverter(),
-                                             JpaWorkflowIndexConfiguration.DEFAULT);
+                                             new JacksonConverter());
             Supplier<TokenStore> durableTokenStore = () -> new JpaTokenStore(
                     new JpaTransactionalExecutorProvider(entityManagerFactory),
                     new JacksonConverter(),

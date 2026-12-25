@@ -59,7 +59,7 @@ import java.util.function.Supplier;
  * checkpoint, so a crash or a release replays the queued events instead of skipping them.
  * <p>
  * When a segment is released or when the application stops, hibernated workflows are forgotten. With a
- * {@link WorkflowIndex} that keeps wake times, the next claim of the segment, on any node, adopts the hibernated
+ * {@link WorkflowIndex}, the next claim of the segment, on any node, adopts the hibernated
  * workflows that no event touched after the stored token, instead of loading them into memory. An adopted workflow
  * wakes only once the claim started its restored executions, so a wake never starts a body twice and never runs one
  * while the segment catches up. Without such an index, the next claim restores every running workflow of the segment,

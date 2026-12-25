@@ -180,24 +180,6 @@ class WorkflowConfigurerHibernationWithWorkflowIndexTest extends WorkflowConfigu
             assertThat(rows().runningWorkflowIds()).containsExactly(workflowId);
             assertThat(rows().wakesAt()).isEmpty();
         }
-
-        @Test
-        void carryNoWakeTimeWhenTheIndexDoesNotStoreWithTheToken() {
-            // given
-            index = new InMemoryWorkflowIndex(false);
-            var stopped = start(true);
-            var workflowId = startWorkflow(stopped, "wait", "order-1", WAIT_STEP);
-            awaitHibernated(stopped, workflowId);
-
-            // when
-            stopped.shutdown();
-
-            // then: the release stored the rows without a wake time, so the next node loads the workflow into memory
-            assertThat(rows().runningWorkflowIds()).containsExactly(workflowId);
-            assertThat(rows().wakesAt()).isEmpty();
-            var restarted = start(true);
-            await().atMost(5, TimeUnit.SECONDS).until(() -> inMemory(restarted, workflowId));
-        }
     }
 
     @Nested

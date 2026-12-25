@@ -46,23 +46,6 @@ import java.util.concurrent.ConcurrentHashMap;
 public class InMemoryWorkflowIndex implements WorkflowIndex {
 
     private final Map<String, ModuleRows> modules = new ConcurrentHashMap<>();
-    private final boolean storesWithToken;
-
-    /**
-     * Creates an index that {@link #storesWithToken() stores with the token}, as no other node can hold its segments.
-     */
-    public InMemoryWorkflowIndex() {
-        this(true);
-    }
-
-    /**
-     * Creates an index that reports the given answer for {@link #storesWithToken()}.
-     *
-     * @param storesWithToken whether this index reports to store its rows with the token
-     */
-    public InMemoryWorkflowIndex(boolean storesWithToken) {
-        this.storesWithToken = storesWithToken;
-    }
 
     @Override
     public CompletableFuture<Optional<WorkflowIndexRows>> load(String module,
@@ -160,11 +143,6 @@ public class InMemoryWorkflowIndex implements WorkflowIndex {
             rows.initialized = true;
         }
         return CompletableFuture.completedFuture(null);
-    }
-
-    @Override
-    public boolean storesWithToken() {
-        return storesWithToken;
     }
 
     private ModuleRows rowsOf(String module) {

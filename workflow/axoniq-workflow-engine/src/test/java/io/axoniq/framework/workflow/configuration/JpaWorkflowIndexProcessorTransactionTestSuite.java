@@ -15,7 +15,6 @@ import io.axoniq.framework.workflow.dsl.api.StepStatus;
 import io.axoniq.framework.workflow.dsl.api.Timing;
 import io.axoniq.framework.workflow.dsl.api.WaitForStepDefinition;
 import io.axoniq.framework.workflow.index.jpa.JpaWorkflowIndex;
-import io.axoniq.framework.workflow.index.jpa.JpaWorkflowIndexConfiguration;
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowExecution;
 import io.axoniq.framework.workflow.runtime.association.Associations;
 import io.axoniq.framework.workflow.runtime.execution.DefaultEventNameCustomizer;
@@ -109,8 +108,7 @@ abstract class JpaWorkflowIndexProcessorTransactionTestSuite {
         // The schema is created with the factory and dropped with it, so every test starts with empty tables.
         entityManagerFactory = Persistence.createEntityManagerFactory("workflow-index", jdbcProperties());
         index = new JpaWorkflowIndex(new JpaTransactionalExecutorProvider(entityManagerFactory),
-                                     new JacksonConverter(),
-                                     JpaWorkflowIndexConfiguration.DEFAULT);
+                                     new JacksonConverter());
     }
 
     @AfterEach
@@ -253,8 +251,7 @@ abstract class JpaWorkflowIndexProcessorTransactionTestSuite {
         module.withHibernation();
         var configurer = WorkflowConfigurer.create();
         configurer.registerWorkflowIndex(cfg -> new JpaWorkflowIndex(transactions,
-                                                     cfg.getComponent(GeneralConverter.class),
-                                                     JpaWorkflowIndexConfiguration.DEFAULT));
+                                                     cfg.getComponent(GeneralConverter.class)));
         configurer.componentRegistry(cr -> cr
                 .registerComponent(EventStorageEngine.class, cfg -> storageEngine)
                 .registerComponent(TokenStore.class, cfg -> new JpaTokenStore(

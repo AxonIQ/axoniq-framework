@@ -36,8 +36,7 @@ class JpaWorkflowIndexTest extends WorkflowIndexTestSuite {
         // The schema is created with the factory and dropped with it, so every test starts with empty tables.
         entityManagerFactory = Persistence.createEntityManagerFactory("workflow-index");
         return new JpaWorkflowIndex(new JpaTransactionalExecutorProvider(entityManagerFactory),
-                                    new JacksonConverter(),
-                                    JpaWorkflowIndexConfiguration.DEFAULT);
+                                    new JacksonConverter());
     }
 
     @Override
@@ -56,8 +55,7 @@ class JpaWorkflowIndexTest extends WorkflowIndexTestSuite {
                     "jakarta.persistence.schema-generation.database.action", "none"
             ))) {
                 var index = new JpaWorkflowIndex(new JpaTransactionalExecutorProvider(withoutTables),
-                                                 new JacksonConverter(),
-                                                 JpaWorkflowIndexConfiguration.DEFAULT);
+                                                 new JacksonConverter());
 
                 // when / then
                 assertThat(index.checkTables())

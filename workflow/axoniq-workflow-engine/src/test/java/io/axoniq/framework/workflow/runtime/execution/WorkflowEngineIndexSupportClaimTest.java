@@ -334,10 +334,5 @@ class WorkflowEngineIndexSupportClaimTest {
                     new IllegalStateException("Duplicate key for module " + module)
             ));
         }
-
-        @Override
-        public boolean storesWithToken() {
-            return delegate.storesWithToken();
-        }
     }
 }

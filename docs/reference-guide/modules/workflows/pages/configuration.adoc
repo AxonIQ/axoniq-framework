@@ -346,7 +346,6 @@ The in-memory workflow index loses its rows when the application stops, so every
 include::example$workflows/configuration/ConfigurationExamples.java[tag=workflow-index-jpa,indent=0]
 ----
 <.> The `JpaWorkflowIndex` uses the `TransactionalExecutorProvider` of the token store, so a write of rows joins the transaction that stores the token.
-<.> The default configuration, for a workflow index in the database of the token store.
 
 `JdbcWorkflowIndex` keeps the rows in a database through JDBC:
 
@@ -355,7 +354,7 @@ include::example$workflows/configuration/ConfigurationExamples.java[tag=workflow
 include::example$workflows/configuration/ConfigurationExamples.java[tag=workflow-index-jdbc,indent=0]
 ----
 <.> The `JdbcWorkflowIndex` uses the `TransactionalExecutorProvider` of the token store, so a write of rows joins the transaction that stores the token.
-<.> The default configuration, for a workflow index in the database of the token store, with the default table and column names.
+<.> The default configuration, with the default table and column names.
 
 A write of rows joins the transaction of the token only when the unit of work of the processor binds a JDBC connection to its processing context, as the Spring transaction manager does.
 
@@ -413,25 +412,15 @@ A database that enforces these lengths rejects a longer value, and the segment t
 
 === Database of the token store
 
-Keep the workflow index in the database of the token store.
-The engine then writes the rows in the transaction of the token, so the rows and the token are committed together.
+The workflow index must be in the database of the token store.
+The engine writes the rows in the transaction of the token, so the rows and the token are committed together.
 For this, the processor must run its unit of work in a JPA transaction of that database.
 Storing the token checks that the node still owns the segment, so a node that lost its segment claim writes nothing.
 
-The time a hibernated workflow wakes at is a fact of one node, not of an event.
-The engine stores it only under that check.
-When the workflow index is in another database than the token store, configure `storesWithToken(false)`:
-
-[source,java]
-----
-include::example$workflows/configuration/ConfigurationExamples.java[tag=workflow-index-other-database,indent=0]
-----
-
-The engine then writes the rows in a transaction of their own, before the processor stores the token.
-Without the owner check of the token, a node that lost its segment claim can still write rows, such as the row of a workflow that ended on another node since.
-The next claim of that segment removes such a row.
-A segment claim still reads its running workflows and open waits from the rows.
-The rows hold no wake time, so a segment claim replays the hibernated workflows of the segment, as it does without a workflow index.
+IMPORTANT: Do not use a workflow index in another database than the token store.
+A `MongoTokenStore` is not supported: the application does not start with both.
+Run without a workflow index then.
+In a Spring Boot application, set `axon.workflow.index.enabled=false` for that.
 
 [[workflow-index-initialization]]
 === Initialization
@@ -536,10 +525,6 @@ The <<workflow-index,workflow index>> is configured with `axon.workflow.index.*`
 |`enabled`
 |`true`
 |Registers a workflow index bean, when the application has a `GeneralConverter` bean and an `EntityManagerFactory` or `DataSource` bean. `false` turns the workflow index off.
-
-|`stores-with-token`
-|not set
-|Whether the workflow index is in the database of the token store. Not set, it is `true` when the token store has the type of the workflow index: a `JpaTokenStore` for the JPA one, a `JdbcTokenStore` for the JDBC one. Set it to `false` when the token store uses another database.
 |===
 
 The workflow index follows the type of the token store:

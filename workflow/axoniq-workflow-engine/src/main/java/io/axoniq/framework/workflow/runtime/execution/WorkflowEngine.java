@@ -522,12 +522,11 @@ public class WorkflowEngine implements
         return fromRows.thenCompose(rows -> {
             if (support != null && rows.isPresent()) {
                 var claimed = rows.get();
-                var hibernated = support.keepsWakeTimes() ? claimed.hibernated() : HibernatedWorkflows.NONE;
                 return restoreRunningWorkflows(segment,
                                                claimed.runningWorkflowIds(),
                                                sourcingContext,
                                                executionContext,
-                                               adoptsAsHibernated(segment, hibernated, claim))
+                                               adoptsAsHibernated(segment, claimed.hibernated(), claim))
                         .thenApply(ignored -> new ClaimedWorkflows(claimed.runningWorkflowIds(), claimed.waits()));
             }
             return workflowStore.loadRunningWorkflows(sourcingContext).thenCompose(

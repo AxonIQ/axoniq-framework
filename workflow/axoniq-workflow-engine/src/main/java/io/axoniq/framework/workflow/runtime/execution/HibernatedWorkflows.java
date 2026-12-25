@@ -31,11 +31,6 @@ import java.util.Optional;
 public record HibernatedWorkflows(Map<String, HibernatedWorkflow> workflows) {
 
     /**
-     * No hibernated workflows, for a segment without wake times.
-     */
-    public static final HibernatedWorkflows NONE = new HibernatedWorkflows(Map.of());
-
-    /**
      * Creates a record, copying the given workflows.
      *
      * @param workflows the hibernated workflows by workflow identifier

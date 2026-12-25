@@ -54,8 +54,7 @@ import static java.util.Objects.requireNonNull;
  * schema, it writes the same tables as the {@link io.axoniq.framework.workflow.index.jpa.JpaWorkflowIndex}. Give it the
  * {@link TransactionalExecutorProvider} of the token store, such as a
  * {@link org.axonframework.messaging.core.unitofwork.transaction.jdbc.JdbcTransactionalExecutorProvider} on the
- * {@code DataSource} of a {@code JdbcTokenStore}, so the rows and the token commit together. When the index lives in
- * another database, use {@link JdbcWorkflowIndexConfiguration#storesWithToken(boolean) storesWithToken(false)}.
+ * {@code DataSource} of a {@code JdbcTokenStore}, so the rows and the token commit together.
  * <p>
  * Create the tables with {@link #createSchema(WorkflowIndexTableFactory, ProcessingContext)}, or with a tool of your
  * own. Example usage:
@@ -77,7 +76,6 @@ public class JdbcWorkflowIndex implements WorkflowIndex {
 
     private final TransactionalExecutorProvider<Connection> transactionalExecutorProvider;
     private final Converter converter;
-    private final boolean storesWithToken;
     private final WorkflowIndexSchema schema;
 
     /**
@@ -94,9 +92,7 @@ public class JdbcWorkflowIndex implements WorkflowIndex {
                 transactionalExecutorProvider, "The TransactionalExecutorProvider must not be null."
         );
         this.converter = requireNonNull(converter, "The Converter must not be null.");
-        requireNonNull(configuration, "The configuration must not be null.");
-        this.storesWithToken = configuration.storesWithToken();
-        this.schema = configuration.schema();
+        this.schema = requireNonNull(configuration, "The configuration must not be null.").schema();
     }
 
     /**
@@ -321,11 +317,6 @@ public class JdbcWorkflowIndex implements WorkflowIndex {
                     }
                 })
         );
-    }
-
-    @Override
-    public boolean storesWithToken() {
-        return storesWithToken;
     }
 
     private void apply(Connection connection, String module, WorkflowIndexChange change) throws SQLException {

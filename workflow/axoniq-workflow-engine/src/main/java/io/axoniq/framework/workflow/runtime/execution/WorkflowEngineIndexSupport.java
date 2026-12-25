@@ -154,9 +154,8 @@ final class WorkflowEngineIndexSupport {
     }
 
     /**
-     * Notes that the given workflow hibernated, unless the index does not {@link #keepsWakeTimes() keep wake times} or
-     * the end of the workflow was noted. A copy that missed its end, as another node ended it, hibernates as if it
-     * still ran, and its wake time would add the removed row again.
+     * Notes that the given workflow hibernated, unless the end of the workflow was noted. A copy that missed its end,
+     * as another node ended it, hibernates as if it still ran, and its wake time would add the removed row again.
      *
      * @param segment    the segment that owns the workflow, or {@code null} outside a segmented processor
      * @param workflowId the identifier of the workflow
@@ -190,19 +189,9 @@ final class WorkflowEngineIndexSupport {
     }
 
     private void noteWakesAt(@Nullable Segment segment, String workflowId, Optional<Instant> wakesAt) {
-        if (segment != null && keepsWakeTimes()) {
+        if (segment != null) {
             pendingOf(segment).noteWakesAt(workflowId, wakesAt);
         }
-    }
-
-    /**
-     * Returns whether the rows keep wake times: only with an index that
-     * {@link WorkflowIndex#storesWithToken() stores with the token}, so a node that lost its segment cannot store one.
-     *
-     * @return {@code true} when a claim reads its hibernated workflows from the rows
-     */
-    boolean keepsWakeTimes() {
-        return index.storesWithToken();
     }
 
     /**
@@ -238,10 +227,6 @@ final class WorkflowEngineIndexSupport {
         var stored = new WorkflowIndexChanges(changes, position);
         logger.debug("Storing {} index change(s) of segment {} with token [{}].",
                      changes.size(), segment.getSegmentId(), token);
-        if (!index.storesWithToken()) {
-            return index.store(module, stored, null)
-                        .thenRun(() -> pendingChanges.forget(covered, wakesAt, movePosition));
-        }
         // Registered before the store, on the thread of the transaction. A rolled back transaction forgets nothing.
         context.runOnAfterCommit(committed -> pendingChanges.forget(covered, wakesAt, movePosition));
         return index.store(module, stored, context);
@@ -302,7 +287,7 @@ final class WorkflowEngineIndexSupport {
             }
             long from = tailStart.getAsLong();
             return readTail(new Claim(segment, rows), from, eventStore, sourcingContext).thenApply(claim -> {
-                var claimed = claim.rows(keepsWakeTimes());
+                var claimed = claim.rows();
                 var pendingChanges = pendingOf(segment);
                 pendingChanges.hinted(claim.hinted());
                 pendingChanges.note(null, claim.changes());
@@ -340,7 +325,7 @@ final class WorkflowEngineIndexSupport {
                 return CompletableFuture.completedFuture(Optional.<Set<String>>empty());
             }
             return readTail(new Claim(Segment.ROOT_SEGMENT, loaded.get()), position.getAsLong(), eventStore, context)
-                    .thenApply(claim -> Optional.of(claim.rows(false).runningWorkflowIds()));
+                    .thenApply(claim -> Optional.of(claim.rows().runningWorkflowIds()));
         }).exceptionally(failure -> {
             logger.warn("Could not read the running workflows of module [{}] from the workflow index; sourcing them "
                                 + "instead.", module, failure);
@@ -726,16 +711,14 @@ final class WorkflowEngineIndexSupport {
             return hinted;
         }
 
-        private ClaimedRows rows(boolean adoptHibernated) {
+        private ClaimedRows rows() {
             var hibernated = new HashMap<String, HibernatedWorkflows.HibernatedWorkflow>();
-            if (adoptHibernated) {
-                // A wake time stored with the token holds while the workflow runs and the tail does not touch it.
-                wakesAt.forEach((workflowId, wakes) -> {
-                    if (running.contains(workflowId) && !touched.contains(workflowId)) {
-                        hibernated.put(workflowId, new HibernatedWorkflows.HibernatedWorkflow(wakes));
-                    }
-                });
-            }
+            // A wake time stored with the token holds while the workflow runs and the tail does not touch it.
+            wakesAt.forEach((workflowId, wakes) -> {
+                if (running.contains(workflowId) && !touched.contains(workflowId)) {
+                    hibernated.put(workflowId, new HibernatedWorkflows.HibernatedWorkflow(wakes));
+                }
+            });
             return new ClaimedRows(Set.copyOf(running),
                                    List.copyOf(waits.values()),
                                    new HibernatedWorkflows(hibernated));

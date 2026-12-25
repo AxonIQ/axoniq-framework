@@ -7,7 +7,6 @@
  */
 package io.axoniq.framework.springboot;
 
-import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.DeprecatedConfigurationProperty;
 
@@ -266,7 +265,6 @@ public class WorkflowProperties {
     public static class IndexProperties {
 
         private boolean enabled = true;
-        private @Nullable Boolean storesWithToken;
 
         /**
          * Returns whether a workflow index is registered.
@@ -284,26 +282,6 @@ public class WorkflowProperties {
          */
         public void setEnabled(boolean enabled) {
             this.enabled = enabled;
-        }
-
-        /**
-         * Returns whether the rows of the workflow index are written in the transaction of the token.
-         *
-         * @return whether the rows are written with the token, or {@code null} to follow the token store
-         */
-        public @Nullable Boolean getStoresWithToken() {
-            return storesWithToken;
-        }
-
-        /**
-         * Sets whether the rows of the workflow index are written in the transaction of the token. When unset, it is
-         * {@code true} when the token store has the type of the index: a {@code JpaTokenStore} for the JPA index, a
-         * {@code JdbcTokenStore} for the JDBC index. Set {@code false} when the token store uses another database.
-         *
-         * @param storesWithToken whether the rows are written with the token, or {@code null} to follow the token store
-         */
-        public void setStoresWithToken(@Nullable Boolean storesWithToken) {
-            this.storesWithToken = storesWithToken;
         }
     }
 

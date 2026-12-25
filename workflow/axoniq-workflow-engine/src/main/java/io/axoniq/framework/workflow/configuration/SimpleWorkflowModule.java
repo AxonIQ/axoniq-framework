@@ -100,6 +100,7 @@ class SimpleWorkflowModule<C extends WorkflowContext>
      */
     private static final int POST_PROCESSOR_SHUTDOWN_PHASE = Phase.LOCAL_MESSAGE_HANDLER_REGISTRATIONS;
     private static final int PRE_PROCESSOR_START_PHASE = Phase.INBOUND_EVENT_CONNECTORS - 10;
+    private static final String MONGO_TOKEN_STORE = "io.axoniq.framework.mongo.token.MongoTokenStore";
 
     private final Class<C> contextType;
     private final List<ComponentBuilder<List<ConditionedWorkflowConfiguration<C>>>> configBuilders = new ArrayList<>();
@@ -468,8 +469,19 @@ class SimpleWorkflowModule<C extends WorkflowContext>
      * Also fails when an {@link InMemoryWorkflowIndex} is combined with any other token store: such a token store may be
      * shared by several nodes, and the rows of one node do not hold the changes another node made before it advanced
      * the token of a segment.
+     * <p>
+     * Also fails with a {@code MongoTokenStore}: no workflow index stores its rows in MongoDB, so the rows cannot join
+     * the transaction of the token.
      */
     private void requireDurableTokenStore(WorkflowIndex index, @Nullable TokenStore tokenStore) {
+        // By name, as the MongoDB module is not a dependency of the engine.
+        if (tokenStore != null && tokenStore.getClass().getName().startsWith(MONGO_TOKEN_STORE)) {
+            throw new AxonConfigurationException(
+                    "The event processor of workflow module " + name + " keeps its tokens in a MongoTokenStore, "
+                            + "which the workflow index does not support. Run without a workflow index: set "
+                            + "axon.workflow.index.enabled=false in a Spring Boot application, or do not register one."
+            );
+        }
         if (!(index instanceof InMemoryWorkflowIndex) && tokenStore instanceof InMemoryTokenStore) {
             throw new AxonConfigurationException(
                     "The event processor of workflow module " + name + " keeps its tokens in an InMemoryTokenStore, "
@@ -518,6 +530,9 @@ class SimpleWorkflowModule<C extends WorkflowContext>
                                           PRE_PROCESSOR_START_PHASE,
                                           (c, ignored) -> {
                                               requireEventStore(moduleName, c);
+                                              // Checks the token store first: with an unsupported one, creating the
+                                              // tables of the index does not help.
+                                              c.getComponent(PooledStreamingEventProcessorConfiguration.class);
                                               WorkflowEngine engine = c.getComponent(WorkflowEngine.class, engineName);
                                               return c.getOptionalComponent(WorkflowIndex.class)
                                                       .map(WorkflowIndex::checkTables)

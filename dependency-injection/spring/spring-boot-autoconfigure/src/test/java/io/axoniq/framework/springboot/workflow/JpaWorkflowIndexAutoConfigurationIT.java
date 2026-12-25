@@ -12,7 +12,6 @@ import io.axoniq.framework.testcontainer.SharedAxonServerContainer;
 import io.axoniq.framework.workflow.annotation.Workflow;
 import io.axoniq.framework.workflow.dsl.simple.SimpleWorkflowContext;
 import io.axoniq.framework.workflow.index.jpa.JpaWorkflowIndex;
-import io.axoniq.framework.workflow.index.jpa.JpaWorkflowIndexConfiguration;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndex;
 import jakarta.persistence.EntityManagerFactory;
 import org.axonframework.common.configuration.AxonConfiguration;
@@ -119,18 +118,6 @@ class JpaWorkflowIndexAutoConfigurationIT {
         }
 
         @Test
-        void writesItsRowsWithTheTokenUnlessThePropertySaysOtherwise() {
-            try (var context = contextWith(WaitingWorkflowApplication.class, INDEX_ENABLED)) {
-                assertThat(context.getBean(WorkflowIndex.class).storesWithToken()).isTrue();
-            }
-            try (var context = contextWith(WaitingWorkflowApplication.class,
-                                           INDEX_ENABLED,
-                                           "--axon.workflow.index.stores-with-token=false")) {
-                assertThat(context.getBean(WorkflowIndex.class).storesWithToken()).isFalse();
-            }
-        }
-
-        @Test
         void yieldsToAWorkflowIndexBeanOfTheApplication() {
             try (var context = contextWith(WithOwnWorkflowIndex.class, INDEX_ENABLED)) {
                 assertThat(context.getBeansOfType(WorkflowIndex.class))
@@ -156,11 +143,9 @@ class JpaWorkflowIndexAutoConfigurationIT {
     class WithoutTheProperty {
 
         @Test
-        void registersAJpaWorkflowIndexThatStoresWithTheToken() {
+        void registersAJpaWorkflowIndex() {
             try (var context = contextWith(WaitingWorkflowApplication.class)) {
-                var index = context.getBean(WorkflowIndex.class);
-                assertThat(index).isInstanceOf(JpaWorkflowIndex.class);
-                assertThat(index.storesWithToken()).isTrue();
+                assertThat(context.getBean(WorkflowIndex.class)).isInstanceOf(JpaWorkflowIndex.class);
             }
         }
     }
@@ -274,8 +259,7 @@ class JpaWorkflowIndexAutoConfigurationIT {
         @Bean
         WorkflowIndex ownWorkflowIndex(EntityManagerFactory entityManagerFactory, GeneralConverter converter) {
             return new JpaWorkflowIndex(new JpaTransactionalExecutorProvider(entityManagerFactory),
-                                        converter,
-                                        JpaWorkflowIndexConfiguration.DEFAULT);
+                                        converter);
         }
     }
 

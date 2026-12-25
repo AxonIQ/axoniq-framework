@@ -131,11 +131,6 @@ class WorkflowEngineIndexSupportEndedWakeTimeTest {
         }
 
         @Override
-        public boolean storesWithToken() {
-            return true;
-        }
-
-        @Override
         public CompletableFuture<Optional<WorkflowIndexRows>> load(String module,
                                                                    Segment segment,
                                                                    @Nullable ProcessingContext context) {

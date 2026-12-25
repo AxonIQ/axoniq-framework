@@ -124,11 +124,8 @@ When a workflow hibernates, its row gets `wakesAt`, the nearest timeout of its o
 belongs to it. A workflow that made progress after it hibernated closed a wait or ended, and the claim reads both
 events. The rows replace the `HibernatedWorkflows` snapshot per segment: the engine stores none.
 
-`wakesAt` is a fact of one node, not of an event, so no event corrects it. The engine stores it only when the workflow
-index reports `storesWithToken()`, which puts it under the owner check. A workflow index in another database than the
-token store is configured with `JpaWorkflowIndexConfiguration.storesWithToken(false)`. Its rows are written in a
-transaction of their own, before the token. They hold no `wakesAt`, so a segment claim loads the hibernated workflows
-of the segment, as it does without a workflow index.
+`wakesAt` is a fact of one node, not of an event, so no event corrects it. The owner check of the token guards it, as
+the rows are stored in the transaction of the token. So the workflow index must be in the database of the token store.
 
 ### Alternatives considered
 
@@ -141,6 +138,8 @@ of the segment, as it does without a workflow index.
   together, at the cost of a claim rule across a split or a merge. Every node runs with the index instead.
 - **A token query for the workflow manager.** Not available: Axon Framework has no read-only token query. A copy of the
   token position in the index needs no change to Axon Framework.
+- **A workflow index in another database than the token store.** Rejected. Its rows need a transaction of their own, so
+  the owner check of the token does not guard them. It takes an extra setting, and the rows cannot hold `wakesAt`.
 - **Keeping the hibernation snapshot per segment next to the rows.** Rejected. It holds the same fact as `wakesAt` in a
   second place, it needs a `SnapshotStore`, and it is missing after a crash. `wakesAt` in the row is stored with the
   token, so it is there after a crash too.
@@ -154,7 +153,8 @@ of the segment, as it does without a workflow index.
   4,936,030 events without it. Peak heap is 451 MB against 2,107 MB. Wake latency and deadline lateness are equal.
 - A hibernated workflow stays out of memory across a segment claim on any node, also after a crash, and after a split
   or a merge.
-- The workflow index must be in the database of the token store to keep hibernated workflows out of memory.
+- The workflow index must be in the database of the token store. A `MongoTokenStore` is not supported: the processor
+  refuses to start with both.
 - The JPA and the JDBC workflow index add four tables. Each stored token also writes the rows that changed and, at
   least every 10 seconds, its position.
 - A query of the workflow manager for live workflows reads the rows of its candidates and the events after the lowest

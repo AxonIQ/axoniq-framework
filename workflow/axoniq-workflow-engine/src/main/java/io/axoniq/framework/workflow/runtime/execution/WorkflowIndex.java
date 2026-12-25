@@ -35,10 +35,8 @@ import java.util.function.Function;
  * with an index refuses to start when its processor has ordinary event handling components, stores its tokens in
  * another way, or keeps them in memory while the index survives a restart.
  * <p>
- * An index that does not {@link #storesWithToken() store with the token} lacks the owner check of the token. A node
- * that lost its segment can then still write the rows of events another node has handled since, such as the row of a
- * workflow that ended there. The next claim of that segment removes such a row: it restores the workflow, finds it
- * ended, and stores its end.
+ * The index must be in the database of the token store. The rows then join the transaction of the token, so the owner
+ * check of the token also guards the rows: a node that lost its segment stores neither.
  * <p>
  * The workflow manager cannot read the tokens without claiming them, so the index keeps a copy of the position of each
  * stored token, written with it. A query for live workflows reads the rows of its candidates and the events after the
@@ -61,8 +59,7 @@ import java.util.function.Function;
  * WorkflowConfigurer.create()
  *                   .registerWorkflowIndex(config -> new JpaWorkflowIndex(
  *                           config.getComponent(JpaTransactionalExecutorProvider.class),
- *                           config.getComponent(Converter.class),
- *                           JpaWorkflowIndexConfiguration.DEFAULT
+ *                           config.getComponent(Converter.class)
  *                   ));
  * }</pre>
  * <p>
@@ -125,15 +122,6 @@ public interface WorkflowIndex {
     CompletableFuture<Void> initialize(String module,
                                        Set<String> runningWorkflowIds,
                                        Collection<WaitAssociation> waits);
-
-    /**
-     * Returns whether a {@link #store(String, WorkflowIndexChanges, ProcessingContext) store} joins the transaction of
-     * the token write, so the owner check of the token also guards the rows. Only then does the engine store that a
-     * hibernated workflow woke, as that comes from one node, not from an event.
-     *
-     * @return {@code true} when rows and token are committed in one transaction
-     */
-    boolean storesWithToken();
 
     /**
      * Reads every table of this index once. A workflow module calls it on start, so tables that were never created fail

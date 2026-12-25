@@ -7,18 +7,24 @@
  */
 package io.axoniq.framework.springboot.autoconfig;
 
+import io.axoniq.framework.mongo.token.MongoTokenStore;
+import io.axoniq.framework.workflow.configuration.WorkflowConfigurer;
+import io.axoniq.framework.workflow.configuration.WorkflowModule;
+import io.axoniq.framework.workflow.dsl.api.EventConditions;
+import io.axoniq.framework.workflow.dsl.simple.SimpleWorkflowContext;
 import io.axoniq.framework.workflow.index.inmemory.InMemoryWorkflowIndex;
 import io.axoniq.framework.workflow.index.jdbc.JdbcWorkflowIndex;
 import io.axoniq.framework.workflow.index.jdbc.WorkflowIndexSchema;
 import io.axoniq.framework.workflow.index.jpa.JpaWorkflowIndex;
-import io.axoniq.framework.workflow.index.jpa.JpaWorkflowIndexConfiguration;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndex;
 import jakarta.persistence.EntityManagerFactory;
 import org.axonframework.conversion.DelegatingGeneralConverter;
 import org.axonframework.conversion.GeneralConverter;
 import org.axonframework.conversion.jackson.JacksonConverter;
+import org.axonframework.messaging.core.QualifiedName;
 import org.axonframework.messaging.core.unitofwork.transaction.jdbc.JdbcTransactionalExecutorProvider;
 import org.axonframework.messaging.core.unitofwork.transaction.jpa.JpaTransactionalExecutorProvider;
+import org.axonframework.messaging.eventhandling.processing.streaming.token.store.TokenStore;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.inmemory.InMemoryTokenStore;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.jdbc.JdbcTokenStore;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.jdbc.JdbcTokenStoreConfiguration;
@@ -32,6 +38,7 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import javax.sql.DataSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 /**
@@ -61,25 +68,10 @@ class JdbcWorkflowIndexAutoConfigurationTest {
     class WithoutJpa {
 
         @Test
-        void registersAJdbcIndexThatStoresWithAJdbcTokenStore() {
+        void registersAJdbcIndexWithAJdbcTokenStore() {
             testContext.withBean(JdbcTokenStore.class, JdbcWorkflowIndexAutoConfigurationTest.this::jdbcTokenStore)
-                       .run(context -> {
-                           assertThat(context.getBean(WorkflowIndex.class)).isInstanceOf(JdbcWorkflowIndex.class);
-                           assertThat(context.getBean(WorkflowIndex.class).storesWithToken()).isTrue();
-                       });
-        }
-
-        @Test
-        void registersAJdbcIndexThatStoresOnItsOwnWithAnotherTokenStore() {
-            testContext.withBean(JpaTokenStore.class, () -> new JpaTokenStore(
-                               new JpaTransactionalExecutorProvider(mock(EntityManagerFactory.class)),
-                               converter,
-                               JpaTokenStoreConfiguration.DEFAULT
-                       ))
-                       .run(context -> {
-                           assertThat(context.getBean(WorkflowIndex.class)).isInstanceOf(JdbcWorkflowIndex.class);
-                           assertThat(context.getBean(WorkflowIndex.class).storesWithToken()).isFalse();
-                       });
+                       .run(context -> assertThat(context.getBean(WorkflowIndex.class))
+                               .isInstanceOf(JdbcWorkflowIndex.class));
         }
 
         @Test
@@ -87,6 +79,31 @@ class JdbcWorkflowIndexAutoConfigurationTest {
             testContext.withBean(InMemoryTokenStore.class, InMemoryTokenStore::new)
                        .run(context -> assertThat(context.getBean(WorkflowIndex.class))
                                .isInstanceOf(InMemoryWorkflowIndex.class));
+        }
+
+        @Test
+        void registersAnIndexThatTheWorkflowModuleRefusesWithAMongoTokenStore() {
+            // given: declared as a TokenStore, as an application does
+            testContext.withBean(TokenStore.class, () -> mock(MongoTokenStore.class)).run(context -> {
+                var module = WorkflowModule.defaults("orders", SimpleWorkflowContext.class)
+                                           .definition(d -> d.declarative(c -> workflow -> {
+                                                             })
+                                                             .workflowName("orders")
+                                                             .on(c -> EventConditions.fromQualifiedName(
+                                                                     new QualifiedName("start")
+                                                             ))
+                                                             .notCustomized());
+                var configurer = WorkflowConfigurer.create()
+                                                   .registerWorkflowIndex(c -> context.getBean(WorkflowIndex.class));
+                configurer.componentRegistry(cr -> cr
+                        .registerComponent(TokenStore.class, c -> context.getBean(TokenStore.class))
+                        .registerModule(module));
+
+                // when / then
+                assertThatThrownBy(() -> configurer.build().start())
+                        .hasStackTraceContaining("keeps its tokens in a MongoTokenStore")
+                        .hasStackTraceContaining("axon.workflow.index.enabled=false");
+            });
         }
 
         @Test
@@ -110,25 +127,21 @@ class JdbcWorkflowIndexAutoConfigurationTest {
         }
 
         @Test
-        void registersAJpaIndexThatStoresWithAJpaTokenStore() {
+        void registersAJpaIndexWithAJpaTokenStore() {
             withJpa().withBean(JpaTokenStore.class, () -> new JpaTokenStore(
                              new JpaTransactionalExecutorProvider(mock(EntityManagerFactory.class)),
                              converter,
                              JpaTokenStoreConfiguration.DEFAULT
                      ))
-                     .run(context -> {
-                         assertThat(context.getBean(WorkflowIndex.class)).isInstanceOf(JpaWorkflowIndex.class);
-                         assertThat(context.getBean(WorkflowIndex.class).storesWithToken()).isTrue();
-                     });
+                     .run(context -> assertThat(context.getBean(WorkflowIndex.class))
+                             .isInstanceOf(JpaWorkflowIndex.class));
         }
 
         @Test
-        void registersAJdbcIndexThatStoresWithAJdbcTokenStore() {
+        void registersAJdbcIndexWithAJdbcTokenStore() {
             withJpa().withBean(JdbcTokenStore.class, JdbcWorkflowIndexAutoConfigurationTest.this::jdbcTokenStore)
-                     .run(context -> {
-                         assertThat(context.getBean(WorkflowIndex.class)).isInstanceOf(JdbcWorkflowIndex.class);
-                         assertThat(context.getBean(WorkflowIndex.class).storesWithToken()).isTrue();
-                     });
+                     .run(context -> assertThat(context.getBean(WorkflowIndex.class))
+                             .isInstanceOf(JdbcWorkflowIndex.class));
         }
 
         private ApplicationContextRunner withJpa() {
@@ -139,8 +152,7 @@ class JdbcWorkflowIndexAutoConfigurationTest {
     @Test
     void yieldsToAWorkflowIndexOfTheApplication() {
         var own = new JpaWorkflowIndex(new JpaTransactionalExecutorProvider(mock(EntityManagerFactory.class)),
-                                       converter,
-                                       JpaWorkflowIndexConfiguration.DEFAULT);
+                                       converter);
         testContext.withBean(WorkflowIndex.class, () -> own)
                    .run(context -> assertThat(context.getBean(WorkflowIndex.class)).isSameAs(own));
     }

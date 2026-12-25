@@ -101,12 +101,10 @@ class JdbcWorkflowIndexAutoConfigurationIT {
     }
 
     @Test
-    void registersAJdbcIndexThatStoresWithTheJdbcTokenStore() {
+    void registersAJdbcIndexWithTheJdbcTokenStore() {
         try (var context = contextWith(WaitingWorkflowApplication.class)) {
             assertThat(context.getBean(TokenStore.class)).isInstanceOf(JdbcTokenStore.class);
-            var index = context.getBean(WorkflowIndex.class);
-            assertThat(index).isInstanceOf(JdbcWorkflowIndex.class);
-            assertThat(index.storesWithToken()).isTrue();
+            assertThat(context.getBean(WorkflowIndex.class)).isInstanceOf(JdbcWorkflowIndex.class);
         }
     }
 

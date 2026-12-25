@@ -20,7 +20,6 @@ import io.axoniq.framework.workflow.index.jdbc.JdbcWorkflowIndex;
 import io.axoniq.framework.workflow.index.jdbc.JdbcWorkflowIndexConfiguration;
 import io.axoniq.framework.workflow.index.jdbc.PostgresWorkflowIndexTableFactory;
 import io.axoniq.framework.workflow.index.jpa.JpaWorkflowIndex;
-import io.axoniq.framework.workflow.index.jpa.JpaWorkflowIndexConfiguration;
 import io.axoniq.framework.workflow.runtime.execution.PayloadPropertyWorkflowIdProvider;
 import jakarta.persistence.EntityManagerFactory;
 import org.axonframework.common.configuration.Configuration;
@@ -217,8 +216,7 @@ public class ConfigurationExamples {
         WorkflowConfigurer.create()
                           .registerWorkflowIndex(config -> new JpaWorkflowIndex(
                                   transactions,
-                                  config.getComponent(GeneralConverter.class),
-                                  JpaWorkflowIndexConfiguration.DEFAULT                  // <2>
+                                  config.getComponent(GeneralConverter.class)
                           ))
                           .componentRegistry(registry -> registry.registerComponent(
                                   TokenStore.class,
@@ -229,17 +227,6 @@ public class ConfigurationExamples {
                                   )
                           ));
         // end::workflow-index-jpa[]
-    }
-
-    public void workflowIndexOtherDatabase(EntityManagerFactory indexEntityManagerFactory) {
-        // tag::workflow-index-other-database[]
-        WorkflowConfigurer.create()
-                          .registerWorkflowIndex(config -> new JpaWorkflowIndex(
-                                  new JpaTransactionalExecutorProvider(indexEntityManagerFactory),
-                                  config.getComponent(GeneralConverter.class),
-                                  JpaWorkflowIndexConfiguration.DEFAULT.storesWithToken(false)
-                          ));
-        // end::workflow-index-other-database[]
     }
 
     public void workflowIndexJdbc(DataSource dataSource) {

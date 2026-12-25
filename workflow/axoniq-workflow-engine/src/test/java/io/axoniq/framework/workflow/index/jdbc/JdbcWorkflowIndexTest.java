@@ -9,7 +9,6 @@ package io.axoniq.framework.workflow.index.jdbc;
 
 import io.axoniq.framework.workflow.index.suite.WorkflowIndexTestSuite;
 import io.axoniq.framework.workflow.index.jpa.JpaWorkflowIndex;
-import io.axoniq.framework.workflow.index.jpa.JpaWorkflowIndexConfiguration;
 import io.axoniq.framework.workflow.runtime.execution.WaitAssociation;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndex;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WaitOpened;
@@ -74,8 +73,7 @@ class JdbcWorkflowIndexTest extends WorkflowIndexTestSuite {
             // given: the tables the JPA index creates, and both indices on them
             try (var entityManagerFactory = Persistence.createEntityManagerFactory("workflow-index")) {
                 var jpa = new JpaWorkflowIndex(new JpaTransactionalExecutorProvider(entityManagerFactory),
-                                               new JacksonConverter(),
-                                               JpaWorkflowIndexConfiguration.DEFAULT);
+                                               new JacksonConverter());
                 // The URL of the persistence unit.
                 dataSource = dataSource("jdbc:hsqldb:mem:workflowindex");
                 var jdbc = jdbcIndex();
