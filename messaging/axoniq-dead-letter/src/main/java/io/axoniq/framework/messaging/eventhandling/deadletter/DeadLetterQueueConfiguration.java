@@ -16,7 +16,7 @@ import org.axonframework.common.AxonConfigurationException;
 import org.axonframework.common.configuration.ConfigurationExtension;
 import org.axonframework.common.infra.ComponentDescriptor;
 import org.axonframework.messaging.eventhandling.EventMessage;
-import org.axonframework.messaging.eventhandling.processing.streaming.pooled.PooledStreamingEventProcessorConfiguration;
+import org.axonframework.messaging.eventhandling.configuration.EventProcessorConfiguration;
 
 import static io.axoniq.framework.messaging.deadletter.ThrowableCause.truncated;
 import static org.axonframework.common.BuilderUtils.assertNonNull;
@@ -33,8 +33,8 @@ import static org.axonframework.common.BuilderUtils.assertPositive;
  *     <li>The maximum size of the sequence identifier cache</li>
  * </ul>
  * <p>
- * Implements {@link ConfigurationExtension} for {@link PooledStreamingEventProcessorConfiguration},
- * so it can be registered directly as a configuration extension:
+ * Implements {@link ConfigurationExtension} for {@link EventProcessorConfiguration}, so it can be registered directly
+ * as a configuration extension:
  * <pre>{@code
  * config.extend(DeadLetterQueueConfiguration.class, () -> new DeadLetterQueueConfiguration()
  *           .enabled()
@@ -49,8 +49,7 @@ import static org.axonframework.common.BuilderUtils.assertPositive;
  * @see CachingSequencedDeadLetterQueue
  * @since 5.1.0
  */
-public class DeadLetterQueueConfiguration
-        implements ConfigurationExtension<PooledStreamingEventProcessorConfiguration> {
+public class DeadLetterQueueConfiguration implements ConfigurationExtension<EventProcessorConfiguration> {
 
     /**
      * The default enqueue policy that always enqueues with a truncated cause message.
@@ -62,7 +61,8 @@ public class DeadLetterQueueConfiguration
     private EnqueuePolicy<EventMessage> enqueuePolicy = DEFAULT_ENQUEUE_POLICY;
     private boolean clearOnReset = true;
     private int cacheMaxSize = SequenceIdentifierCache.DEFAULT_MAX_SIZE;
-    private SequencedDeadLetterQueueFactory factory = (processingGroup, configuration) -> InMemorySequencedDeadLetterQueue.defaultQueue();
+    private SequencedDeadLetterQueueFactory factory =
+            (processingGroup, configuration) -> InMemorySequencedDeadLetterQueue.defaultQueue();
 
     /**
      * Creates a new {@code DeadLetterQueueConfiguration} with default settings for standalone use.
@@ -74,11 +74,11 @@ public class DeadLetterQueueConfiguration
     /**
      * Enables dead-letter queue functionality for this processor.
      * <p>
-     * When enabled, failed events will be stored in a dead-letter queue for later processing.
-     * The actual queue implementation is provided by a {@link org.axonframework.common.configuration.ComponentFactory}
-     * registered with the configuration.
+     * When enabled, failed events will be stored in a dead-letter queue for later processing. The actual queue
+     * implementation is provided by a {@link org.axonframework.common.configuration.ComponentFactory} registered with
+     * the configuration.
      *
-     * @return This configuration instance for fluent chaining.
+     * @return this configuration instance for fluent chaining
      * @see #disabled()
      */
     public DeadLetterQueueConfiguration enabled() {
@@ -89,8 +89,8 @@ public class DeadLetterQueueConfiguration
     /**
      * Disables dead-letter queue functionality for this processor.
      * <p>
-     * This method is useful when DLQ is enabled by default (e.g., via shared defaults) but needs to be
-     * disabled for a specific processor.
+     * This method is useful when DLQ is enabled by default (e.g., via shared defaults) but needs to be disabled for a
+     * specific processor.
      * <p>
      * Example usage:
      * <pre>{@code
@@ -108,7 +108,7 @@ public class DeadLetterQueueConfiguration
      * ));
      * }</pre>
      *
-     * @return This configuration instance for fluent chaining.
+     * @return this configuration instance for fluent chaining
      * @see #enabled()
      */
     public DeadLetterQueueConfiguration disabled() {
@@ -119,13 +119,13 @@ public class DeadLetterQueueConfiguration
     /**
      * Sets the {@link EnqueuePolicy} to use when deciding whether to dead-letter a failed event.
      * <p>
-     * The policy is invoked for each failed event and can decide whether to enqueue it in the
-     * dead-letter queue, and with what diagnostics information.
+     * The policy is invoked for each failed event and can decide whether to enqueue it in the dead-letter queue, and
+     * with what diagnostics information.
      * <p>
      * Defaults to a policy that always enqueues with the cause message truncated to 1024 characters.
      *
-     * @param enqueuePolicy The {@link EnqueuePolicy} to use.
-     * @return This configuration instance for fluent chaining.
+     * @param enqueuePolicy the {@link EnqueuePolicy} to use
+     * @return this configuration instance for fluent chaining
      */
     public DeadLetterQueueConfiguration enqueuePolicy(EnqueuePolicy<EventMessage> enqueuePolicy) {
         assertNonNull(enqueuePolicy, "Enqueue policy may not be null");
@@ -144,8 +144,8 @@ public class DeadLetterQueueConfiguration
      * {@link DeadLetteringEventHandlingComponent}. Note that resolving dead letters <b>before</b> a replay is typically
      * recommended.
      *
-     * @param clearOnReset Whether to clear the DLQ on reset.
-     * @return This configuration instance for fluent chaining.
+     * @param clearOnReset whether to clear the DLQ on reset
+     * @return this configuration instance for fluent chaining
      */
     public DeadLetterQueueConfiguration clearOnReset(boolean clearOnReset) {
         this.clearOnReset = clearOnReset;
@@ -153,20 +153,23 @@ public class DeadLetterQueueConfiguration
     }
 
     /**
-     * Sets the maximum size of the sequence identifier cache used by the
-     * {@link CachingSequencedDeadLetterQueue}.
+     * Sets the maximum size of the sequence identifier cache used by the {@link CachingSequencedDeadLetterQueue}.
      * <p>
-     * The cache stores which sequence identifiers are known to be enqueued or not enqueued,
-     * avoiding expensive delegate calls. When the cache exceeds this size, oldest entries
-     * are evicted using LRU policy.
+     * The cache stores which sequence identifiers are known to be enqueued or not enqueued, avoiding expensive delegate
+     * calls. When the cache exceeds this size, oldest entries are evicted using LRU policy.
      * <p>
      * Setting this to {@code 0} disables the caching wrapper entirely — the underlying
      * {@link io.axoniq.framework.messaging.deadletter.SequencedDeadLetterQueue} will be used directly.
      * <p>
+     * This setting only applies to the
+     * {@link org.axonframework.messaging.eventhandling.processing.streaming.pooled.PooledStreamingEventProcessor}. The
+     * {@link org.axonframework.messaging.eventhandling.processing.subscribing.SubscribingEventProcessor} do not claim
+     * segments, so they never use the caching wrapper and ignore this value.
+     * <p>
      * Defaults to {@link SequenceIdentifierCache#DEFAULT_MAX_SIZE} (1024).
      *
-     * @param cacheMaxSize The maximum number of non-enqueued identifiers to cache, or {@code 0} to disable caching.
-     * @return This configuration instance for fluent chaining.
+     * @param cacheMaxSize the maximum number of non-enqueued identifiers to cache, or {@code 0} to disable caching
+     * @return this configuration instance for fluent chaining
      */
     public DeadLetterQueueConfiguration cacheMaxSize(int cacheMaxSize) {
         assertPositive(cacheMaxSize, "Cache max size must not be negative");
@@ -183,14 +186,14 @@ public class DeadLetterQueueConfiguration
      * {@code "DeadLetterQueue[myProcessor][myComponent]"} for a component named {@code "myComponent"} within a
      * processor named {@code "myProcessor"}.
      * <p>
-     * This allows using different DLQ implementations such as JPA or JDBC-backed queues
-     * instead of the default in-memory implementation.
+     * This allows using different DLQ implementations such as JPA or JDBC-backed queues instead of the default
+     * in-memory implementation.
      * <p>
      * Defaults to a factory that creates {@link InMemorySequencedDeadLetterQueue} instances.
      *
-     * @param factory The {@link SequencedDeadLetterQueueFactory} that creates a {@link SequencedDeadLetterQueue} for a given
-     *                processing group, e.g. {@code "DeadLetterQueue[myProcessor][0]"}.
-     * @return This configuration instance for fluent chaining.
+     * @param factory the {@link SequencedDeadLetterQueueFactory} that creates a {@link SequencedDeadLetterQueue} for a
+     *                given processing group, e.g. {@code "DeadLetterQueue[myProcessor][0]"}
+     * @return this configuration instance for fluent chaining
      */
     public DeadLetterQueueConfiguration factory(SequencedDeadLetterQueueFactory factory) {
         assertNonNull(factory, "Factory may not be null");
@@ -201,7 +204,7 @@ public class DeadLetterQueueConfiguration
     /**
      * Returns the configured {@link EnqueuePolicy}.
      *
-     * @return The enqueue policy.
+     * @return the enqueue policy
      */
     public EnqueuePolicy<EventMessage> enqueuePolicy() {
         return enqueuePolicy;
@@ -210,7 +213,7 @@ public class DeadLetterQueueConfiguration
     /**
      * Returns whether to clear the dead-letter queue on reset.
      *
-     * @return {@code true} if the queue should be cleared on reset, {@code false} otherwise.
+     * @return {@code true} if the queue should be cleared on reset, {@code false} otherwise
      */
     public boolean clearOnReset() {
         return clearOnReset;
@@ -219,7 +222,7 @@ public class DeadLetterQueueConfiguration
     /**
      * Returns the maximum size of the sequence identifier cache.
      *
-     * @return The cache max size.
+     * @return the cache max size
      */
     public int cacheMaxSize() {
         return cacheMaxSize;
@@ -228,7 +231,7 @@ public class DeadLetterQueueConfiguration
     /**
      * Returns the {@link SequencedDeadLetterQueueFactory} used to create {@link SequencedDeadLetterQueue} instances.
      *
-     * @return The {@link SequencedDeadLetterQueueFactory}.
+     * @return the {@link SequencedDeadLetterQueueFactory}
      */
     public SequencedDeadLetterQueueFactory factory() {
         return factory;
@@ -237,7 +240,7 @@ public class DeadLetterQueueConfiguration
     /**
      * Checks if the DLQ is enabled.
      *
-     * @return {@code true} if DLQ is enabled, {@code false} otherwise.
+     * @return {@code true} if DLQ is enabled, {@code false} otherwise
      */
     public boolean isEnabled() {
         return enabled;
