@@ -131,11 +131,11 @@ class JpaWorkflowIndexAutoConfigurationIT {
     class WithWorkflowsSwitchedOff {
 
         @Test
-        void registersNoWorkflowIndex() {
+        void registersNoJpaIndex() {
             try (var context = start(WaitingWorkflowApplication.class,
                                      JPA_INDEX,
                                      "--axon.workflow.enabled=false")) {
-                assertThat(context.getBeansOfType(WorkflowIndex.class)).isEmpty();
+                assertThat(context.getBean(WorkflowIndex.class)).isInstanceOf(EventSourcedWorkflowIndex.class);
             }
         }
     }
