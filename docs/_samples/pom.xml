@@ -182,7 +182,7 @@
         <dependency>
             <groupId>com.github.kagkarlsson</groupId>
             <artifactId>db-scheduler</artifactId>
-            <version>16.12.0</version>
+            <version>17.3.0</version>
         </dependency>
         <!-- Spring Data MongoDB types (MongoDatabaseFactory, MongoTransactionManager) used by the MongoDB Spring samples -->
         <dependency>
