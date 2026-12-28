@@ -24,6 +24,10 @@ Axon Framework 4 "before" migration snippets) keep their code inline and are out
 - `reference-guide/modules/snapshotting`
 - `reference-guide/modules/workflows`
 
+The `workflows.overview` package doesn't belong to a page in this repository. The home page of the
+Axoniq Library (`axoniq-library-site`) includes its sample from the latest released version of the
+reference guide, so keep the sample on `main` and on the release branches.
+
 ## How a page includes a sample
 
 ```adoc
