@@ -44,12 +44,11 @@ import java.util.function.UnaryOperator;
 import static org.assertj.core.api.Assertions.*;
 
 /**
- * Tests that a workflow module with a {@link WorkflowIndex} that stores its rows refuses to start when its processor
- * could store a token past row changes the index does not hold yet, and that the default index has no such rule.
+ * Tests the {@link SimpleWorkflowModule}.
  *
  * @author Stefan Dragisic
  */
-class SimpleWorkflowModuleWorkflowIndexStartTest {
+class SimpleWorkflowModuleTest {
 
     private static final String MODULE = "orders";
 
@@ -67,94 +66,42 @@ class SimpleWorkflowModuleWorkflowIndexStartTest {
         entityManagerFactory.close();
     }
 
-    @Test
-    void startsWithAnInMemoryIndexAndAnInMemoryTokenStore() {
-        assertThatCode(() -> start(new InMemoryWorkflowIndex(), UnaryOperator.identity()))
-                .doesNotThrowAnyException();
-    }
-
-    @Test
-    void refusesAnIndexThatSurvivesARestartWhileTheTokensAreKeptInMemory() {
-        // given
-        var index = new JpaWorkflowIndex(new JpaTransactionalExecutorProvider(entityManagerFactory),
-                                         new JacksonConverter());
-
-        // when / then
-        assertThatThrownBy(() -> start(index, UnaryOperator.identity()))
-                .satisfies(failure -> assertThat(rootCauseOf(failure))
-                        .isInstanceOf(AxonConfigurationException.class)
-                        .hasMessageContaining("InMemoryTokenStore"));
-    }
-
-    @Test
-    void refusesAnInMemoryIndexWhileTheTokensAreSharedWithOtherNodes() {
-        // given -- each node keeps its own rows, while a durable token store lets another node advance a segment
-        Supplier<TokenStore> sharedTokenStore = () -> new JpaTokenStore(
-                new JpaTransactionalExecutorProvider(entityManagerFactory),
-                new JacksonConverter(),
-                JpaTokenStoreConfiguration.DEFAULT
-        );
-
-        UnaryOperator<PooledStreamingEventProcessorConfiguration> inTransactions =
-                processor -> processor.unitOfWorkFactory(new TransactionalUnitOfWorkFactory(
-                        new EntityManagerTransactionManager(entityManagerPerThread()),
-                        processor.unitOfWorkFactory()
-                ));
-
-        // when / then
-        assertThatThrownBy(() -> start(new InMemoryWorkflowIndex(), inTransactions, sharedTokenStore))
-                .satisfies(failure -> assertThat(rootCauseOf(failure))
-                        .isInstanceOf(AxonConfigurationException.class)
-                        .hasMessageContaining("InMemoryWorkflowIndex"));
-    }
-
-    @Test
-    void refusesAProcessorThatStoresItsTokensInAnotherWay() {
-        // given
-        UnaryOperator<PooledStreamingEventProcessorConfiguration> storingTokensOnItsOwn =
-                processor -> processor.progressStrategyFactoryBuilder(
-                        components -> SegmentProgressStrategyFactory.tokenStoring()
-                );
-
-        // when / then
-        assertThatThrownBy(() -> start(new InMemoryWorkflowIndex(), storingTokensOnItsOwn))
-                .satisfies(failure -> assertThat(rootCauseOf(failure))
-                        .isInstanceOf(AxonConfigurationException.class)
-                        .hasMessageContaining("decide when to store its tokens"));
-    }
-
-    @Test
-    void refusesToStartWhenTheTablesOfTheIndexDoNotExist() {
-        // given: an index on a database where its tables were never created, and a durable token store
-        try (var withoutTables = Persistence.createEntityManagerFactory("workflow-index", Map.of(
-                "jakarta.persistence.jdbc.url", "jdbc:hsqldb:mem:no-workflow-index-" + UUID.randomUUID(),
-                "jakarta.persistence.schema-generation.database.action", "none"
-        ))) {
-            var index = new JpaWorkflowIndex(new JpaTransactionalExecutorProvider(withoutTables),
-                                             new JacksonConverter());
-            Supplier<TokenStore> durableTokenStore = () -> new JpaTokenStore(
-                    new JpaTransactionalExecutorProvider(entityManagerFactory),
-                    new JacksonConverter(),
-                    JpaTokenStoreConfiguration.DEFAULT
-            );
-
-            // when / then
-            assertThatThrownBy(() -> start(index, UnaryOperator.identity(), durableTokenStore))
-                    .hasStackTraceContaining("The workflow index cannot read its tables [WorkflowIndexEntry");
-        }
-    }
-
+    /**
+     * Tests that a workflow module with a {@link WorkflowIndex} that stores its rows refuses to start when its
+     * processor could store a token past row changes the index does not hold yet, and that the default index has no
+     * such rule.
+     */
     @Nested
-    class WithTheDefaultIndex {
+    class WorkflowIndexStart {
 
         @Test
-        void startsWhileTheTokensAreSharedWithOtherNodes() {
-            // given -- the tokens are in a database, and the default index stores no rows next to them
+        void startsWithAnInMemoryIndexAndAnInMemoryTokenStore() {
+            assertThatCode(() -> start(new InMemoryWorkflowIndex(), UnaryOperator.identity()))
+                    .doesNotThrowAnyException();
+        }
+
+        @Test
+        void refusesAnIndexThatSurvivesARestartWhileTheTokensAreKeptInMemory() {
+            // given
+            var index = new JpaWorkflowIndex(new JpaTransactionalExecutorProvider(entityManagerFactory),
+                                             new JacksonConverter());
+
+            // when / then
+            assertThatThrownBy(() -> start(index, UnaryOperator.identity()))
+                    .satisfies(failure -> assertThat(rootCauseOf(failure))
+                            .isInstanceOf(AxonConfigurationException.class)
+                            .hasMessageContaining("InMemoryTokenStore"));
+        }
+
+        @Test
+        void refusesAnInMemoryIndexWhileTheTokensAreSharedWithOtherNodes() {
+            // given -- each node keeps its own rows, while a durable token store lets another node advance a segment
             Supplier<TokenStore> sharedTokenStore = () -> new JpaTokenStore(
                     new JpaTransactionalExecutorProvider(entityManagerFactory),
                     new JacksonConverter(),
                     JpaTokenStoreConfiguration.DEFAULT
             );
+
             UnaryOperator<PooledStreamingEventProcessorConfiguration> inTransactions =
                     processor -> processor.unitOfWorkFactory(new TransactionalUnitOfWorkFactory(
                             new EntityManagerTransactionManager(entityManagerPerThread()),
@@ -162,11 +109,14 @@ class SimpleWorkflowModuleWorkflowIndexStartTest {
                     ));
 
             // when / then
-            assertThatCode(() -> start(null, inTransactions, sharedTokenStore)).doesNotThrowAnyException();
+            assertThatThrownBy(() -> start(new InMemoryWorkflowIndex(), inTransactions, sharedTokenStore))
+                    .satisfies(failure -> assertThat(rootCauseOf(failure))
+                            .isInstanceOf(AxonConfigurationException.class)
+                            .hasMessageContaining("InMemoryWorkflowIndex"));
         }
 
         @Test
-        void startsWithAProcessorThatStoresItsTokensInAnotherWay() {
+        void refusesAProcessorThatStoresItsTokensInAnotherWay() {
             // given
             UnaryOperator<PooledStreamingEventProcessorConfiguration> storingTokensOnItsOwn =
                     processor -> processor.progressStrategyFactoryBuilder(
@@ -174,7 +124,65 @@ class SimpleWorkflowModuleWorkflowIndexStartTest {
                     );
 
             // when / then
-            assertThatCode(() -> start(null, storingTokensOnItsOwn)).doesNotThrowAnyException();
+            assertThatThrownBy(() -> start(new InMemoryWorkflowIndex(), storingTokensOnItsOwn))
+                    .satisfies(failure -> assertThat(rootCauseOf(failure))
+                            .isInstanceOf(AxonConfigurationException.class)
+                            .hasMessageContaining("decide when to store its tokens"));
+        }
+
+        @Test
+        void refusesToStartWhenTheTablesOfTheIndexDoNotExist() {
+            // given: an index on a database where its tables were never created, and a durable token store
+            try (var withoutTables = Persistence.createEntityManagerFactory("workflow-index", Map.of(
+                    "jakarta.persistence.jdbc.url", "jdbc:hsqldb:mem:no-workflow-index-" + UUID.randomUUID(),
+                    "jakarta.persistence.schema-generation.database.action", "none"
+            ))) {
+                var index = new JpaWorkflowIndex(new JpaTransactionalExecutorProvider(withoutTables),
+                                                 new JacksonConverter());
+                Supplier<TokenStore> durableTokenStore = () -> new JpaTokenStore(
+                        new JpaTransactionalExecutorProvider(entityManagerFactory),
+                        new JacksonConverter(),
+                        JpaTokenStoreConfiguration.DEFAULT
+                );
+
+                // when / then
+                assertThatThrownBy(() -> start(index, UnaryOperator.identity(), durableTokenStore))
+                        .hasStackTraceContaining("The workflow index cannot read its tables [WorkflowIndexEntry");
+            }
+        }
+
+        @Nested
+        class WithTheDefaultIndex {
+
+            @Test
+            void startsWhileTheTokensAreSharedWithOtherNodes() {
+                // given -- the tokens are in a database, and the default index stores no rows next to them
+                Supplier<TokenStore> sharedTokenStore = () -> new JpaTokenStore(
+                        new JpaTransactionalExecutorProvider(entityManagerFactory),
+                        new JacksonConverter(),
+                        JpaTokenStoreConfiguration.DEFAULT
+                );
+                UnaryOperator<PooledStreamingEventProcessorConfiguration> inTransactions =
+                        processor -> processor.unitOfWorkFactory(new TransactionalUnitOfWorkFactory(
+                                new EntityManagerTransactionManager(entityManagerPerThread()),
+                                processor.unitOfWorkFactory()
+                        ));
+
+                // when / then
+                assertThatCode(() -> start(null, inTransactions, sharedTokenStore)).doesNotThrowAnyException();
+            }
+
+            @Test
+            void startsWithAProcessorThatStoresItsTokensInAnotherWay() {
+                // given
+                UnaryOperator<PooledStreamingEventProcessorConfiguration> storingTokensOnItsOwn =
+                        processor -> processor.progressStrategyFactoryBuilder(
+                                components -> SegmentProgressStrategyFactory.tokenStoring()
+                        );
+
+                // when / then
+                assertThatCode(() -> start(null, storingTokensOnItsOwn)).doesNotThrowAnyException();
+            }
         }
     }
 

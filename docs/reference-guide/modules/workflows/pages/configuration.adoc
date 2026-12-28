@@ -435,7 +435,8 @@ Keep the default workflow index then.
 [[workflow-index-initialization]]
 === Initialization
 
-A workflow index starts empty, while workflows may be running already.
+A workflow index that stores its rows starts empty, while workflows may be running already.
+That happens when an application switches from the default workflow index to one that stores its rows, and on every start with an `InMemoryWorkflowIndex`.
 Until a workflow module is initialized, the workflow index loads nothing for it, and a segment claim sources both lists, as the default workflow index does.
 That segment claim then initializes the workflow index for the whole module: it adds the rows of every running workflow and open wait, and marks the module initialized.
 From then on, a segment claim reads the rows of its segment, and the events after the token of the segment.
@@ -445,7 +446,7 @@ So the segment claims of that first start load every running workflow into memor
 Those workflows hibernate again, and the engine then stores their wake times.
 
 [[workflow-index-upgrades]]
-=== Upgrades and token resets
+==== Upgrades and token resets
 
 The token of a segment is the position of its rows: the engine writes the rows an event changes before the processor stores a token past that event.
 A node with the default workflow index would move the token past events whose changes the rows do not hold.
