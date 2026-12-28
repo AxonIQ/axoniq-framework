@@ -14,7 +14,6 @@ import io.axoniq.framework.workflow.dsl.api.PrimitiveMetadata;
 import io.axoniq.framework.workflow.dsl.api.StepStatus;
 import io.axoniq.framework.workflow.dsl.api.Timing;
 import io.axoniq.framework.workflow.dsl.api.WaitForStepDefinition;
-import io.axoniq.framework.workflow.index.jpa.JpaWorkflowIndex;
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowExecution;
 import io.axoniq.framework.workflow.runtime.association.Associations;
 import io.axoniq.framework.workflow.runtime.execution.DefaultEventNameCustomizer;
@@ -22,18 +21,16 @@ import io.axoniq.framework.workflow.runtime.execution.EventSourcedWorkflowState;
 import io.axoniq.framework.workflow.runtime.execution.WaitAssociation;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowEngine;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowEngineHibernationAccess;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowIndex;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowStarted;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexRows;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowStore;
 import io.axoniq.framework.workflow.runtime.execution.payload.GlobalOnlyPayloadReducer;
 import io.axoniq.framework.workflow.runtime.execution.payload.LocalOnlyPayloadReducer;
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.EntityManagerFactory;
-import jakarta.persistence.Persistence;
 import org.axonframework.common.configuration.AxonConfiguration;
 import org.axonframework.common.configuration.Configuration;
-import org.axonframework.common.jpa.EntityManagerProvider;
+import org.axonframework.conversion.Converter;
 import org.axonframework.conversion.GeneralConverter;
 import org.axonframework.conversion.jackson.JacksonConverter;
 import org.axonframework.eventsourcing.eventstore.EventStorageEngine;
@@ -41,15 +38,10 @@ import org.axonframework.eventsourcing.eventstore.EventStore;
 import org.axonframework.eventsourcing.eventstore.inmemory.InMemoryEventStorageEngine;
 import org.axonframework.messaging.core.MessageType;
 import org.axonframework.messaging.core.QualifiedName;
-import org.axonframework.messaging.core.unitofwork.TransactionalUnitOfWorkFactory;
 import org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory;
-import org.axonframework.messaging.core.unitofwork.transaction.jpa.EntityManagerTransactionManager;
-import org.axonframework.messaging.core.unitofwork.transaction.jpa.JpaTransactionalExecutorProvider;
 import org.axonframework.messaging.eventhandling.GenericEventMessage;
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.TokenStore;
-import org.axonframework.messaging.eventhandling.processing.streaming.token.store.jpa.JpaTokenStore;
-import org.axonframework.messaging.eventhandling.processing.streaming.token.store.jpa.JpaTokenStoreConfiguration;
 import org.axonframework.modelling.repository.Repository;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.*;
@@ -64,7 +56,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
 import java.util.stream.IntStream;
 
 import static io.axoniq.framework.workflow.runtime.association.PayloadPropertyValueRetriever.payloadProperty;
@@ -73,15 +64,16 @@ import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.*;
 
 /**
- * Tests the {@link JpaWorkflowIndex} in a workflow processor whose units of work run in a JPA transaction that the
- * {@link JpaTokenStore} and the index both join, so the rows of the index and the token are committed together.
+ * Tests a {@link WorkflowIndex} that stores rows, in a workflow processor whose units of work run in a transaction of
+ * the database under test. The token store and the index both join that transaction, so the rows of the index and the
+ * token are committed together.
  * <p>
- * A subclass names the database. The event store stays in memory, as only the index and the token store are under
- * test.
+ * A subclass names the database and builds the index, the token store and the transaction on it. The event store
+ * stays in memory, as only the index and the token store are under test.
  *
  * @author Stefan Dragisic
  */
-abstract class JpaWorkflowIndexProcessorTransactionTestSuite {
+abstract class WorkflowIndexIntegrationTestSuite {
 
     private static final String MODULE = "workflow-index-transaction";
     private static final int SEGMENT_COUNT = 4;
@@ -89,31 +81,67 @@ abstract class JpaWorkflowIndexProcessorTransactionTestSuite {
 
     private final InMemoryEventStorageEngine storageEngine = new InMemoryEventStorageEngine();
     private final List<AxonConfiguration> configurations = new ArrayList<>();
-    private EntityManagerFactory entityManagerFactory;
     // Reads the rows in transactions of its own, the way a segment claim does.
-    private JpaWorkflowIndex index;
+    private WorkflowIndex index;
     // The store of the configuration started last, as a spy that shows what a claim sourced.
     private @Nullable WorkflowStore workflowStore;
 
     /**
-     * Returns the JDBC settings of the database under test, as properties of the persistence unit.
-     *
-     * @return the driver, the url, the user and the password of the database
+     * Prepares the tables of the index and of the token store in the database under test, so that every test starts
+     * with empty tables.
      */
-    abstract Map<String, Object> jdbcProperties();
+    abstract void setUpStorage();
+
+    /**
+     * Releases what {@link #setUpStorage()} opened, after every node of the test stopped. By default, there is nothing
+     * to release.
+     */
+    void tearDownStorage() {
+        // Nothing to release.
+    }
+
+    /**
+     * Builds the {@link WorkflowIndex} under test, on the database under test.
+     *
+     * @param converter the converter of the node that uses the index
+     * @return the index under test
+     */
+    abstract WorkflowIndex buildWorkflowIndex(Converter converter);
+
+    /**
+     * Builds the {@link TokenStore} of the workflow processor, on the database under test.
+     *
+     * @param converter the converter of the node that uses the token store
+     * @return the token store that shares its transaction with the index
+     */
+    abstract TokenStore buildTokenStore(Converter converter);
+
+    /**
+     * Builds the {@link UnitOfWorkFactory} of the workflow processor. Each of its units of work runs in a transaction
+     * of the database under test, which the token store and the index both join.
+     *
+     * @param delegate the factory that creates the units of work
+     * @return a factory whose units of work run in a transaction
+     */
+    abstract UnitOfWorkFactory buildUnitOfWorkFactory(UnitOfWorkFactory delegate);
+
+    /**
+     * Makes another node the owner of every segment of the given processor, in the token store under test.
+     *
+     * @param processorName the name of the processor whose claims move to another node
+     */
+    abstract void giveEveryClaimToAnotherNode(String processorName);
 
     @BeforeEach
     void setUp() {
-        // The schema is created with the factory and dropped with it, so every test starts with empty tables.
-        entityManagerFactory = Persistence.createEntityManagerFactory("workflow-index", jdbcProperties());
-        index = new JpaWorkflowIndex(new JpaTransactionalExecutorProvider(entityManagerFactory),
-                                     new JacksonConverter());
+        setUpStorage();
+        index = buildWorkflowIndex(new JacksonConverter());
     }
 
     @AfterEach
     void tearDown() {
         configurations.forEach(AxonConfiguration::shutdown);
-        entityManagerFactory.close();
+        tearDownStorage();
     }
 
     /**
@@ -167,7 +195,7 @@ abstract class JpaWorkflowIndexProcessorTransactionTestSuite {
                    .untilAsserted(() -> assertThat(rows().runningWorkflowIds()).containsExactly(first));
 
             // when: another node owns every segment, and this node starts a second workflow
-            giveEveryClaimToAnotherNode();
+            giveEveryClaimToAnotherNode(MODULE);
             var second = startWaitingWorkflow(configuration, "order-2");
 
             // then: the token cannot be stored, so the row of the second workflow is rolled back with it
@@ -225,74 +253,36 @@ abstract class JpaWorkflowIndexProcessorTransactionTestSuite {
     }
 
     /**
-     * Starts a node whose workflow processor runs each unit of work in a JPA transaction of the database under test,
-     * with a {@link JpaTokenStore} and a {@link JpaWorkflowIndex} that both join that transaction.
+     * Starts a node whose workflow processor runs each unit of work in a transaction of the database under test, with
+     * a token store and an index that both join that transaction.
      */
     private AxonConfiguration start() {
-        var transactions = new JpaTransactionalExecutorProvider(entityManagerFactory);
-        var transactionManager = new EntityManagerTransactionManager(entityManagerPerThread());
         var module = WorkflowModule.configure(MODULE, TestContext.class)
                                    .definition(d -> d
-                                           .declarative(c -> JpaWorkflowIndexProcessorTransactionTestSuite
+                                           .declarative(c -> WorkflowIndexIntegrationTestSuite
                                                    ::awaitPaymentOfOwnOrder)
                                            .workflowName(MODULE)
                                            .on(c -> EventConditions.fromQualifiedName(new QualifiedName("start")))
                                            .notCustomized()
                                    )
                                    .processorConfiguration(pc -> pc.initialSegmentCount(SEGMENT_COUNT)
-                                                                   .unitOfWorkFactory(
-                                                                           new TransactionalUnitOfWorkFactory(
-                                                                                   transactionManager,
-                                                                                   pc.unitOfWorkFactory()
-                                                                           )
-                                                                   ))
+                                                                   .unitOfWorkFactory(buildUnitOfWorkFactory(
+                                                                           pc.unitOfWorkFactory()
+                                                                   )))
                                    .contextFactory(c -> TestContext::new);
         module.withHibernation();
         var configurer = WorkflowConfigurer.create();
-        configurer.registerWorkflowIndex(cfg -> new JpaWorkflowIndex(transactions,
-                                                     cfg.getComponent(GeneralConverter.class)));
+        configurer.registerWorkflowIndex(cfg -> buildWorkflowIndex(cfg.getComponent(GeneralConverter.class)));
         configurer.componentRegistry(cr -> cr
                 .registerComponent(EventStorageEngine.class, cfg -> storageEngine)
-                .registerComponent(TokenStore.class, cfg -> new JpaTokenStore(
-                        transactions, cfg.getComponent(GeneralConverter.class), JpaTokenStoreConfiguration.DEFAULT
-                ))
+                .registerComponent(TokenStore.class,
+                                   cfg -> buildTokenStore(cfg.getComponent(GeneralConverter.class)))
                 .registerDecorator(WorkflowStore.class, 0, (cfg, name, delegate) -> workflowStore = spy(delegate))
                 .registerModule(module));
         var configuration = configurer.build();
         configurations.add(configuration);
         configuration.start();
         return configuration;
-    }
-
-    /**
-     * Provides one entity manager per thread, with an empty persistence context for every new transaction. The
-     * {@link EntityManagerTransactionManager} begins and ends the transaction of a unit of work on it.
-     */
-    private EntityManagerProvider entityManagerPerThread() {
-        ThreadLocal<EntityManager> entityManagers = ThreadLocal.withInitial(entityManagerFactory::createEntityManager);
-        return () -> {
-            var entityManager = entityManagers.get();
-            if (!entityManager.getTransaction().isActive()) {
-                entityManager.clear();
-            }
-            return entityManager;
-        };
-    }
-
-    private void giveEveryClaimToAnotherNode() {
-        inTransaction(entityManager -> entityManager
-                .createQuery("update TokenEntry t set t.owner = :owner where t.processorName = :processorName")
-                .setParameter("owner", "another-node")
-                .setParameter("processorName", MODULE)
-                .executeUpdate());
-    }
-
-    private void inTransaction(Consumer<EntityManager> work) {
-        try (var entityManager = entityManagerFactory.createEntityManager()) {
-            entityManager.getTransaction().begin();
-            work.accept(entityManager);
-            entityManager.getTransaction().commit();
-        }
     }
 
     /**
@@ -352,7 +342,7 @@ abstract class JpaWorkflowIndexProcessorTransactionTestSuite {
                             .findFirst()
                             .or(() -> configuration.getModuleConfigurations()
                                                    .stream()
-                                                   .map(JpaWorkflowIndexProcessorTransactionTestSuite::findEngine)
+                                                   .map(WorkflowIndexIntegrationTestSuite::findEngine)
                                                    .flatMap(Optional::stream)
                                                    .findFirst());
     }

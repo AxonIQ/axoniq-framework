@@ -13,11 +13,11 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import java.util.Map;
 
 /**
- * Runs the {@link JpaWorkflowIndexProcessorTransactionTestSuite} on PostgreSQL.
+ * Runs the {@link JpaWorkflowIndexIntegrationTest} on PostgreSQL.
  *
  * @author Stefan Dragisic
  */
-class JpaWorkflowIndexProcessorTransactionIT extends JpaWorkflowIndexProcessorTransactionTestSuite {
+class JpaWorkflowIndexPostgresIT extends JpaWorkflowIndexIntegrationTest {
 
     private static PostgreSQLContainer postgres;
 

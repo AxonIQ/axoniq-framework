@@ -59,12 +59,12 @@ import java.util.concurrent.CompletableFuture;
  *                   ));
  * }</pre>
  * <p>
- * Internal, because it is a storage detail of the {@link WorkflowEngine}.
+ * An application registers an index and never calls it. The methods are internal, because only the
+ * {@link WorkflowEngine} and the workflow module use them.
  *
  * @author Stefan Dragisic
  * @since 5.5.0
  */
-@Internal
 public interface WorkflowIndex {
 
     /**
@@ -76,6 +76,7 @@ public interface WorkflowIndex {
      * @param waits              every open wait of the module
      * @return a future completing once the rows and the mark are stored
      */
+    @Internal
     CompletableFuture<Void> initialize(String module,
                                        Set<String> runningWorkflowIds,
                                        Collection<WaitAssociation> waits);
@@ -89,6 +90,7 @@ public interface WorkflowIndex {
      *
      * @return {@code true} when this index reads the event store every time, {@code false} when it stores its rows
      */
+    @Internal
     default boolean isEventSourced() {
         return false;
     }
@@ -104,6 +106,7 @@ public interface WorkflowIndex {
      * @return a future with the running workflows and the open waits of the segment, empty when the module is not
      * initialized
      */
+    @Internal
     CompletableFuture<Optional<WorkflowIndexRows>> load(String module,
                                                         Segment segment,
                                                         @Nullable ProcessingContext context);
@@ -117,6 +120,7 @@ public interface WorkflowIndex {
      *                their own
      * @return a future completing once the changes are stored
      */
+    @Internal
     CompletableFuture<Void> store(String module,
                                   List<WorkflowIndexChange> changes,
                                   @Nullable ProcessingContext context);
@@ -129,5 +133,6 @@ public interface WorkflowIndex {
      * @return a future completing once this index can be used, or failing with an {@link AxonConfigurationException}
      * that names the tables that cannot be read
      */
+    @Internal
     CompletableFuture<Void> start();
 }
