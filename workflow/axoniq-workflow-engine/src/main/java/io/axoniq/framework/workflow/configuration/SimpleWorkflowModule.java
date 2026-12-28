@@ -17,6 +17,7 @@ import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowConfig
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowContextFactory;
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowDefinition;
 import io.axoniq.framework.workflow.runtime.api.manager.WorkflowManager;
+import io.axoniq.framework.messaging.eventstreaming.checkpoint.Checkpointing;
 import io.axoniq.framework.messaging.eventstreaming.checkpoint.CheckpointingProgressStrategyFactory;
 import io.axoniq.framework.workflow.runtime.execution.CheckpointingEventHandlingComponentHandlingAny;
 import io.axoniq.framework.workflow.runtime.execution.EventHandlingComponentHandlingAny;
@@ -450,7 +451,7 @@ class SimpleWorkflowModule<C extends WorkflowContext>
         requireDurableTokenStore(index, processorConfig.tokenStore());
         var progressStrategy = processorConfig.progressStrategyFactoryBuilder();
         return processorConfig.progressStrategyFactoryBuilder(
-                components -> requireFullyDeferred(progressStrategy.apply(components))
+                components -> requireFullyDeferred(components, progressStrategy.apply(components))
         );
     }
 
@@ -506,9 +507,10 @@ class SimpleWorkflowModule<C extends WorkflowContext>
      * progress strategy may store tokens past changes that are not stored yet. Either way, a later claim could miss
      * running workflows.
      */
-    private SegmentProgressStrategyFactory requireFullyDeferred(SegmentProgressStrategyFactory progressStrategy) {
-        if (!(progressStrategy instanceof CheckpointingProgressStrategyFactory checkpointing)
-                || !checkpointing.isFullyDeferred()) {
+    private SegmentProgressStrategyFactory requireFullyDeferred(List<EventHandlingComponent> components,
+                                                                SegmentProgressStrategyFactory progressStrategy) {
+        if (!(progressStrategy instanceof CheckpointingProgressStrategyFactory)
+                || !components.stream().allMatch(component -> component.unwrap(Checkpointing.class).isPresent())) {
             throw new AxonConfigurationException(
                     "The event processor of workflow module " + name + " must let the workflow engine decide when "
                             + "to store its tokens, as the workflow index stores its rows. Remove the event handling "

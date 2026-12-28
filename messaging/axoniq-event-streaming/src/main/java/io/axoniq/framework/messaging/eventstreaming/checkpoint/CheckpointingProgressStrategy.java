@@ -52,6 +52,11 @@ import static org.axonframework.common.FutureUtils.joinAndUnwrap;
  *     token advances on an explicit {@link CheckpointTrigger} request, and without one only past skipped events.</li>
  * </ul>
  * <p>
+ * Right before it stores a token, the strategy lets every participant write what belongs with that token, through
+ * {@link Checkpointing#onCheckpointStore(Segment, TrackingToken, ProcessingContext)}. A participant that writes its
+ * projection there, in the transaction of the given {@link ProcessingContext}, commits the projection and the token
+ * together or not at all. After a restart, such a projection matches the stored token.
+ * <p>
  * <b>Internal API.</b> This class is marked {@link Internal}: it is part of the self-checkpointing support, intended
  * primarily for internal and advanced use, and its shape may change in a minor or patch release.
  *
