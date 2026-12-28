@@ -5,7 +5,7 @@
 
 This reference covers every primitive, configuration option, and pattern available in the Axon Workflow Engine.
 
-Note that the Workflow Engine is part of Axoniq Framework and requires a xref:axoniq-platform-reference:ROOT:licensing/index.adoc[license] for production use.
+Note that the Workflow Engine is part of Axoniq Framework. Company use requires a xref:axoniq-platform-reference:ROOT:licensing/index.adoc[commercial license] after a 14-day evaluation.
 
 == Status and compatibility
 
