@@ -20,13 +20,13 @@ import java.util.Objects;
  * segment {@link Segment#matches(Object) matches} form one contiguous range, and a split or a merge never changes a
  * key. Internal, because it is part of how a {@link WorkflowIndex} stores and selects its rows.
  *
- * @param from the lowest segment key the segment owns
- * @param to   the highest segment key the segment owns
+ * @param lowestKey  the lowest segment key the segment owns
+ * @param highestKey the highest segment key the segment owns
  * @author Stefan Dragisic
  * @since 5.5.0
  */
 @Internal
-public record SegmentKeyRange(long from, long to) {
+public record SegmentKeyRange(long lowestKey, long highestKey) {
 
     private static final long HIGHEST_KEY = 0xFFFF_FFFFL;
 
@@ -49,17 +49,17 @@ public record SegmentKeyRange(long from, long to) {
      */
     public static SegmentKeyRange of(Segment segment) {
         Objects.requireNonNull(segment, "The Segment must not be null.");
-        long from = Integer.toUnsignedLong(Integer.reverse(segment.getSegmentId()));
-        return new SegmentKeyRange(from, from + (HIGHEST_KEY >>> Integer.bitCount(segment.getMask())));
+        long lowestKey = Integer.toUnsignedLong(Integer.reverse(segment.getSegmentId()));
+        return new SegmentKeyRange(lowestKey, lowestKey + (HIGHEST_KEY >>> Integer.bitCount(segment.getMask())));
     }
 
     /**
      * Returns whether the given segment key lies in this range.
      *
      * @param segmentKey the segment key to test
-     * @return {@code true} when the key lies between {@link #from()} and {@link #to()}, both included
+     * @return {@code true} when the key lies between {@link #lowestKey()} and {@link #highestKey()}, both included
      */
     public boolean contains(long segmentKey) {
-        return from <= segmentKey && segmentKey <= to;
+        return lowestKey <= segmentKey && segmentKey <= highestKey;
     }
 }

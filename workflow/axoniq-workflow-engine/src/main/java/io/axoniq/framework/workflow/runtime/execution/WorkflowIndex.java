@@ -25,17 +25,17 @@ import java.util.concurrent.CompletableFuture;
  * On a claim, the {@link WorkflowEngine} reads the rows of the segment and then the lifecycle and wait events after the
  * token the segment resumes from, instead of sourcing every segment from the {@link WorkflowStore}.
  *
- * <h2>The index position is the token of the event processor</h2>
- * A claim uses no position of the index. The engine stores the row changes of an event before the processor stores a
- * token past that event, so the rows hold every change up to any stored token. Rows ahead of the token are harmless,
- * as applying the events after the token again gives the same rows. This holds only while every node that processes a
- * workflow module keeps the same index, and only the engine decides when the processor stores a token. So a module
- * with an index that is not {@link #isEventSourced() event sourced} refuses to start when its processor has ordinary
- * event handling components, stores its tokens in another way, or keeps them in memory while the index survives a
- * restart.
+ * <h2>The index is a projection of the event processor</h2>
+ * As with any projection that an event processor keeps, the token of a segment is the position of its rows. The index
+ * must be in the database of the token store. The rows then join the transaction of the token, so the rows hold every
+ * change up to any stored token, and the owner check of the token also guards the rows: a node that lost its segment
+ * stores neither. Rows ahead of the token are harmless, as applying the events after the token again gives the same
+ * rows.
  * <p>
- * The index must be in the database of the token store. The rows then join the transaction of the token, so the owner
- * check of the token also guards the rows: a node that lost its segment stores neither.
+ * This holds only while every node that processes a workflow module keeps the same index, and only the engine decides
+ * when the processor stores a token. So a module with an index that is not {@link #isEventSourced() event sourced}
+ * refuses to start when its processor has ordinary event handling components, stores its tokens in another way, or
+ * keeps them in memory while the index survives a restart.
  *
  * <h2>Initialization</h2>
  * An index introduced while the processor already stored tokens, or one that was emptied, misses the workflows that

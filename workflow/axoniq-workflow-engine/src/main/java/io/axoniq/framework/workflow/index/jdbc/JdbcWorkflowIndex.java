@@ -40,6 +40,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -68,6 +69,8 @@ import static java.util.Objects.requireNonNull;
 @SuppressWarnings({"SqlDialectInspection", "SqlNoDataSourceInspection", "SqlSourceToSinkFlow"})
 public class JdbcWorkflowIndex implements WorkflowIndex {
 
+    // Rows that one batch of an initialization inserts, so a large module is not held in one batch.
+    private static final int BATCH_SIZE = 1000;
     private static final TypeReference<HashSet<String>> ASSOCIATIONS_TYPE_REF = new TypeReference<>() {
     };
 
@@ -126,7 +129,7 @@ public class JdbcWorkflowIndex implements WorkflowIndex {
                                                  + " FROM " + schema.workflowTable() + " WHERE "
                                                  + schema.workflowModuleColumn() + " = ? AND "
                                                  + schema.segmentKeyColumn() + " BETWEEN ? AND ?",
-                                         module, range.from(), range.to());
+                                         module, range.lowestKey(), range.highestKey());
                  var result = statement.executeQuery()) {
                 while (result.next()) {
                     var workflowId = result.getString(1);
@@ -144,7 +147,7 @@ public class JdbcWorkflowIndex implements WorkflowIndex {
                                                  + " FROM " + schema.waitTable() + " WHERE "
                                                  + schema.workflowModuleColumn() + " = ? AND "
                                                  + schema.segmentKeyColumn() + " BETWEEN ? AND ?",
-                                         module, range.from(), range.to());
+                                         module, range.lowestKey(), range.highestKey());
                  var result = statement.executeQuery()) {
                 while (result.next()) {
                     Set<String> associations = converter.convert(result.getBytes(4), ASSOCIATIONS_TYPE_REF.getType());
@@ -185,11 +188,12 @@ public class JdbcWorkflowIndex implements WorkflowIndex {
                     storedWorkflows.add(result.getString(1));
                 }
             }
-            for (String workflowId : runningWorkflowIds) {
-                if (!storedWorkflows.contains(workflowId)) {
-                    insertWorkflow(connection, module, workflowId, null);
-                }
-            }
+            insertAll(connection,
+                      insertWorkflowSql(),
+                      runningWorkflowIds.stream()
+                                        .filter(workflowId -> !storedWorkflows.contains(workflowId))
+                                        .map(workflowId -> workflowRow(module, workflowId, null))
+                                        .iterator());
             var storedWaits = new HashSet<List<String>>();
             try (var statement = prepare(connection,
                                          "SELECT " + schema.workflowIdColumn() + ", " + schema.stepNameColumn()
@@ -201,12 +205,13 @@ public class JdbcWorkflowIndex implements WorkflowIndex {
                     storedWaits.add(List.of(result.getString(1), result.getString(2)));
                 }
             }
-            for (WaitAssociation wait : waits) {
-                if (runningWorkflowIds.contains(wait.workflowId())
-                        && !storedWaits.contains(List.of(wait.workflowId(), wait.stepName()))) {
-                    insertWait(connection, module, wait);
-                }
-            }
+            insertAll(connection,
+                      insertWaitSql(),
+                      waits.stream()
+                           .filter(wait -> runningWorkflowIds.contains(wait.workflowId()))
+                           .filter(wait -> !storedWaits.contains(List.of(wait.workflowId(), wait.stepName())))
+                           .map(wait -> waitRow(module, wait))
+                           .iterator());
             if (!isInitialized(connection, module)) {
                 update(connection,
                        "INSERT INTO " + schema.initializationTable() + " (" + schema.workflowModuleColumn()
@@ -290,11 +295,17 @@ public class JdbcWorkflowIndex implements WorkflowIndex {
                                 String module,
                                 String workflowId,
                                 @Nullable String wakesAt) throws SQLException {
-        update(connection,
-               "INSERT INTO " + schema.workflowTable() + " (" + schema.workflowModuleColumn() + ", "
-                       + schema.workflowIdColumn() + ", " + schema.segmentKeyColumn() + ", "
-                       + schema.wakesAtColumn() + ") VALUES (?, ?, ?, ?)",
-               module, workflowId, SegmentKeyRange.keyOf(workflowId), wakesAt);
+        update(connection, insertWorkflowSql(), workflowRow(module, workflowId, wakesAt));
+    }
+
+    private String insertWorkflowSql() {
+        return "INSERT INTO " + schema.workflowTable() + " (" + schema.workflowModuleColumn() + ", "
+                + schema.workflowIdColumn() + ", " + schema.segmentKeyColumn() + ", "
+                + schema.wakesAtColumn() + ") VALUES (?, ?, ?, ?)";
+    }
+
+    private static @Nullable Object[] workflowRow(String module, String workflowId, @Nullable String wakesAt) {
+        return new Object[]{module, workflowId, SegmentKeyRange.keyOf(workflowId), wakesAt};
     }
 
     private int setWakesAt(Connection connection,
@@ -308,21 +319,29 @@ public class JdbcWorkflowIndex implements WorkflowIndex {
     }
 
     private void insertWait(Connection connection, String module, WaitAssociation wait) throws SQLException {
+        update(connection, insertWaitSql(), waitRow(module, wait));
+    }
+
+    private String insertWaitSql() {
+        return "INSERT INTO " + schema.waitTable() + " (" + schema.waitIdColumn() + ", "
+                + schema.workflowModuleColumn() + ", " + schema.workflowIdColumn() + ", "
+                + schema.stepNameColumn() + ", " + schema.segmentKeyColumn() + ", "
+                + schema.eventNameColumn() + ", " + schema.associationsColumn()
+                + ") VALUES (?, ?, ?, ?, ?, ?, ?)";
+    }
+
+    private @Nullable Object[] waitRow(String module, WaitAssociation wait) {
         var eventName = wait.eventName();
-        update(connection,
-               "INSERT INTO " + schema.waitTable() + " (" + schema.waitIdColumn() + ", "
-                       + schema.workflowModuleColumn() + ", " + schema.workflowIdColumn() + ", "
-                       + schema.stepNameColumn() + ", " + schema.segmentKeyColumn() + ", "
-                       + schema.eventNameColumn() + ", " + schema.associationsColumn()
-                       + ") VALUES (?, ?, ?, ?, ?, ?, ?)",
-               IdentifierFactory.getInstance().generateIdentifier(),
-               module,
-               wait.workflowId(),
-               wait.stepName(),
-               SegmentKeyRange.keyOf(wait.workflowId()),
-               eventName == null ? null : eventName.name(),
-               requireNonNull(converter.convert(new HashSet<>(wait.associations()), byte[].class),
-                              "The associations must convert to bytes."));
+        return new Object[]{
+                IdentifierFactory.getInstance().generateIdentifier(),
+                module,
+                wait.workflowId(),
+                wait.stepName(),
+                SegmentKeyRange.keyOf(wait.workflowId()),
+                eventName == null ? null : eventName.name(),
+                requireNonNull(converter.convert(new HashSet<>(wait.associations()), byte[].class),
+                               "The associations must convert to bytes.")
+        };
     }
 
     private void removeWait(Connection connection,
@@ -341,23 +360,48 @@ public class JdbcWorkflowIndex implements WorkflowIndex {
         }
     }
 
+    /**
+     * Inserts the given rows with the given statement, in batches of {@link #BATCH_SIZE} rows.
+     */
+    private static void insertAll(Connection connection, String sql, Iterator<@Nullable Object[]> rows)
+            throws SQLException {
+        try (var statement = connection.prepareStatement(sql)) {
+            int inBatch = 0;
+            while (rows.hasNext()) {
+                bind(statement, rows.next());
+                statement.addBatch();
+                if (++inBatch == BATCH_SIZE) {
+                    statement.executeBatch();
+                    inBatch = 0;
+                }
+            }
+            if (inBatch > 0) {
+                statement.executeBatch();
+            }
+        }
+    }
+
     private static PreparedStatement prepare(Connection connection,
                                              String sql,
                                              @Nullable Object... parameters) throws SQLException {
         var statement = connection.prepareStatement(sql);
         try {
-            for (int i = 0; i < parameters.length; i++) {
-                switch (parameters[i]) {
-                    case null -> statement.setNull(i + 1, Types.VARCHAR);
-                    case Long value -> statement.setLong(i + 1, value);
-                    case byte[] value -> statement.setBytes(i + 1, value);
-                    case Object value -> statement.setString(i + 1, value.toString());
-                }
-            }
+            bind(statement, parameters);
             return statement;
         } catch (SQLException e) {
             statement.close();
             throw e;
+        }
+    }
+
+    private static void bind(PreparedStatement statement, @Nullable Object... parameters) throws SQLException {
+        for (int i = 0; i < parameters.length; i++) {
+            switch (parameters[i]) {
+                case null -> statement.setNull(i + 1, Types.VARCHAR);
+                case Long value -> statement.setLong(i + 1, value);
+                case byte[] value -> statement.setBytes(i + 1, value);
+                case Object value -> statement.setString(i + 1, value.toString());
+            }
         }
     }
 

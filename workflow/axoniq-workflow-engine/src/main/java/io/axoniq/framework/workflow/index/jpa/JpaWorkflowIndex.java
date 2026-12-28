@@ -99,8 +99,8 @@ public class JpaWorkflowIndex implements WorkflowIndex {
                                  WorkflowIndexEntry.class
                          )
                          .setParameter(MODULE_PARAM, module)
-                         .setParameter("from", range.from())
-                         .setParameter("to", range.to())
+                         .setParameter("from", range.lowestKey())
+                         .setParameter("to", range.highestKey())
                          .getResultList()
                          .forEach(entry -> addRunning(entry, running, wakesAt));
             List<WaitAssociation> waits = new ArrayList<>();
@@ -111,8 +111,8 @@ public class JpaWorkflowIndex implements WorkflowIndex {
                                  WorkflowIndexWaitEntry.class
                          )
                          .setParameter(MODULE_PARAM, module)
-                         .setParameter("from", range.from())
-                         .setParameter("to", range.to())
+                         .setParameter("from", range.lowestKey())
+                         .setParameter("to", range.highestKey())
                          .getResultList()
                          .forEach(entry -> waits.add(waitOf(entry)));
             return Optional.of(new WorkflowIndexRows(running, wakesAt, waits));

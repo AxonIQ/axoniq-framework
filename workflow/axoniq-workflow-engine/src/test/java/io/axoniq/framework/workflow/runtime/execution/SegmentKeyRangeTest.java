@@ -94,9 +94,9 @@ class SegmentKeyRangeTest {
             var halves = Stream.of(segment.split()).map(SegmentKeyRange::of).toList();
 
             // then
-            assertThat(halves.get(0).from()).isEqualTo(range.from());
-            assertThat(halves.get(1).from()).isEqualTo(halves.get(0).to() + 1);
-            assertThat(halves.get(1).to()).isEqualTo(range.to());
+            assertThat(halves.get(0).lowestKey()).isEqualTo(range.lowestKey());
+            assertThat(halves.get(1).lowestKey()).isEqualTo(halves.get(0).highestKey() + 1);
+            assertThat(halves.get(1).highestKey()).isEqualTo(range.highestKey());
         }
 
         @Test
@@ -108,8 +108,8 @@ class SegmentKeyRangeTest {
             var merged = SegmentKeyRange.of(halves[0].mergedWith(halves[1]));
 
             // then
-            assertThat(merged).isEqualTo(new SegmentKeyRange(SegmentKeyRange.of(halves[0]).from(),
-                                                             SegmentKeyRange.of(halves[1]).to()));
+            assertThat(merged).isEqualTo(new SegmentKeyRange(SegmentKeyRange.of(halves[0]).lowestKey(),
+                                                             SegmentKeyRange.of(halves[1]).highestKey()));
         }
 
         @Test
@@ -164,7 +164,7 @@ class SegmentKeyRangeTest {
 
                 // then
                 var ranges = live.stream().map(SegmentKeyRange::of).toList();
-                assertThat(ranges.stream().mapToLong(range -> range.to() - range.from() + 1).sum())
+                assertThat(ranges.stream().mapToLong(range -> range.highestKey() - range.lowestKey() + 1).sum())
                         .as("ranges cover the key space once at step %d: %s", step, live)
                         .isEqualTo(0x1_0000_0000L);
                 for (String workflowId : workflowIds) {
