@@ -5,7 +5,8 @@
 Axon Framework 5.1 extracts several production components into a dedicated commercial artifact: *Axoniq Framework* (`io.axoniq.framework`).
 Users on Axon Framework 5.0 who used features like Axon Server connectivity, distributed messaging or the Axon Server Testcontainer for testing need to update their dependencies and package imports.
 
-Production use of these components additionally requires a license you can obtain via the https://platform.axoniq.io[AxonIQ Platform].
+Company use of these components requires a commercial license after a 14-day evaluation.
+You can obtain a license via the https://platform.axoniq.io[Axoniq Platform].
 Smaller organizations may be eligible for complimentary access to these components, for more information reach out to https://www.axoniq.io/contact[our sales team].
 
 The following table summarizes the components affected by the reorganization of features:
@@ -115,8 +116,9 @@ implementation 'io.axoniq.framework:axoniq-spring-boot-starter'
 [#licensing]
 == Licensing
 
-The Axoniq Framework features are commercial offerings requiring a license for production use.
-Licenses can be obtained through the https://platform.axoniq.io[AxonIQ Platform].
+The Axoniq Framework features are commercial offerings.
+Company use requires a commercial license after a 14-day evaluation.
+Licenses can be obtained through the https://platform.axoniq.io[Axoniq Platform].
 Once you have platform credentials, configure them in your application:
 
 [tabs]
@@ -155,7 +157,7 @@ configuration.start();
 ====
 
 During evaluation, Axoniq Framework modules start without credentials and log a warning.
-Continued production use without a valid license is not permitted under the https://www.axoniq.io/legal/terms-of-service[Axoniq Terms of Service].
+After the 14-day evaluation, company use without a valid license is not permitted under the https://www.axoniq.io/legal/terms-of-service[Axoniq Terms of Service].
 
 For more information on pricing, visit our https://www.axoniq.io/pricing[pricing information page].
 
