@@ -13,7 +13,7 @@ It stores a token in the same MongoDB transaction as the projection update of th
 It also keeps the tokens next to the projections they track, so you neither need a separate relational database just for tokens, nor a second storage system to operate, secure and back up.
 See <<Transactions>> for how to write your projections in that transaction.
 
-Note that the `MongoTokenStore` is part of Axoniq Framework and requires a xref:axoniq-platform-reference:ROOT:licensing/index.adoc[license] for production use.
+Note that the `MongoTokenStore` is part of Axoniq Framework. Company use requires a xref:axoniq-platform-reference:ROOT:licensing/index.adoc[commercial license] after a 14-day evaluation.
 
 == Stored documents
 

@@ -338,7 +338,7 @@ single method that reads top to bottom, using the regular event store for event-
 
 [NOTE]
 ====
-Workflows are an Axoniq Framework feature and require an Axoniq license to run in production.
+Workflows are an Axoniq Framework feature. Company use requires a commercial license after a 14-day evaluation.
 ====
 
 Saga concepts map onto Workflow concepts:
