@@ -30,6 +30,10 @@ The workflow examples are grouped alongside their guides:
 - [Workflow reference examples](../reference-guide/modules/workflows/examples/workflows)
 - [Workflow getting started examples](../workflow-getting-started/modules/ROOT/examples/gettingstarted)
 
+The `workflows.overview` package doesn't belong to a page in this repository. The home page of the
+Axoniq Library (`axoniq-library-site`) includes its sample from the latest released version of the
+reference guide, so keep the sample on `main` and on the release branches.
+
 These are documentation snippets with supporting types, compiled to validate API usage. They are
 not standalone applications. Clone the repository and use the build command below to compile them.
 
