@@ -200,6 +200,10 @@ public final class SimpleWorkflowExecution implements WorkflowExecution, Workflo
      */
     @Override
     public CompletableFuture<Void> execute(Consumer<WorkflowExecution> terminationHandler) {
+        if (running) {
+            // One execution drives one body: a start requested while it runs is ignored.
+            return CompletableFuture.completedFuture(null);
+        }
         this.stoppedForRecovery = false;
         this.running = true;
         checkpointingSupport.refreshCheckpointWorkState();
