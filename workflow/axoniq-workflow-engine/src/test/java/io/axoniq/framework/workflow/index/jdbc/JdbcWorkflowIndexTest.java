@@ -14,7 +14,6 @@ import io.axoniq.framework.workflow.runtime.execution.WorkflowIndex;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WaitOpened;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WakesAtSet;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowStarted;
-import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChanges;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexRows;
 import jakarta.persistence.Persistence;
 import org.axonframework.common.AxonConfigurationException;
@@ -81,11 +80,11 @@ class JdbcWorkflowIndexTest extends WorkflowIndexTestSuite {
                 // when: one index initializes and stores rows, and the other stores more
                 jpa.initialize("orders", Set.of("order-1"), List.of(wait("order-1"))).orTimeout(5, TimeUnit.SECONDS)
                    .join();
-                jdbc.store("orders", new WorkflowIndexChanges(List.of(
+                jdbc.store("orders", List.of(
                         new WorkflowStarted("order-2"),
                         new WaitOpened(wait("order-2")),
                         new WakesAtSet("order-1", WAKES_AT)
-                )), null).orTimeout(5, TimeUnit.SECONDS).join();
+                ), null).orTimeout(5, TimeUnit.SECONDS).join();
 
                 // then: both read the same rows
                 assertSameRows(load(jpa), load(jdbc));
@@ -117,10 +116,10 @@ class JdbcWorkflowIndexTest extends WorkflowIndexTestSuite {
 
         @Test
         void failsNamingEveryTableThatDoesNotExist() throws SQLException {
-            // given: the tables of the waits and the positions are dropped
+            // given: the tables of the waits and the initialization are dropped
             try (var connection = dataSource.getConnection(); var statement = connection.createStatement()) {
                 statement.execute("DROP TABLE WorkflowIndexWaitEntry");
-                statement.execute("DROP TABLE WorkflowIndexSegmentEntry");
+                statement.execute("DROP TABLE WorkflowIndexInitialization");
             }
 
             // when / then
@@ -129,7 +128,7 @@ class JdbcWorkflowIndexTest extends WorkflowIndexTestSuite {
                     .withThrowableThat()
                     .havingCause()
                     .isInstanceOf(AxonConfigurationException.class)
-                    .withMessageContaining("[WorkflowIndexWaitEntry, WorkflowIndexSegmentEntry]")
+                    .withMessageContaining("[WorkflowIndexWaitEntry, WorkflowIndexInitialization]")
                     .withMessageContaining("axon.workflow.index.store");
         }
     }

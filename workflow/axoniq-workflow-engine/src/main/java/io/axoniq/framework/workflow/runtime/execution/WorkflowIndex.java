@@ -38,10 +38,6 @@ import java.util.function.Function;
  * <p>
  * The index must be in the database of the token store. The rows then join the transaction of the token, so the owner
  * check of the token also guards the rows: a node that lost its segment stores neither.
- * <p>
- * The workflow manager cannot read the tokens without claiming them, so the index keeps a copy of the position of each
- * stored token, written with it. A query for live workflows reads the rows of its candidates and the events after the
- * lowest of those positions, see {@link #loadWorkflows(String, Collection, ProcessingContext) loadWorkflows}.
  *
  * <h2>Initialization</h2>
  * An index introduced while the processor already stored tokens, or one that was emptied, misses the workflows that
@@ -100,30 +96,16 @@ public interface WorkflowIndex {
                                                         @Nullable ProcessingContext context);
 
     /**
-     * Loads the rows of the given workflows in the given module, by workflow id, and the token position of every
-     * segment of the module, or nothing when the module is not initialized. The workflow manager uses it; a claim does
-     * not.
-     *
-     * @param module      the name of the workflow module
-     * @param workflowIds the identifiers of the workflows to load the rows of
-     * @param context     the context to read in, or {@code null} to read in a transaction of its own
-     * @return a future with those of the given workflows that have a row and the positions of the module, empty when
-     * the module is not initialized
-     */
-    CompletableFuture<Optional<WorkflowIndexRows>> loadWorkflows(String module,
-                                                                 Collection<String> workflowIds,
-                                                                 @Nullable ProcessingContext context);
-
-    /**
-     * Stores the given changes in their order, then their {@link WorkflowIndexChanges#position() position}, which
-     * replaces the position of every segment whose range overlaps it, as after a split or a merge.
+     * Stores the given changes in their order.
      *
      * @param module  the name of the workflow module
      * @param changes the changes to store
      * @param context the context whose transaction the changes join, or {@code null} for a transaction of their own
      * @return a future completing once the changes are stored
      */
-    CompletableFuture<Void> store(String module, WorkflowIndexChanges changes, @Nullable ProcessingContext context);
+    CompletableFuture<Void> store(String module,
+                                  List<WorkflowIndexChange> changes,
+                                  @Nullable ProcessingContext context);
 
     /**
      * Adds the given running workflows and open waits of every segment of the module, and marks the module

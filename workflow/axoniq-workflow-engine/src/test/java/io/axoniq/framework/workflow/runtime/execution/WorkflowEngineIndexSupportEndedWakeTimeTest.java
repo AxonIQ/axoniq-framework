@@ -126,9 +126,9 @@ class WorkflowEngineIndexSupportEndedWakeTimeTest {
 
         @Override
         public CompletableFuture<Void> store(String module,
-                                             WorkflowIndexChanges changes,
+                                             List<WorkflowIndexChange> changes,
                                              @Nullable ProcessingContext context) {
-            stored.addAll(changes.changes());
+            stored.addAll(changes);
             return CompletableFuture.completedFuture(null);
         }
 
@@ -136,13 +136,6 @@ class WorkflowEngineIndexSupportEndedWakeTimeTest {
         public CompletableFuture<Optional<WorkflowIndexRows>> load(String module,
                                                                    Segment segment,
                                                                    @Nullable ProcessingContext context) {
-            throw new UnsupportedOperationException("not used when storing");
-        }
-
-        @Override
-        public CompletableFuture<Optional<WorkflowIndexRows>> loadWorkflows(String module,
-                                                                            Collection<String> workflowIds,
-                                                                            @Nullable ProcessingContext context) {
             throw new UnsupportedOperationException("not used when storing");
         }
 

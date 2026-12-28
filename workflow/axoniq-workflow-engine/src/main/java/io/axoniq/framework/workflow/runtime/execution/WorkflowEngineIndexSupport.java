@@ -14,7 +14,6 @@ import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WakesA
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WakesAtSet;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowEnded;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowStarted;
-import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChanges.SegmentPosition;
 import io.axoniq.framework.workflow.runtime.util.MetadataUtils;
 import io.axoniq.framework.workflow.runtime.util.ProcessingContextUtils;
 import org.axonframework.common.configuration.ComponentNotFoundException;
@@ -34,7 +33,6 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -55,8 +53,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Predicate;
 
 /**
- * Keeps the {@link WorkflowIndex} of a {@link WorkflowEngine} current, and answers a segment claim and a query of the
- * workflow manager for live workflows from it.
+ * Keeps the {@link WorkflowIndex} of a {@link WorkflowEngine} current, and answers a segment claim from it.
  * <p>
  * Row changes are noted while the engine handles events, and stored with the token that covers them. A claim reads
  * the rows of its segment, then the tail: the lifecycle and wait events from the token the segment resumes from. Rows
@@ -69,11 +66,6 @@ import java.util.function.Predicate;
 final class WorkflowEngineIndexSupport {
 
     private static final Logger logger = LoggerFactory.getLogger(WorkflowEngineIndexSupport.class);
-
-    /**
-     * How long the position of a segment may lag behind its token while the segment changes no row.
-     */
-    static final Duration POSITION_INTERVAL = Duration.ofSeconds(10);
 
     private final WorkflowIndex index;
     private final EventSourcedWorkflowIndex eventSourced;
@@ -199,9 +191,7 @@ final class WorkflowEngineIndexSupport {
     }
 
     /**
-     * Stores the noted changes the given token covers, right before the processor stores that token. The position of
-     * the segment, which only the workflow manager reads, moves to the token with every change, and at least every
-     * {@link #POSITION_INTERVAL}.
+     * Stores the noted changes the given token covers, right before the processor stores that token.
      *
      * @param segment the segment the token is stored for
      * @param token   the token about to be stored
@@ -220,20 +210,14 @@ final class WorkflowEngineIndexSupport {
                 wakes.<WorkflowIndexChange>map(time -> new WakesAtSet(workflowId, time))
                      .orElseGet(() -> new WakesAtCleared(workflowId))
         ));
-        var tokenPosition = tailStart(token);
-        boolean movePosition = tokenPosition.isPresent() && (!changes.isEmpty() || pendingChanges.positionDue());
-        if (changes.isEmpty() && !movePosition) {
+        if (changes.isEmpty()) {
             return CompletableFuture.completedFuture(null);
         }
-        var position = movePosition
-                ? new SegmentPosition(SegmentKeyRange.of(segment), tokenPosition.getAsLong())
-                : null;
-        var stored = new WorkflowIndexChanges(changes, position);
         logger.debug("Storing {} index change(s) of segment {} with token [{}].",
                      changes.size(), segment.getSegmentId(), token);
         // Registered before the store, on the thread of the transaction. A rolled back transaction forgets nothing.
-        context.runOnAfterCommit(committed -> pendingChanges.forget(covered, wakesAt, movePosition));
-        return index.store(module, stored, context);
+        context.runOnAfterCommit(committed -> pendingChanges.forget(covered, wakesAt));
+        return index.store(module, changes, context);
     }
 
     /**
@@ -339,45 +323,6 @@ final class WorkflowEngineIndexSupport {
             logger.warn("Could not claim segment {} of module [{}] from the workflow index; sourcing the claim "
                                 + "instead.", segment.getSegmentId(), module, failure);
             return sourced(segment);
-        });
-    }
-
-    /**
-     * Returns which of the given workflows run, the way a claim of every segment at once finds them: from their rows,
-     * and the lifecycle events after the lowest token position of the module. Sources them from the event store when
-     * no rows are stored, the module is not initialized, a segment has no position, or the rows cannot be read.
-     *
-     * @param workflowIds the identifiers of the workflows to check
-     * @param context     the context whose resources the events are read with
-     * @return a future with the running workflows
-     */
-    CompletableFuture<Set<String>> running(Collection<String> workflowIds, ProcessingContext context) {
-        return runningInStoredRows(workflowIds, context).thenCompose(
-                stored -> stored.map(CompletableFuture::completedFuture).orElseGet(
-                        () -> eventSourced.loadWorkflows(module, workflowIds, context).thenApply(
-                                rows -> rows.map(WorkflowIndexRows::runningWorkflowIds).orElse(Set.of())
-                        )
-                )
-        );
-    }
-
-    private CompletableFuture<Optional<Set<String>>> runningInStoredRows(Collection<String> workflowIds,
-                                                                         ProcessingContext context) {
-        var eventStore = index.isEventSourced() ? null : eventStoreOf(context);
-        if (eventStore == null) {
-            return CompletableFuture.completedFuture(Optional.empty());
-        }
-        return index.loadWorkflows(module, workflowIds, null).thenCompose(loaded -> {
-            var position = loaded.map(rows -> rows.positionOf(Segment.ROOT_SEGMENT)).orElse(OptionalLong.empty());
-            if (position.isEmpty()) {
-                return CompletableFuture.completedFuture(Optional.<Set<String>>empty());
-            }
-            return readTail(new Claim(Segment.ROOT_SEGMENT, loaded.get()), position.getAsLong(), eventStore, context)
-                    .thenApply(claim -> Optional.of(claim.rows().runningWorkflowIds()));
-        }).exceptionally(failure -> {
-            logger.warn("Could not read the running workflows of module [{}] from the workflow index; sourcing them "
-                                + "instead.", module, failure);
-            return Optional.empty();
         });
     }
 
@@ -549,8 +494,6 @@ final class WorkflowEngineIndexSupport {
         private boolean sourced;
         private boolean initializes;
         private Set<String> rowsAtClaim = Set.of();
-        private boolean positionStored;
-        private long positionStoredAt;
 
         private PendingChanges(Predicate<String> runsHere) {
             this.runsHere = runsHere;
@@ -631,15 +574,6 @@ final class WorkflowEngineIndexSupport {
             }
         }
 
-        private boolean positionDue() {
-            lock.lock();
-            try {
-                return !positionStored || System.nanoTime() - positionStoredAt > POSITION_INTERVAL.toNanos();
-            } finally {
-                lock.unlock();
-            }
-        }
-
         private boolean restoredWithWakeTime(String workflowId) {
             lock.lock();
             try {
@@ -667,9 +601,7 @@ final class WorkflowEngineIndexSupport {
             }
         }
 
-        private void forget(List<PendingChange> stored,
-                            Map<String, Optional<Instant>> storedWakesAt,
-                            boolean positionStored) {
+        private void forget(List<PendingChange> stored, Map<String, Optional<Instant>> storedWakesAt) {
             Set<PendingChange> storedChanges = Collections.newSetFromMap(new IdentityHashMap<>());
             storedChanges.addAll(stored);
             lock.lock();
@@ -679,10 +611,6 @@ final class WorkflowEngineIndexSupport {
                 storedWakesAt.forEach(wakesAt::remove);
                 // A workflow the engine no longer runs notes no wake time.
                 ended.removeIf(runsHere.negate());
-                if (positionStored) {
-                    this.positionStored = true;
-                    positionStoredAt = System.nanoTime();
-                }
             } finally {
                 lock.unlock();
             }

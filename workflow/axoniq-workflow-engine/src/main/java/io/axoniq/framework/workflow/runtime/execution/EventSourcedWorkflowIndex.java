@@ -76,17 +76,6 @@ public class EventSourcedWorkflowIndex implements WorkflowIndex {
         ));
     }
 
-    @Override
-    public CompletableFuture<Optional<WorkflowIndexRows>> loadWorkflows(String module,
-                                                                        Collection<String> workflowIds,
-                                                                        @Nullable ProcessingContext context) {
-        return loadRunningWorkflows(context).thenApply(running -> Optional.of(new WorkflowIndexRows(
-                workflowIds.stream().filter(running::contains).collect(Collectors.toUnmodifiableSet()),
-                Map.of(),
-                List.of()
-        )));
-    }
-
     /**
      * Sources the running workflows of every segment.
      *
@@ -116,7 +105,7 @@ public class EventSourcedWorkflowIndex implements WorkflowIndex {
 
     @Override
     public CompletableFuture<Void> store(String module,
-                                         WorkflowIndexChanges changes,
+                                         List<WorkflowIndexChange> changes,
                                          @Nullable ProcessingContext context) {
         return CompletableFuture.completedFuture(null);
     }

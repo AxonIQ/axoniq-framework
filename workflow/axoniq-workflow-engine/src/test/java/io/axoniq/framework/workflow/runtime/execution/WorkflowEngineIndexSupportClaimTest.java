@@ -82,7 +82,7 @@ class WorkflowEngineIndexSupportClaimTest {
         publish(lifecycle("order-2", WorkflowStatus.COMPLETED), lifecycle("order-3", WorkflowStatus.STARTED));
         index.initialize(MODULE, Set.of(), List.of()).orTimeout(5, TimeUnit.SECONDS).join();
         index.store(MODULE,
-                    new WorkflowIndexChanges(List.of(new WorkflowStarted("order-1"), new WorkflowStarted("order-2"))),
+                    List.of(new WorkflowStarted("order-1"), new WorkflowStarted("order-2")),
                     null)
              .orTimeout(5, TimeUnit.SECONDS)
              .join();
@@ -146,7 +146,7 @@ class WorkflowEngineIndexSupportClaimTest {
                                               .orElseThrow();
         publish(lifecycle("order-2", WorkflowStatus.STARTED));
         index.initialize(MODULE, Set.of(), List.of()).orTimeout(5, TimeUnit.SECONDS).join();
-        index.store(MODULE, new WorkflowIndexChanges(List.of(new WorkflowStarted("order-1"))), null)
+        index.store(MODULE, List.of(new WorkflowStarted("order-1")), null)
              .orTimeout(5, TimeUnit.SECONDS)
              .join();
         var multiSource = new MultiSourceTrackingToken(Map.of(
@@ -166,7 +166,7 @@ class WorkflowEngineIndexSupportClaimTest {
         // given: rows hold order-1, and order-2 started at position 1 after a gap
         publish(lifecycle("order-1", WorkflowStatus.STARTED), lifecycle("order-2", WorkflowStatus.STARTED));
         index.initialize(MODULE, Set.of(), List.of()).orTimeout(5, TimeUnit.SECONDS).join();
-        index.store(MODULE, new WorkflowIndexChanges(List.of(new WorkflowStarted("order-1"))), null)
+        index.store(MODULE, List.of(new WorkflowStarted("order-1")), null)
              .orTimeout(5, TimeUnit.SECONDS)
              .join();
         var gapAware = new GapAwareTrackingToken(10, new TreeSet<>(Set.of(1L)));
@@ -318,15 +318,8 @@ class WorkflowEngineIndexSupportClaimTest {
         }
 
         @Override
-        public CompletableFuture<Optional<WorkflowIndexRows>> loadWorkflows(String module,
-                                                                            Collection<String> workflowIds,
-                                                                            @Nullable ProcessingContext context) {
-            return delegate.loadWorkflows(module, workflowIds, context);
-        }
-
-        @Override
         public CompletableFuture<Void> store(String module,
-                                             WorkflowIndexChanges changes,
+                                             List<WorkflowIndexChange> changes,
                                              @Nullable ProcessingContext context) {
             return delegate.store(module, changes, context);
         }

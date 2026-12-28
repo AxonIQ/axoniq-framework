@@ -13,7 +13,6 @@ import io.axoniq.framework.workflow.runtime.execution.WaitAssociation;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowEngineHibernationAccess;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndex;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange;
-import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChanges;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexRows;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowStore;
 import org.axonframework.common.configuration.AxonConfiguration;
@@ -252,9 +251,9 @@ class WorkflowConfigurerHibernationWithWorkflowIndexTest extends WorkflowConfigu
             awaitRowsOfWaitingWorkflow(workflowId);
             stopped.shutdown();
             index.store(MODULE,
-                        new WorkflowIndexChanges(List.of(new WorkflowIndexChange.WaitOpened(new WaitAssociation(
+                        List.of(new WorkflowIndexChange.WaitOpened(new WaitAssociation(
                                 workflowId, "closedStep", new QualifiedName("paid"), Set.of()
-                        )))),
+                        ))),
                         null)
                  .orTimeout(5, TimeUnit.SECONDS)
                  .join();

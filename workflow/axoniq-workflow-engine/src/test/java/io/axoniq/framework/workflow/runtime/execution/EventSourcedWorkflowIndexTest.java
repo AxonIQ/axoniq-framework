@@ -67,19 +67,6 @@ class EventSourcedWorkflowIndexTest {
                                   .containsExactlyInAnyOrderElementsOf(second.runningWorkflowIds());
     }
 
-    @Test
-    void loadsWhichOfTheGivenWorkflowsRun() {
-        // when
-        var rows = testSubject.loadWorkflows(MODULE, Set.of("order-1", "ended"), new StubProcessingContext())
-                              .orTimeout(5, TimeUnit.SECONDS)
-                              .join();
-
-        // then
-        assertThat(rows).hasValueSatisfying(
-                loaded -> assertThat(loaded.runningWorkflowIds()).containsExactly("order-1")
-        );
-    }
-
     private WorkflowIndexRows load(Segment segment) {
         return testSubject.load(MODULE, segment, new StubProcessingContext())
                           .orTimeout(5, TimeUnit.SECONDS)

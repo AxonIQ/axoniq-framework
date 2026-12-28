@@ -44,7 +44,6 @@ workflow module, as each row carries the name of its module.
 - one row per running workflow: module, workflow id, segment key, and a nullable `wakesAt`
 - one row per open wait: module, workflow id, step name, segment key, event name, associations
 - one mark per initialized workflow module
-- one position per segment, a copy of its stored token for the workflow manager
 
 Every change to a row has the same outcome when it is stored twice. A workflow starts once and ends once, and a wait
 opens once and closes once, so a change that arrives late or again never hides a workflow or a wait.
@@ -75,18 +74,6 @@ These checks hold only when the index stores with the token. An index that write
 before the token, has no owner check: a node that lost its segment claim can still commit a row, such as the row of a
 workflow that ended on another node since. Nothing is lost: the next claim of that segment restores the workflow, finds
 it ended, and removes the row.
-
-### Workflow manager
-
-A query of the workflow manager for live workflows, such as a cancellation, needs to know which of its candidates run.
-`TokenStore.fetchToken` claims the segment, so the manager cannot read the tokens. At the same hook, the engine
-therefore writes the position of the token to one more table: one row per segment key range. A merged token gives its
-lower position. A new position replaces every stored range that overlaps it, as after a split or a merge. While a
-segment changes no row, its position moves at most every 10 seconds.
-
-The manager reads the rows of its candidates by workflow id, and the lifecycle events after the lowest position of the
-module, the way a claim of every segment at once would. While a segment key has no position, as right after a split, or
-when the read fails, it sources the running workflows instead. A segment claim never reads this table.
 
 ### Segment claim
 
@@ -140,8 +127,8 @@ the rows are stored in the transaction of the token. So the workflow index must 
   tag. No other event changes a row, and the number of other events grows with the business load.
 - **A claim position per segment, kept apart from the token.** Rejected. It let nodes with and without the index run
   together, at the cost of a claim rule across a split or a merge. Every node runs with the index instead.
-- **A token query for the workflow manager.** Not available: Axon Framework has no read-only token query. A copy of the
-  token position in the index needs no change to Axon Framework.
+- **The workflow manager reads the index for a cancellation.** Rejected. A node can only cancel the workflows its own
+  engine holds, and the engine knows those without the index.
 - **A workflow index in another database than the token store.** Rejected. Its rows need a transaction of their own, so
   the owner check of the token does not guard them. It takes an extra setting, and the rows cannot hold `wakesAt`.
 - **An index that stores rows by default.** Rejected. It needs tables, and a node without it moves the tokens past
@@ -161,10 +148,7 @@ the rows are stored in the transaction of the token. So the workflow index must 
   or a merge.
 - The workflow index must be in the database of the token store. A `MongoTokenStore` is not supported: the processor
   refuses to start with both.
-- The JPA and the JDBC workflow index add four tables. Each stored token also writes the rows that changed and, at
-  least every 10 seconds, its position.
-- A query of the workflow manager for live workflows reads the rows of its candidates and the events after the lowest
-  position, instead of sourcing every running workflow.
+- The JPA and the JDBC workflow index add three tables. Each stored token also writes the rows that changed.
 - A row holds a workflow id of at most 255 characters, a step name of at most 1024 characters, and at most 10,000 bytes
   of associations per wait.
 - The first claim with an empty workflow index sources the two lists and initializes the index for the whole module.

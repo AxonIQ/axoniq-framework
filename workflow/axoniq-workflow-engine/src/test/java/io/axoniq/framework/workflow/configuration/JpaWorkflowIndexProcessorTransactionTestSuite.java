@@ -24,7 +24,6 @@ import io.axoniq.framework.workflow.runtime.execution.WorkflowEngine;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowEngineHibernationAccess;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowStarted;
-import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChanges;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexRows;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowStore;
 import io.axoniq.framework.workflow.runtime.execution.payload.GlobalOnlyPayloadReducer;
@@ -184,7 +183,7 @@ abstract class JpaWorkflowIndexProcessorTransactionTestSuite {
             List<WorkflowIndexChange> changes = new ArrayList<>();
             workflowIds.forEach(workflowId -> changes.add(new WorkflowStarted(workflowId)));
             index.initialize(MODULE, Set.of(), List.of()).orTimeout(20, TimeUnit.SECONDS).join();
-            index.store(MODULE, new WorkflowIndexChanges(changes), null).orTimeout(20, TimeUnit.SECONDS).join();
+            index.store(MODULE, changes, null).orTimeout(20, TimeUnit.SECONDS).join();
 
             for (Segment segment : Segment.splitBalanced(Segment.ROOT_SEGMENT, SEGMENT_COUNT - 1)) {
                 // when

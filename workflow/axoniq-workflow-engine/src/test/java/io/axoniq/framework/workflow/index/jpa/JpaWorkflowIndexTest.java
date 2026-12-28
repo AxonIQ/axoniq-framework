@@ -64,7 +64,7 @@ class JpaWorkflowIndexTest extends WorkflowIndexTestSuite {
                         .havingCause()
                         .isInstanceOf(AxonConfigurationException.class)
                         .withMessageContaining("[WorkflowIndexEntry, WorkflowIndexWaitEntry, "
-                                                       + "WorkflowIndexInitialization, WorkflowIndexSegmentEntry]");
+                                                       + "WorkflowIndexInitialization]");
             }
         }
     }

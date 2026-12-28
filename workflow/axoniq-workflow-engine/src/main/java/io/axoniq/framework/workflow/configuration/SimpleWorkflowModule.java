@@ -359,8 +359,6 @@ class SimpleWorkflowModule<C extends WorkflowContext>
                                           c.getComponent(WorkflowExecutionRepository.class, executionRepositoryName()),
                                           c.getComponent(WorkflowCancellationService.class, cancellationServiceName()),
                                           c.getComponent(WorkflowStore.class),
-                                          c.getComponent(WorkflowIndex.class),
-                                          name,
                                           c.getComponent(UnitOfWorkFactory.class),
                                           c.getComponent(
                                                   ExecutorService.class,
