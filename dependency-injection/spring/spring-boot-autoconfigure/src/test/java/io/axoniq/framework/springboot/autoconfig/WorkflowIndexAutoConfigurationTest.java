@@ -43,7 +43,7 @@ import static org.mockito.Mockito.mock;
  *
  * @author Stefan Dragisic
  */
-class JdbcWorkflowIndexAutoConfigurationTest {
+class WorkflowIndexAutoConfigurationTest {
 
     private static final String STORE = "axon.workflow.index.store=";
 

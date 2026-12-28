@@ -1,7 +1,7 @@
 # ADR-024: Workflow Index
 
 - Name: Workflow Index
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-24
 
 ## Context

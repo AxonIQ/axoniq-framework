@@ -7,7 +7,7 @@
  */
 package io.axoniq.framework.workflow.index.jdbc;
 
-import java.util.Objects;
+import static org.axonframework.common.BuilderUtils.assertNonEmpty;
 
 /**
  * The table and column names of a {@link JdbcWorkflowIndex}. The defaults are the names the
@@ -192,7 +192,8 @@ public class WorkflowIndexSchema {
          * @return this builder, for fluent interfacing
          */
         public Builder workflowTable(String workflowTable) {
-            this.workflowTable = Objects.requireNonNull(workflowTable, "The name must not be null.");
+            assertNonEmpty(workflowTable, "The workflowTable must not be null or empty.");
+            this.workflowTable = workflowTable;
             return this;
         }
 
@@ -203,7 +204,8 @@ public class WorkflowIndexSchema {
          * @return this builder, for fluent interfacing
          */
         public Builder waitTable(String waitTable) {
-            this.waitTable = Objects.requireNonNull(waitTable, "The name must not be null.");
+            assertNonEmpty(waitTable, "The waitTable must not be null or empty.");
+            this.waitTable = waitTable;
             return this;
         }
 
@@ -215,7 +217,8 @@ public class WorkflowIndexSchema {
          * @return this builder, for fluent interfacing
          */
         public Builder initializationTable(String initializationTable) {
-            this.initializationTable = Objects.requireNonNull(initializationTable, "The name must not be null.");
+            assertNonEmpty(initializationTable, "The initializationTable must not be null or empty.");
+            this.initializationTable = initializationTable;
             return this;
         }
 
@@ -227,7 +230,8 @@ public class WorkflowIndexSchema {
          * @return this builder, for fluent interfacing
          */
         public Builder workflowModuleColumn(String workflowModuleColumn) {
-            this.workflowModuleColumn = Objects.requireNonNull(workflowModuleColumn, "The name must not be null.");
+            assertNonEmpty(workflowModuleColumn, "The workflowModuleColumn must not be null or empty.");
+            this.workflowModuleColumn = workflowModuleColumn;
             return this;
         }
 
@@ -239,7 +243,8 @@ public class WorkflowIndexSchema {
          * @return this builder, for fluent interfacing
          */
         public Builder workflowIdColumn(String workflowIdColumn) {
-            this.workflowIdColumn = Objects.requireNonNull(workflowIdColumn, "The name must not be null.");
+            assertNonEmpty(workflowIdColumn, "The workflowIdColumn must not be null or empty.");
+            this.workflowIdColumn = workflowIdColumn;
             return this;
         }
 
@@ -251,7 +256,8 @@ public class WorkflowIndexSchema {
          * @return this builder, for fluent interfacing
          */
         public Builder segmentKeyColumn(String segmentKeyColumn) {
-            this.segmentKeyColumn = Objects.requireNonNull(segmentKeyColumn, "The name must not be null.");
+            assertNonEmpty(segmentKeyColumn, "The segmentKeyColumn must not be null or empty.");
+            this.segmentKeyColumn = segmentKeyColumn;
             return this;
         }
 
@@ -262,7 +268,8 @@ public class WorkflowIndexSchema {
          * @return this builder, for fluent interfacing
          */
         public Builder wakesAtColumn(String wakesAtColumn) {
-            this.wakesAtColumn = Objects.requireNonNull(wakesAtColumn, "The name must not be null.");
+            assertNonEmpty(wakesAtColumn, "The wakesAtColumn must not be null or empty.");
+            this.wakesAtColumn = wakesAtColumn;
             return this;
         }
 
@@ -273,7 +280,8 @@ public class WorkflowIndexSchema {
          * @return this builder, for fluent interfacing
          */
         public Builder waitIdColumn(String waitIdColumn) {
-            this.waitIdColumn = Objects.requireNonNull(waitIdColumn, "The name must not be null.");
+            assertNonEmpty(waitIdColumn, "The waitIdColumn must not be null or empty.");
+            this.waitIdColumn = waitIdColumn;
             return this;
         }
 
@@ -284,7 +292,8 @@ public class WorkflowIndexSchema {
          * @return this builder, for fluent interfacing
          */
         public Builder stepNameColumn(String stepNameColumn) {
-            this.stepNameColumn = Objects.requireNonNull(stepNameColumn, "The name must not be null.");
+            assertNonEmpty(stepNameColumn, "The stepNameColumn must not be null or empty.");
+            this.stepNameColumn = stepNameColumn;
             return this;
         }
 
@@ -295,7 +304,8 @@ public class WorkflowIndexSchema {
          * @return this builder, for fluent interfacing
          */
         public Builder eventNameColumn(String eventNameColumn) {
-            this.eventNameColumn = Objects.requireNonNull(eventNameColumn, "The name must not be null.");
+            assertNonEmpty(eventNameColumn, "The eventNameColumn must not be null or empty.");
+            this.eventNameColumn = eventNameColumn;
             return this;
         }
 
@@ -306,7 +316,8 @@ public class WorkflowIndexSchema {
          * @return this builder, for fluent interfacing
          */
         public Builder associationsColumn(String associationsColumn) {
-            this.associationsColumn = Objects.requireNonNull(associationsColumn, "The name must not be null.");
+            assertNonEmpty(associationsColumn, "The associationsColumn must not be null or empty.");
+            this.associationsColumn = associationsColumn;
             return this;
         }
 

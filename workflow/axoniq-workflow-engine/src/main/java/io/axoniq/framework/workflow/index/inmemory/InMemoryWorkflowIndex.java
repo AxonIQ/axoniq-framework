@@ -18,6 +18,7 @@ import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WakesA
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowEnded;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowStarted;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexRows;
+import org.axonframework.common.FutureUtils;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
 import org.jspecify.annotations.Nullable;
@@ -83,7 +84,7 @@ public class InMemoryWorkflowIndex implements WorkflowIndex {
         } else {
             apply(module, changes);
         }
-        return CompletableFuture.completedFuture(null);
+        return FutureUtils.emptyCompletedFuture();
     }
 
     private void apply(String module, List<WorkflowIndexChange> changes) {
@@ -105,7 +106,7 @@ public class InMemoryWorkflowIndex implements WorkflowIndex {
                  .forEach(wait -> rows.waits.putIfAbsent(new WaitKey(wait.workflowId(), wait.stepName()), wait));
             rows.initialized = true;
         }
-        return CompletableFuture.completedFuture(null);
+        return FutureUtils.emptyCompletedFuture();
     }
 
     private ModuleRows rowsOf(String module) {

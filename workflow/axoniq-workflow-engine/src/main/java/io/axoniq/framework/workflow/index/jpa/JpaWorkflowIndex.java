@@ -18,6 +18,7 @@ import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WakesA
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowEnded;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowStarted;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexRows;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexUtil;
 import jakarta.persistence.EntityManager;
 import org.axonframework.common.TypeReference;
 import org.axonframework.common.tx.TransactionalExecutor;
@@ -177,7 +178,7 @@ public class JpaWorkflowIndex implements WorkflowIndex {
 
     @Override
     public CompletableFuture<Void> checkTables() {
-        return WorkflowIndex.checkTables(
+        return WorkflowIndexUtil.checkTables(
                 List.of("WorkflowIndexEntry", "WorkflowIndexWaitEntry", "WorkflowIndexInitialization"),
                 entity -> executor(null).accept(
                         entityManager -> entityManager.createQuery("select e from " + entity + " e")

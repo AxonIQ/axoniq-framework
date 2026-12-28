@@ -8,18 +8,17 @@
 package io.axoniq.framework.workflow.runtime.execution;
 
 import org.axonframework.common.AxonConfigurationException;
+import org.axonframework.common.FutureUtils;
 import org.axonframework.common.annotation.Internal;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
 import org.jspecify.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.function.Function;
 
 /**
  * Stores which workflow instances are running and which events they wait for, as rows a segment can select on its own.
@@ -70,44 +69,6 @@ import java.util.function.Function;
 public interface WorkflowIndex {
 
     /**
-     * Indicates whether this index reads the event store every time, instead of storing its rows. The engine writes the
-     * row changes of an index that stores them with the tokens of the event processor, so a workflow module is then
-     * stricter about that processor, see the class description.
-     * <p>
-     * By default, an index stores its rows.
-     *
-     * @return {@code true} when this index reads the event store every time, {@code false} when it stores its rows
-     */
-    default boolean isEventSourced() {
-        return false;
-    }
-
-    /**
-     * Loads the rows the given segment owns in the given module, or nothing when the module is not initialized.
-     *
-     * @param module  the name of the workflow module
-     * @param segment the segment to load the rows of
-     * @param context the context to read in, or {@code null} to read in a transaction of its own
-     * @return a future with the running workflows and the open waits of the segment, empty when the module is not
-     * initialized
-     */
-    CompletableFuture<Optional<WorkflowIndexRows>> load(String module,
-                                                        Segment segment,
-                                                        @Nullable ProcessingContext context);
-
-    /**
-     * Stores the given changes in their order.
-     *
-     * @param module  the name of the workflow module
-     * @param changes the changes to store
-     * @param context the context whose transaction the changes join, or {@code null} for a transaction of their own
-     * @return a future completing once the changes are stored
-     */
-    CompletableFuture<Void> store(String module,
-                                  List<WorkflowIndexChange> changes,
-                                  @Nullable ProcessingContext context);
-
-    /**
      * Adds the given running workflows and open waits of every segment of the module, and marks the module
      * initialized, in one transaction of its own. Rows that are stored already stay.
      *
@@ -121,6 +82,47 @@ public interface WorkflowIndex {
                                        Collection<WaitAssociation> waits);
 
     /**
+     * Indicates whether this index reads the event store every time, instead of storing its rows. The engine writes the
+     * row changes of an index that stores them with the tokens of the event processor, so a workflow module is then
+     * stricter about that processor, see the class description.
+     * <p>
+     * By default, an index stores its rows.
+     *
+     * @return {@code true} when this index reads the event store every time, {@code false} when it stores its rows
+     */
+    default boolean isEventSourced() {
+        return false;
+    }
+
+    /**
+     * Loads the rows the given {@code segment} owns in the given {@code module}, or nothing when the {@code module} is
+     * not initialized.
+     *
+     * @param module  the name of the workflow module
+     * @param segment the segment to load the rows of
+     * @param context the context whose transaction, if any, the read joins, or {@code null} for a transaction of its
+     *                own
+     * @return a future with the running workflows and the open waits of the segment, empty when the module is not
+     * initialized
+     */
+    CompletableFuture<Optional<WorkflowIndexRows>> load(String module,
+                                                        Segment segment,
+                                                        @Nullable ProcessingContext context);
+
+    /**
+     * Stores the given changes in their order.
+     *
+     * @param module  the name of the workflow module
+     * @param changes the changes to store
+     * @param context the context whose transaction, if any, the changes join, or {@code null} for a transaction of
+     *                their own
+     * @return a future completing once the changes are stored
+     */
+    CompletableFuture<Void> store(String module,
+                                  List<WorkflowIndexChange> changes,
+                                  @Nullable ProcessingContext context);
+
+    /**
      * Reads every table of this index once. A workflow module calls it on start, so tables that were never created fail
      * the start, instead of every later segment claim and token write.
      *
@@ -128,45 +130,6 @@ public interface WorkflowIndex {
      * that names the tables that cannot be read
      */
     default CompletableFuture<Void> checkTables() {
-        return CompletableFuture.completedFuture(null);
-    }
-
-    /**
-     * Reads each given table on its own, and fails naming every table that cannot be read. For implementations of
-     * {@link #checkTables()}.
-     *
-     * @param tables the names of the tables of the index
-     * @param read   reads the table of the given name, in a transaction of its own
-     * @return a future completing once every table was read, or failing with an {@link AxonConfigurationException}
-     * that names the tables that cannot be read, with the first failure as its cause
-     */
-    static CompletableFuture<Void> checkTables(List<String> tables,
-                                               Function<String, CompletableFuture<Void>> read) {
-        var reads = tables.stream()
-                          .map(table -> CompletableFuture.completedFuture(table)
-                                                         .thenCompose(read)
-                                                         .handle((ignored, failure) -> failure))
-                          .toList();
-        return CompletableFuture.allOf(reads.toArray(CompletableFuture[]::new)).thenRun(() -> {
-            var unreadable = new ArrayList<String>();
-            var failures = new ArrayList<Throwable>();
-            for (int i = 0; i < tables.size(); i++) {
-                var failure = reads.get(i).getNow(null);
-                if (failure != null) {
-                    unreadable.add(tables.get(i));
-                    failures.add(failure);
-                }
-            }
-            if (!failures.isEmpty()) {
-                var exception = new AxonConfigurationException(
-                        "The workflow index cannot read its tables " + unreadable + ". Create them before the "
-                                + "application starts, or go back to the default index, in Spring Boot by removing "
-                                + "axon.workflow.index.store.",
-                        failures.getFirst()
-                );
-                failures.stream().skip(1).forEach(exception::addSuppressed);
-                throw exception;
-            }
-        });
+        return FutureUtils.emptyCompletedFuture();
     }
 }

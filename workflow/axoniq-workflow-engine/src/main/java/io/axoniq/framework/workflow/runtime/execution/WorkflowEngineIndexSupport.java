@@ -16,6 +16,7 @@ import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.Workfl
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowStarted;
 import io.axoniq.framework.workflow.runtime.util.MetadataUtils;
 import io.axoniq.framework.workflow.runtime.util.ProcessingContextUtils;
+import org.axonframework.common.FutureUtils;
 import org.axonframework.common.configuration.ComponentNotFoundException;
 import org.axonframework.eventsourcing.eventstore.EventStore;
 import org.axonframework.eventsourcing.eventstore.GlobalIndexPosition;
@@ -201,7 +202,7 @@ final class WorkflowEngineIndexSupport {
     CompletableFuture<Void> store(Segment segment, TrackingToken token, ProcessingContext context) {
         var pendingChanges = pending.get(segment.getSegmentId());
         if (pendingChanges == null) {
-            return CompletableFuture.completedFuture(null);
+            return FutureUtils.emptyCompletedFuture();
         }
         var covered = pendingChanges.coveredBy(token);
         var wakesAt = pendingChanges.wakesAt();
@@ -211,7 +212,7 @@ final class WorkflowEngineIndexSupport {
                      .orElseGet(() -> new WakesAtCleared(workflowId))
         ));
         if (changes.isEmpty()) {
-            return CompletableFuture.completedFuture(null);
+            return FutureUtils.emptyCompletedFuture();
         }
         logger.debug("Storing {} index change(s) of segment {} with token [{}].",
                      changes.size(), segment.getSegmentId(), token);
@@ -397,7 +398,7 @@ final class WorkflowEngineIndexSupport {
                                     Collection<String> runningWorkflowIds,
                                     Collection<WaitAssociation> waits) {
         if (index.isEventSourced()) {
-            return CompletableFuture.completedFuture(null);
+            return FutureUtils.emptyCompletedFuture();
         }
         var pendingChanges = pendingOf(segment);
         var changes = new ArrayList<WorkflowIndexChange>();
@@ -421,14 +422,14 @@ final class WorkflowEngineIndexSupport {
                      segment.getSegmentId(), module, running.size());
         pendingChanges.note(null, changes);
         if (!pendingChanges.initializes()) {
-            return CompletableFuture.completedFuture(null);
+            return FutureUtils.emptyCompletedFuture();
         }
         return index.initialize(module, Set.copyOf(runningWorkflowIds), waits)
                     .handle((initialized, failure) -> {
                         if (failure == null) {
                             logger.debug("Initialized the workflow index for module [{}] with {} running "
                                                  + "workflow(s).", module, runningWorkflowIds.size());
-                            return CompletableFuture.<Void>completedFuture(null);
+                            return FutureUtils.<Void>emptyCompletedFuture();
                         }
                         return logFailedInitialization(segment, failure);
                     })

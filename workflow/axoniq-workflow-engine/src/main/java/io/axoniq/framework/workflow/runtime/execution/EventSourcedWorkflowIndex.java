@@ -7,6 +7,7 @@
  */
 package io.axoniq.framework.workflow.runtime.execution;
 
+import org.axonframework.common.FutureUtils;
 import org.axonframework.common.annotation.Internal;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
@@ -107,13 +108,13 @@ public class EventSourcedWorkflowIndex implements WorkflowIndex {
     public CompletableFuture<Void> store(String module,
                                          List<WorkflowIndexChange> changes,
                                          @Nullable ProcessingContext context) {
-        return CompletableFuture.completedFuture(null);
+        return FutureUtils.emptyCompletedFuture();
     }
 
     @Override
     public CompletableFuture<Void> initialize(String module,
                                               Set<String> runningWorkflowIds,
                                               Collection<WaitAssociation> waits) {
-        return CompletableFuture.completedFuture(null);
+        return FutureUtils.emptyCompletedFuture();
     }
 }

@@ -33,6 +33,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Runs the {@link WorkflowIndexTestSuite} against a {@link JdbcWorkflowIndex} on an in-memory database, and tests that
@@ -130,6 +131,17 @@ class JdbcWorkflowIndexTest extends WorkflowIndexTestSuite {
                     .isInstanceOf(AxonConfigurationException.class)
                     .withMessageContaining("[WorkflowIndexWaitEntry, WorkflowIndexInitialization]")
                     .withMessageContaining("axon.workflow.index.store");
+        }
+    }
+
+    @Nested
+    class SchemaNames {
+
+        @Test
+        void rejectsAnEmptyName() {
+            assertThatThrownBy(() -> WorkflowIndexSchema.builder().workflowTable(""))
+                    .isInstanceOf(AxonConfigurationException.class)
+                    .hasMessageContaining("workflowTable");
         }
     }
 

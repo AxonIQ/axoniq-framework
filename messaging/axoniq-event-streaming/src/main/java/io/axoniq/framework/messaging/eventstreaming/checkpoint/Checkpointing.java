@@ -188,7 +188,8 @@ public interface Checkpointing {
      *
      * @param segment           the segment the token is stored for
      * @param token             the position about to be stored
-     * @param processingContext the context of the transaction that stores the token
+     * @param processingContext the context the {@code token} is stored in, to write in with the same resources, such as
+     *                          its transaction
      * @return a future completing once this unit has written what belongs with {@code token}
      */
     default CompletableFuture<Void> onCheckpointStore(Segment segment,

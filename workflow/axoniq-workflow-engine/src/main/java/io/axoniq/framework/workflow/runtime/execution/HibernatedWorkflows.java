@@ -7,8 +7,6 @@
  */
 package io.axoniq.framework.workflow.runtime.execution;
 
-import org.axonframework.common.annotation.Internal;
-
 import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
@@ -20,15 +18,12 @@ import java.util.Optional;
  * A workflow counts as hibernated only when its row carries a wake time stored with the token, it still runs, and the
  * tail holds no lifecycle or wait event of it after that token. So a row that is outdated never hides a workflow that
  * must run.
- * <p>
- * Internal, because it is part of how the {@link WorkflowEngine} restores the workflows of a claimed segment.
  *
  * @param workflows the hibernated workflows by workflow identifier
  * @author Stefan Dragisic
  * @since 5.5.0
  */
-@Internal
-public record HibernatedWorkflows(Map<String, HibernatedWorkflow> workflows) {
+record HibernatedWorkflows(Map<String, HibernatedWorkflow> workflows) {
 
     /**
      * Creates a record, copying the given workflows.
