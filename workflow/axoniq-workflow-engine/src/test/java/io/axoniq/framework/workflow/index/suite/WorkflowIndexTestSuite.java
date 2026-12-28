@@ -72,12 +72,12 @@ public abstract class WorkflowIndexTestSuite {
     }
 
     @Nested
-    class TableCheck {
+    class Start {
 
         @Test
         void succeedsWhenEveryTableExists() {
             // when / then
-            assertThat(testSubject.checkTables()).succeedsWithin(5, TimeUnit.SECONDS);
+            assertThat(testSubject.start()).succeedsWithin(5, TimeUnit.SECONDS);
         }
     }
 

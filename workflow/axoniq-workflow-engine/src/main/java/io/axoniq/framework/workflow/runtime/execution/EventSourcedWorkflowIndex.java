@@ -117,4 +117,10 @@ public class EventSourcedWorkflowIndex implements WorkflowIndex {
                                               Collection<WaitAssociation> waits) {
         return FutureUtils.emptyCompletedFuture();
     }
+
+    @Override
+    public CompletableFuture<Void> start() {
+        // No tables to check.
+        return FutureUtils.emptyCompletedFuture();
+    }
 }

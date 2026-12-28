@@ -145,5 +145,10 @@ class WorkflowEngineIndexSupportEndedWakeTimeTest {
                                                   Collection<WaitAssociation> waits) {
             throw new UnsupportedOperationException("not used when storing");
         }
+
+        @Override
+        public CompletableFuture<Void> start() {
+            throw new UnsupportedOperationException("not used when storing");
+        }
     }
 }

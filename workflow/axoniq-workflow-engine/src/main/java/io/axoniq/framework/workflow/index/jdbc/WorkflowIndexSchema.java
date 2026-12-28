@@ -115,7 +115,9 @@ public class WorkflowIndexSchema {
     }
 
     /**
-     * Returns the name of the column with the segment key, in the workflow and wait tables.
+     * Returns the name of the column with the segment key, in the workflow and wait tables. The segment key is the hash
+     * of the workflow id with the bits reversed, see
+     * {@link io.axoniq.framework.workflow.runtime.execution.SegmentKeyRange#keyOf(String)}.
      *
      * @return the configured name, {@code segmentKey} by default
      */

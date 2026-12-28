@@ -335,5 +335,10 @@ class WorkflowEngineIndexSupportClaimTest {
                     new IllegalStateException("Duplicate key for module " + module)
             ));
         }
+
+        @Override
+        public CompletableFuture<Void> start() {
+            return delegate.start();
+        }
     }
 }

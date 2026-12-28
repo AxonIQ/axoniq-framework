@@ -45,7 +45,7 @@ class JpaWorkflowIndexTest extends WorkflowIndexTestSuite {
     }
 
     @Nested
-    class TableCheckWithoutTables {
+    class StartWithoutTables {
 
         @Test
         void failsNamingEveryTableThatDoesNotExist() {
@@ -58,7 +58,7 @@ class JpaWorkflowIndexTest extends WorkflowIndexTestSuite {
                                                  new JacksonConverter());
 
                 // when / then
-                assertThat(index.checkTables())
+                assertThat(index.start())
                         .failsWithin(5, TimeUnit.SECONDS)
                         .withThrowableThat()
                         .havingCause()

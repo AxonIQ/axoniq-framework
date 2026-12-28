@@ -32,7 +32,7 @@ public final class WorkflowIndexUtil {
 
     /**
      * Reads each given table on its own, and fails naming every table that cannot be read. For implementations of
-     * {@link WorkflowIndex#checkTables()}.
+     * {@link WorkflowIndex#start()}.
      *
      * @param tables the names of the tables of the index
      * @param read   reads the table of the given name, in a transaction of its own

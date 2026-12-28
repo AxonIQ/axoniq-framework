@@ -217,7 +217,7 @@ public class JdbcWorkflowIndex implements WorkflowIndex {
     }
 
     @Override
-    public CompletableFuture<Void> checkTables() {
+    public CompletableFuture<Void> start() {
         return WorkflowIndexUtil.checkTables(
                 List.of(schema.workflowTable(), schema.waitTable(), schema.initializationTable()),
                 table -> executor(null).accept(connection -> {

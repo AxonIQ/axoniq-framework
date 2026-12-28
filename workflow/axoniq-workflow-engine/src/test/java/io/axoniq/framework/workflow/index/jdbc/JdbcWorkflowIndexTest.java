@@ -113,7 +113,7 @@ class JdbcWorkflowIndexTest extends WorkflowIndexTestSuite {
     }
 
     @Nested
-    class TableCheckWithoutTables {
+    class StartWithoutTables {
 
         @Test
         void failsNamingEveryTableThatDoesNotExist() throws SQLException {
@@ -124,7 +124,7 @@ class JdbcWorkflowIndexTest extends WorkflowIndexTestSuite {
             }
 
             // when / then
-            assertThat(jdbcIndex().checkTables())
+            assertThat(jdbcIndex().start())
                     .failsWithin(5, TimeUnit.SECONDS)
                     .withThrowableThat()
                     .havingCause()

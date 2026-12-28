@@ -531,8 +531,8 @@ class SimpleWorkflowModule<C extends WorkflowContext>
                                               c.getComponent(PooledStreamingEventProcessorConfiguration.class);
                                               WorkflowEngine engine = c.getComponent(WorkflowEngine.class, engineName);
                                               return c.getComponent(WorkflowIndex.class)
-                                                      .checkTables()
-                                                      .thenCompose(checked -> c.getComponent(
+                                                      .start()
+                                                      .thenCompose(started -> c.getComponent(
                                                               StreamableEventSource.class
                                                       ).latestToken(null))
                                                       .thenCompose(engine::start);

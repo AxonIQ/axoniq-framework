@@ -109,6 +109,12 @@ public class InMemoryWorkflowIndex implements WorkflowIndex {
         return FutureUtils.emptyCompletedFuture();
     }
 
+    @Override
+    public CompletableFuture<Void> start() {
+        // No tables to check.
+        return FutureUtils.emptyCompletedFuture();
+    }
+
     private ModuleRows rowsOf(String module) {
         return modules.computeIfAbsent(module, name -> new ModuleRows());
     }

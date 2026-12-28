@@ -20,6 +20,9 @@ import java.util.Objects;
 
 /**
  * The row of one open wait in the {@link JpaWorkflowIndex}: which workflow waits, in which step, for which event.
+ * <p>
+ * It carries the segment key of its workflow, the same one as the {@link WorkflowIndexEntry} of that workflow, so a
+ * segment selects its open waits with the same range.
  *
  * @author Stefan Dragisic
  * @see io.axoniq.framework.workflow.runtime.execution.WaitAssociation

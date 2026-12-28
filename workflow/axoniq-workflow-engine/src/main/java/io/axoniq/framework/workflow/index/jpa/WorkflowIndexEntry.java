@@ -20,8 +20,11 @@ import java.io.Serializable;
 import java.util.Objects;
 
 /**
- * The row of one running workflow in the {@link JpaWorkflowIndex}. Its segment key comes from the workflow id alone, so
- * it never changes when segments split or merge.
+ * The row of one running workflow in the {@link JpaWorkflowIndex}.
+ * <p>
+ * Its segment key is the hash of the workflow id with the bits reversed, read as an unsigned number, see
+ * {@link io.axoniq.framework.workflow.runtime.execution.SegmentKeyRange#keyOf(String)}. It comes from the workflow id
+ * alone, so it never changes when segments split or merge.
  *
  * @author Stefan Dragisic
  * @see io.axoniq.framework.workflow.runtime.execution.SegmentKeyRange
@@ -86,9 +89,10 @@ public class WorkflowIndexEntry {
     }
 
     /**
-     * Returns the segment key of the workflow id.
+     * Returns the segment key of the workflow id: its hash with the bits reversed, read as an unsigned number.
      *
-     * @return the segment key
+     * @return the segment key, as
+     * {@link io.axoniq.framework.workflow.runtime.execution.SegmentKeyRange#keyOf(String)} gives it
      */
     public long getSegmentKey() {
         return segmentKey;

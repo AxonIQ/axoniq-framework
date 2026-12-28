@@ -399,6 +399,10 @@ Add the three entities to the persistence unit that the `JpaWorkflowIndex` uses.
 |The name of the workflow module. Without this row, the segment claims of the module source both lists, see <<workflow-index-initialization,Initialization>>.
 |===
 
+The segment key is the hash of the workflow id with its bits reversed.
+The rows of one segment then form one range of segment keys, so a node reads them with one range query.
+A split or a merge of segments changes no segment key.
+
 A row holds a module name and a workflow id of at most 255 characters, a step name of at most 1024 characters, and at most 10,000 bytes of associations per wait.
 
 The `JdbcWorkflowIndex` does not create its tables.

@@ -8,7 +8,6 @@
 package io.axoniq.framework.workflow.runtime.execution;
 
 import org.axonframework.common.AxonConfigurationException;
-import org.axonframework.common.FutureUtils;
 import org.axonframework.common.annotation.Internal;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
@@ -123,13 +122,12 @@ public interface WorkflowIndex {
                                   @Nullable ProcessingContext context);
 
     /**
-     * Reads every table of this index once. A workflow module calls it on start, so tables that were never created fail
-     * the start, instead of every later segment claim and token write.
+     * Starts this index. A workflow module calls it on start, before its event processor starts. An index that keeps
+     * tables reads each of them once, so tables that were never created fail the start, instead of every later segment
+     * claim and token write.
      *
-     * @return a future completing once every table was read, or failing with an {@link AxonConfigurationException}
+     * @return a future completing once this index can be used, or failing with an {@link AxonConfigurationException}
      * that names the tables that cannot be read
      */
-    default CompletableFuture<Void> checkTables() {
-        return FutureUtils.emptyCompletedFuture();
-    }
+    CompletableFuture<Void> start();
 }

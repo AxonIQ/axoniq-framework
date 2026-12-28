@@ -177,7 +177,7 @@ public class JpaWorkflowIndex implements WorkflowIndex {
     }
 
     @Override
-    public CompletableFuture<Void> checkTables() {
+    public CompletableFuture<Void> start() {
         return WorkflowIndexUtil.checkTables(
                 List.of("WorkflowIndexEntry", "WorkflowIndexWaitEntry", "WorkflowIndexInitialization"),
                 entity -> executor(null).accept(
