@@ -4,7 +4,8 @@ This module compiles the Java and Kotlin code samples that are included in the d
 sources live in the Antora `examples` directories of each documentation component
 (`docs/<guide>/modules/<module>/examples`) and are pulled into the pages through tagged regions.
 The module is part of the default Maven reactor: a framework API change that breaks a documented
-sample breaks the build. It is never deployed.
+sample breaks the build. The regular builds skip changes that only touch `docs`, so the documentation
+build (`.github/workflows/docs.yml`) compiles the samples for those. It is never deployed.
 
 The main Antora documentation build lives in a **separate project**; this repository only
 contributes some of the pages and partials that the external build includes. This module therefore
