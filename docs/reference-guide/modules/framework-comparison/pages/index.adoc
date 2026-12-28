@@ -8,7 +8,8 @@ It provides the core messaging infrastructure (commands, events, and queries), m
 
 Axoniq Framework builds on top of Axon Framework and adds advanced modules.
 These modules cover scenarios that go beyond the open-source baseline, such as PostgreSQL-optimized event storage, distributed messaging, sequenced dead-letter queue support, data protection, and connectivity to Axon Server.
-Axoniq Framework modules are commercial offerings under the link:https://www.axoniq.io/legal/terms-of-service[Axoniq Terms of Service], and require an active xref:how-to-use[subscription] for production use.
+Axoniq Framework modules are commercial offerings under the link:https://www.axoniq.io/legal/terms-of-service[Axoniq Terms of Service].
+Company use requires a xref:how-to-use[commercial license] after a 14-day evaluation.
 
 For an overview of the features in Axon Framework and Axoniq Framework, be sure to check the xref:feature_comparison[Feature comparison] table.
 However, you do not have to jump to this table to understand what is in Axon or in Axoniq Framework.
@@ -39,33 +40,9 @@ As such, this flow will expect an active connection with Axoniq Platform to ensu
 If you are unable to form an active connection with Axoniq Platform or otherwise require a different feature set, be sure to check out our link:https://www.axoniq.io/pricing[pricing page].
 Be sure to link:https://www.axoniq.io/contact[contact us] when more information or help is required.
 
-When no active subscription is found, we assume you are xref:evaluating[evaluating] Axoniq Framework.
-Evaluating Axoniq Framework in a live system is allowed for a limited period of time.
-Do note that anybody can use the xref:individual_plan[individual plan] free of charge.
-This will entitle your application to run past the evaluation time window for non-production use.
+For everything on evaluating Axoniq Framework and obtaining a license, see the xref:axoniq-platform-reference:ROOT:licensing/index.adoc[Axoniq Platform licensing reference].
 
 For details on xref:configuring_credentials[configuring], how we xref:enforcing_subscription[enforce a subscription], and xref:runtime_subscription_changes[runtime subscription changes], be sure to check out their respective sections.
-
-[#evaluating]
-=== Evaluating Axoniq Framework
-
-During evaluation, Axoniq Framework modules start without credentials, logging a warning as a result.
-This evaluation mode is intended for development, prototyping, testing, and proof-of-concept work.
-Continued use for development, testing, or production without a valid subscription is not permitted under the link:https://www.axoniq.io/legal/terms-of-service[Axoniq Terms of Service].
-As such, once the evaluation period ends, your application will be forcefully shutdown as a result.
-
-Note that smaller organizations may qualify for complimentary access to Axoniq Framework modules.
-Contact a link:https://www.axoniq.io/contact[Axoniq representative] to discuss your eligibility.
-
-[#individual_plan]
-=== Testing Axoniq Framework - individual plan
-
-Every Axoniq Platform account includes our free **Individual** plan.
-The Individual plan is intended for learning, prototyping, and local development, and provides credentials that unlock the full set of Axoniq Framework modules at reduced throughput.
-
-The Individual plan is free of charge and does not expire.
-It allows you to try out Axoniq Framework end-to-end, including modules that are otherwise blocked without credentials, before committing to a paid subscription.
-When going to production, the Workspace can be upgraded to a paid plan.
 
 [#configuring_credentials]
 === Configuring credentials
@@ -94,7 +71,7 @@ Be sure to link:https://www.axoniq.io/contact[contact us] if this is a requireme
 Assuming you are able to connect to Axoniq Platform, the runtime behavior for feature entitlement differs depending on the scenario you're in:
 
 *No credentials configured*::
-The application is treated as xref:evaluating[evaluating] Axoniq Framework.
+The application is treated as evaluating Axoniq Framework.
 All Axoniq Framework features operate for a 15-minute evaluation window, regardless of which features are in use.
 This includes features such as Data Protection.
 Once the evaluation window closes, the application is forcefully shut down.
