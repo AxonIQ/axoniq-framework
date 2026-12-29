@@ -231,6 +231,24 @@ class WorkflowReplayPreparedStateTest {
     }
 
     @Test
+    void newWorkflowRunsOnceWhenItsStartEventIsTheLastEventOfTheBacklog() {
+        // given
+        var prepared = new PreparedState();
+        prepared.appendWarmupEvents();
+        prepared.appendStartReplayWorkflowEvent("last", "complete");
+        prepared.seedProcessorToken(prepared.tokenAt(1));
+
+        var executedWorkflowIds = new CopyOnWriteArrayList<String>();
+        try (var app = prepared.startApp(executedWorkflowIds)) {
+            // when / then
+            await().atMost(Duration.ofSeconds(20)).until(() -> !executedWorkflowIds.isEmpty());
+            await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(5)).untilAsserted(
+                    () -> assertThat(executedWorkflowIds).containsExactly("last")
+            );
+        }
+    }
+
+    @Test
     void doesNotRestoreAnyWorkflowWhenProcessorTokenIsLatestTrackingToken() {
         var prepared = new PreparedState();
         prepared.appendWarmupEvents();
