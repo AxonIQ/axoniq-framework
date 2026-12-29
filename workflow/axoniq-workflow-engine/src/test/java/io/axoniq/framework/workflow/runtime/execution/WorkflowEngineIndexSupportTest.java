@@ -9,15 +9,10 @@ package io.axoniq.framework.workflow.runtime.execution;
 
 import io.axoniq.framework.messaging.eventstreaming.MultiSourceTrackingToken;
 import io.axoniq.framework.workflow.dsl.api.WorkflowStatus;
-import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WakesAtSet;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowEnded;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowHibernated;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowStarted;
 import io.axoniq.framework.workflow.runtime.util.MetadataUtils;
-import org.apache.logging.log4j.Level;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.core.LogEvent;
-import org.apache.logging.log4j.core.Logger;
-import org.apache.logging.log4j.core.test.appender.ListAppender;
 import org.axonframework.eventsourcing.eventstore.EventStore;
 import org.axonframework.eventsourcing.eventstore.StorageEngineBackedEventStore;
 import org.axonframework.eventsourcing.eventstore.inmemory.InMemoryEventStorageEngine;
@@ -65,8 +60,8 @@ class WorkflowEngineIndexSupportTest {
     private static final String MODULE = "orders";
 
     /**
-     * Tests that a claim applies the lifecycle events after the claimed token to the rows of the segment, and how it
-     * reports a failed initialization of the module.
+     * Tests that a claim applies the lifecycle events after the claimed token to the rows of the segment, and that a
+     * failed initialization of the module does not fail the claim.
      */
     @Nested
     class Claim {
@@ -118,7 +113,7 @@ class WorkflowEngineIndexSupportTest {
         void forgetsTheChangesThisNodeNotedBeforeItLostTheSegment() {
             // given: this node noted the start of order-1, but lost the segment before it stored that change
             index.initialize(MODULE, Set.of(), List.of()).orTimeout(5, TimeUnit.SECONDS).join();
-            testSubject.record(Segment.ROOT_SEGMENT,
+            testSubject.handle(Segment.ROOT_SEGMENT,
                                new GlobalSequenceTrackingToken(1),
                                lifecycle("order-1", WorkflowStatus.STARTED));
             // and: the node that took the segment over stored the end of order-1, so the rows hold no order-1
@@ -204,7 +199,7 @@ class WorkflowEngineIndexSupportTest {
         class FailedInitialization {
 
             @Test
-            void logsNoWarningWhenAnotherClaimInitializedTheModuleAtTheSameTime() {
+            void doesNotFailTheClaimWhenAnotherClaimInitializedTheModuleAtTheSameTime() {
                 // given: the claim of another node initializes the module while this claim initializes it too
                 var support = new WorkflowEngineIndexSupport(new FailingInitialization(index, true),
                                                              eventSourced,
@@ -214,18 +209,16 @@ class WorkflowEngineIndexSupportTest {
                 claimUninitialized(support);
 
                 // when
-                var warnings = warningsWhile(() -> support.sourced(Segment.ROOT_SEGMENT, Set.of("order-1"), List.of())
-                                                          .orTimeout(5, TimeUnit.SECONDS)
-                                                          .join());
+                var sourced = support.sourced(Segment.ROOT_SEGMENT, Set.of("order-1"), List.of());
 
-                // then: the module is initialized, so the failure is no reason for a warning
+                // then: the module is initialized, so the claim goes on with its rows
+                assertThat(sourced).succeedsWithin(5, TimeUnit.SECONDS);
                 assertThat(index.load(MODULE, Segment.ROOT_SEGMENT, null).orTimeout(5, TimeUnit.SECONDS).join())
                         .hasValueSatisfying(rows -> assertThat(rows.runningWorkflowIds()).containsExactly("order-1"));
-                assertThat(warnings).isEmpty();
             }
 
             @Test
-            void logsAWarningWhenTheModuleStaysUninitialized() {
+            void doesNotFailTheClaimWhenTheModuleStaysUninitialized() {
                 // given
                 var support = new WorkflowEngineIndexSupport(new FailingInitialization(index, false),
                                                              eventSourced,
@@ -235,14 +228,12 @@ class WorkflowEngineIndexSupportTest {
                 claimUninitialized(support);
 
                 // when
-                var warnings = warningsWhile(() -> support.sourced(Segment.ROOT_SEGMENT, Set.of("order-1"), List.of())
-                                                          .orTimeout(5, TimeUnit.SECONDS)
-                                                          .join());
+                var sourced = support.sourced(Segment.ROOT_SEGMENT, Set.of("order-1"), List.of());
 
-                // then
+                // then: the claim goes on without rows, and a later claim initializes again
+                assertThat(sourced).succeedsWithin(5, TimeUnit.SECONDS);
                 assertThat(index.load(MODULE, Segment.ROOT_SEGMENT, null).orTimeout(5, TimeUnit.SECONDS).join())
                         .isEmpty();
-                assertThat(warnings).hasSize(1);
             }
 
             private void claimUninitialized(WorkflowEngineIndexSupport support) {
@@ -253,23 +244,6 @@ class WorkflowEngineIndexSupportTest {
                                                .orTimeout(5, TimeUnit.SECONDS)
                                                .join();
                 assertThat(claimed).isEmpty();
-            }
-
-            private List<LogEvent> warningsWhile(Runnable action) {
-                var logger = (Logger) LogManager.getLogger(WorkflowEngineIndexSupport.class);
-                var appender = new ListAppender("WorkflowEngineIndexSupportTest");
-                appender.start();
-                logger.addAppender(appender);
-                try {
-                    action.run();
-                    return appender.getEvents()
-                                   .stream()
-                                   .filter(event -> event.getLevel().isMoreSpecificThan(Level.WARN))
-                                   .toList();
-                } finally {
-                    logger.removeAppender(appender);
-                    appender.stop();
-                }
             }
         }
 
@@ -319,7 +293,7 @@ class WorkflowEngineIndexSupportTest {
 
             // then
             assertThat(index.stored).contains(new WorkflowEnded("order-1"));
-            assertThat(index.stored).noneMatch(change -> change instanceof WakesAtSet set
+            assertThat(index.stored).noneMatch(change -> change instanceof WorkflowHibernated set
                     && set.workflowId().equals("order-1"));
         }
 
@@ -335,7 +309,7 @@ class WorkflowEngineIndexSupportTest {
             store(new GlobalSequenceTrackingToken(2));
 
             // then
-            assertThat(index.stored).noneMatch(change -> change instanceof WakesAtSet set
+            assertThat(index.stored).noneMatch(change -> change instanceof WorkflowHibernated set
                     && set.workflowId().equals("order-1"));
         }
 
@@ -351,11 +325,11 @@ class WorkflowEngineIndexSupportTest {
             store(new GlobalSequenceTrackingToken(1));
 
             // then
-            assertThat(index.stored).contains(new WakesAtSet("order-1", Instant.parse("2026-12-03T14:15:35Z")));
+            assertThat(index.stored).contains(new WorkflowHibernated("order-1", Instant.parse("2026-12-03T14:15:35Z")));
         }
 
         private void record(String workflowId, WorkflowStatus status, TrackingToken token) {
-            testSubject.record(Segment.ROOT_SEGMENT, token, lifecycle(workflowId, status));
+            testSubject.handle(Segment.ROOT_SEGMENT, token, lifecycle(workflowId, status));
         }
 
         private void store(TrackingToken token) {

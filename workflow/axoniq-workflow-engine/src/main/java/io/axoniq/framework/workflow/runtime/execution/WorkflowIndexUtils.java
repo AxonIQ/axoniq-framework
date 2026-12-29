@@ -24,9 +24,9 @@ import java.util.function.Function;
  * @since 5.5.0
  */
 @Internal
-public final class WorkflowIndexUtil {
+public final class WorkflowIndexUtils {
 
-    private WorkflowIndexUtil() {
+    private WorkflowIndexUtils() {
         // Utility class
     }
 
@@ -59,8 +59,7 @@ public final class WorkflowIndexUtil {
             if (!failures.isEmpty()) {
                 var exception = new AxonConfigurationException(
                         "The workflow index cannot read its tables " + unreadable + ". Create them before the "
-                                + "application starts, or go back to the default index, in Spring Boot by removing "
-                                + "axon.workflow.index.store.",
+                                + "application starts, or go back to the default index.",
                         failures.getFirst()
                 );
                 failures.stream().skip(1).forEach(exception::addSuppressed);

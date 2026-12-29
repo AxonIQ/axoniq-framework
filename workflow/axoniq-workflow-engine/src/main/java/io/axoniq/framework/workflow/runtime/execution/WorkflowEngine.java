@@ -232,7 +232,7 @@ public class WorkflowEngine implements
                 checkpointingSupport.requestCheckpoint(segment, currentToken);
                 return MessageStream.empty();
             }
-            index.record(segment, currentToken, event);
+            index.handle(segment, currentToken, event);
             // The owning segment opens and closes the workflow's waits in its own event order, so its later events
             // always find them.
             waitIndex.evolve(event);

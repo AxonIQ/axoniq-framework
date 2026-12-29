@@ -10,10 +10,10 @@ package io.axoniq.framework.workflow.runtime.execution;
 import io.axoniq.framework.workflow.dsl.api.WorkflowStatus;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WaitClosed;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WaitOpened;
-import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WakesAtCleared;
-import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WakesAtSet;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowEnded;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowHibernated;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowStarted;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowWoke;
 import io.axoniq.framework.workflow.runtime.util.MetadataUtils;
 import io.axoniq.framework.workflow.runtime.util.ProcessingContextUtils;
 import org.axonframework.common.FutureUtils;
@@ -104,7 +104,7 @@ final class WorkflowEngineIndexSupport {
      * @param token   the position of the event, or {@code null} when it is not known
      * @param event   an event that carries a workflow id and that the segment owns
      */
-    void record(@Nullable Segment segment, @Nullable TrackingToken token, EventMessage event) {
+    void handle(@Nullable Segment segment, @Nullable TrackingToken token, EventMessage event) {
         if (segment == null || index.isEventSourced()) {
             return;
         }
@@ -208,8 +208,8 @@ final class WorkflowEngineIndexSupport {
         var wakesAt = pendingChanges.wakesAt();
         var changes = collapsed(covered);
         wakesAt.forEach((workflowId, wakes) -> changes.add(
-                wakes.<WorkflowIndexChange>map(time -> new WakesAtSet(workflowId, time))
-                     .orElseGet(() -> new WakesAtCleared(workflowId))
+                wakes.<WorkflowIndexChange>map(time -> new WorkflowHibernated(workflowId, time))
+                     .orElseGet(() -> new WorkflowWoke(workflowId))
         ));
         if (changes.isEmpty()) {
             return FutureUtils.emptyCompletedFuture();
@@ -237,8 +237,8 @@ final class WorkflowEngineIndexSupport {
                         && closed.add(new WaitKey(waitClosed.workflowId(), waitClosed.stepName()));
                 case WaitOpened opened -> !ended.contains(opened.workflowId())
                         && !closed.contains(new WaitKey(opened.workflowId(), opened.association().stepName()));
-                case WakesAtSet ignored -> true;
-                case WakesAtCleared ignored -> true;
+                case WorkflowHibernated ignored -> true;
+                case WorkflowWoke ignored -> true;
             };
             if (keep) {
                 kept.add(change);

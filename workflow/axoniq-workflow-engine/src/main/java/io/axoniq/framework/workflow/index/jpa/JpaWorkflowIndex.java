@@ -13,12 +13,12 @@ import io.axoniq.framework.workflow.runtime.execution.WorkflowIndex;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WaitClosed;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WaitOpened;
-import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WakesAtCleared;
-import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WakesAtSet;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowEnded;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowHibernated;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowStarted;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowWoke;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexRows;
-import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexUtil;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexUtils;
 import jakarta.persistence.EntityManager;
 import org.axonframework.common.TypeReference;
 import org.axonframework.common.tx.TransactionalExecutor;
@@ -90,31 +90,35 @@ public class JpaWorkflowIndex implements WorkflowIndex {
             if (!isInitialized(entityManager, module)) {
                 return Optional.<WorkflowIndexRows>empty();
             }
+            // Selects columns: no entity may stay in the persistence context shared with the token store.
             var running = new HashSet<String>();
             var wakesAt = new HashMap<String, Instant>();
             entityManager.createQuery(
-                                 "select e from WorkflowIndexEntry e "
+                                 "select e.workflowId, e.wakesAt from WorkflowIndexEntry e "
                                          + "where e.workflowModule = :workflowModule "
                                          + "and e.segmentKey between :from and :to",
-                                 WorkflowIndexEntry.class
+                                 Object[].class
                          )
                          .setParameter(MODULE_PARAM, module)
                          .setParameter("from", range.lowestKey())
                          .setParameter("to", range.highestKey())
                          .getResultList()
-                         .forEach(entry -> addRunning(entry, running, wakesAt));
+                         .forEach(row -> addRunning((String) row[0], (String) row[1], running, wakesAt));
             List<WaitAssociation> waits = new ArrayList<>();
             entityManager.createQuery(
-                                 "select e from WorkflowIndexWaitEntry e "
+                                 "select e.workflowId, e.stepName, e.eventName, e.associations "
+                                         + "from WorkflowIndexWaitEntry e "
                                          + "where e.workflowModule = :workflowModule "
                                          + "and e.segmentKey between :from and :to",
-                                 WorkflowIndexWaitEntry.class
+                                 Object[].class
                          )
                          .setParameter(MODULE_PARAM, module)
                          .setParameter("from", range.lowestKey())
                          .setParameter("to", range.highestKey())
                          .getResultList()
-                         .forEach(entry -> waits.add(waitOf(entry)));
+                         .forEach(row -> waits.add(
+                                 waitOf((String) row[0], (String) row[1], (String) row[2], (byte[]) row[3])
+                         ));
             return Optional.of(new WorkflowIndexRows(running, wakesAt, waits));
         });
     }
@@ -127,11 +131,53 @@ public class JpaWorkflowIndex implements WorkflowIndex {
             // No entity may stay in the persistence context this store shares with the token store.
             List<Object> added = new ArrayList<>();
             for (WorkflowIndexChange change : changes) {
-                apply(entityManager, module, change, added);
+                doStore(entityManager, module, change, added);
             }
             entityManager.flush();
             added.forEach(entityManager::detach);
         });
+    }
+
+    private void doStore(EntityManager entityManager, String module, WorkflowIndexChange change, List<Object> added) {
+        switch (change) {
+            case WorkflowStarted started -> {
+                if (!hasWorkflow(entityManager, module, started.workflowId())) {
+                    add(entityManager, added, new WorkflowIndexEntry(
+                            module, started.workflowId(), SegmentKeyRange.keyOf(started.workflowId()), null
+                    ));
+                }
+            }
+            case WorkflowEnded ended -> {
+                entityManager.createQuery("delete from WorkflowIndexEntry e "
+                                                  + "where e.workflowModule = :workflowModule "
+                                                  + "and e.workflowId = :workflowId")
+                             .setParameter(MODULE_PARAM, module)
+                             .setParameter(WORKFLOW_ID_PARAM, ended.workflowId())
+                             .executeUpdate();
+                entityManager.createQuery("delete from WorkflowIndexWaitEntry e "
+                                                  + "where e.workflowModule = :workflowModule "
+                                                  + "and e.workflowId = :workflowId")
+                             .setParameter(MODULE_PARAM, module)
+                             .setParameter(WORKFLOW_ID_PARAM, ended.workflowId())
+                             .executeUpdate();
+            }
+            case WaitOpened opened -> {
+                var wait = opened.association();
+                removeWait(entityManager, module, wait.workflowId(), wait.stepName());
+                add(entityManager, added, waitEntry(module, wait));
+            }
+            case WaitClosed closed -> removeWait(entityManager, module, closed.workflowId(), closed.stepName());
+            case WorkflowHibernated set -> {
+                // Added when missing: a workflow can hibernate before its start is stored.
+                if (setWakesAt(entityManager, module, set.workflowId(), set.wakesAt().toString()) == 0) {
+                    add(entityManager, added, new WorkflowIndexEntry(
+                            module, set.workflowId(), SegmentKeyRange.keyOf(set.workflowId()), set.wakesAt().toString()
+                    ));
+                }
+            }
+            // Never added: a workflow that woke and ended must not return.
+            case WorkflowWoke cleared -> setWakesAt(entityManager, module, cleared.workflowId(), null);
+        }
     }
 
     @Override
@@ -178,7 +224,7 @@ public class JpaWorkflowIndex implements WorkflowIndex {
 
     @Override
     public CompletableFuture<Void> start() {
-        return WorkflowIndexUtil.checkTables(
+        return WorkflowIndexUtils.checkTables(
                 List.of("WorkflowIndexEntry", "WorkflowIndexWaitEntry", "WorkflowIndexInitialization"),
                 entity -> executor(null).accept(
                         entityManager -> entityManager.createQuery("select e from " + entity + " e")
@@ -188,57 +234,18 @@ public class JpaWorkflowIndex implements WorkflowIndex {
         );
     }
 
-    private void apply(EntityManager entityManager, String module, WorkflowIndexChange change, List<Object> added) {
-        switch (change) {
-            case WorkflowStarted started -> {
-                if (!hasWorkflow(entityManager, module, started.workflowId())) {
-                    add(entityManager, added, new WorkflowIndexEntry(
-                            module, started.workflowId(), SegmentKeyRange.keyOf(started.workflowId()), null
-                    ));
-                }
-            }
-            case WorkflowEnded ended -> {
-                entityManager.createQuery("delete from WorkflowIndexEntry e "
-                                                  + "where e.workflowModule = :workflowModule "
-                                                  + "and e.workflowId = :workflowId")
-                             .setParameter(MODULE_PARAM, module)
-                             .setParameter(WORKFLOW_ID_PARAM, ended.workflowId())
-                             .executeUpdate();
-                entityManager.createQuery("delete from WorkflowIndexWaitEntry e "
-                                                  + "where e.workflowModule = :workflowModule "
-                                                  + "and e.workflowId = :workflowId")
-                             .setParameter(MODULE_PARAM, module)
-                             .setParameter(WORKFLOW_ID_PARAM, ended.workflowId())
-                             .executeUpdate();
-            }
-            case WaitOpened opened -> {
-                var wait = opened.association();
-                removeWait(entityManager, module, wait.workflowId(), wait.stepName());
-                add(entityManager, added, waitEntry(module, wait));
-            }
-            case WaitClosed closed -> removeWait(entityManager, module, closed.workflowId(), closed.stepName());
-            case WakesAtSet set -> {
-                // Added when missing: a workflow can hibernate before its start is stored.
-                if (setWakesAt(entityManager, module, set.workflowId(), set.wakesAt().toString()) == 0) {
-                    add(entityManager, added, new WorkflowIndexEntry(
-                            module, set.workflowId(), SegmentKeyRange.keyOf(set.workflowId()), set.wakesAt().toString()
-                    ));
-                }
-            }
-            // Never added: a workflow that woke and ended must not return.
-            case WakesAtCleared cleared -> setWakesAt(entityManager, module, cleared.workflowId(), null);
-        }
-    }
-
     private static void add(EntityManager entityManager, List<Object> added, Object entry) {
         entityManager.persist(entry);
         added.add(entry);
     }
 
-    private static void addRunning(WorkflowIndexEntry entry, Set<String> running, Map<String, Instant> wakesAt) {
-        running.add(entry.getWorkflowId());
-        if (entry.getWakesAt() != null) {
-            wakesAt.put(entry.getWorkflowId(), Instant.parse(entry.getWakesAt()));
+    private static void addRunning(String workflowId,
+                                   @Nullable String wakesAtValue,
+                                   Set<String> running,
+                                   Map<String, Instant> wakesAt) {
+        running.add(workflowId);
+        if (wakesAtValue != null) {
+            wakesAt.put(workflowId, Instant.parse(wakesAtValue));
         }
     }
 
@@ -288,11 +295,13 @@ public class JpaWorkflowIndex implements WorkflowIndex {
                      .executeUpdate();
     }
 
-    private WaitAssociation waitOf(WorkflowIndexWaitEntry entry) {
-        Set<String> associations = converter.convert(entry.getAssociations(), ASSOCIATIONS_TYPE_REF.getType());
-        var eventName = entry.getEventName();
-        return new WaitAssociation(entry.getWorkflowId(),
-                                   entry.getStepName(),
+    private WaitAssociation waitOf(String workflowId,
+                                   String stepName,
+                                   @Nullable String eventName,
+                                   byte[] storedAssociations) {
+        Set<String> associations = converter.convert(storedAssociations, ASSOCIATIONS_TYPE_REF.getType());
+        return new WaitAssociation(workflowId,
+                                   stepName,
                                    eventName == null ? null : new QualifiedName(eventName),
                                    associations == null ? Set.of() : associations);
     }

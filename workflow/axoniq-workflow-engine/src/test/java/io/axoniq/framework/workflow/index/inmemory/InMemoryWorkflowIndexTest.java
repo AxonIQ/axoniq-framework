@@ -9,7 +9,7 @@ package io.axoniq.framework.workflow.index.inmemory;
 
 import io.axoniq.framework.workflow.runtime.execution.WaitAssociation;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange;
-import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WakesAtSet;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowHibernated;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowStarted;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexRows;
 import org.axonframework.messaging.core.EmptyApplicationContext;
@@ -110,7 +110,7 @@ class InMemoryWorkflowIndexTest {
         void addsTheGivenWorkflowsAndTheirWaitsWhileKeepingTheStoredRows() {
             // given
             var wakesAt = Instant.parse("2026-12-24T18:00:00Z");
-            testSubject.store("payments", List.of(new WakesAtSet("order-1", wakesAt)), null)
+            testSubject.store("payments", List.of(new WorkflowHibernated("order-1", wakesAt)), null)
                        .orTimeout(5, TimeUnit.SECONDS)
                        .join();
 

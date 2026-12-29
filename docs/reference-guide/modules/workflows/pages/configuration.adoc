@@ -314,7 +314,7 @@ The events stay the source of truth.
 
 In a Spring Boot application, choose one with a property, see <<spring-boot,Spring Boot>>.
 Without Spring Boot, register it on the `WorkflowConfigurer`, as shown below.
-It pays off most with many running workflows, with many segments, and with <<hibernation,hibernated workflows>> that must stay out of memory after a crash.
+A `WorkflowIndex` writing to a table pays off most with many running workflows, with many segments, and with <<hibernation,hibernated workflows>> that must stay out of memory after a crash.
 
 === Choosing a workflow index
 
@@ -399,10 +399,6 @@ Add the three entities to the persistence unit that the `JpaWorkflowIndex` uses.
 |The name of the workflow module. Without this row, the segment claims of the module source both lists, see <<workflow-index-initialization,Initialization>>.
 |===
 
-The segment key is the hash of the workflow id with its bits reversed.
-The rows of one segment then form one range of segment keys, so a node reads them with one range query.
-A split or a merge of segments changes no segment key.
-
 A row holds a module name and a workflow id of at most 255 characters, a step name of at most 1024 characters, and at most 10,000 bytes of associations per wait.
 
 The `JdbcWorkflowIndex` does not create its tables.
@@ -421,16 +417,16 @@ A database that enforces these lengths rejects a longer value, and the segment t
 === Database of the token store
 
 The rest of this section is about a workflow index that stores its rows.
-The default one stores nothing, so none of these rules apply to it.
+The default event store based format stores nothing additionally next to the event, so none of these rules apply to it.
 
 The workflow index must be in the database of the token store.
 The engine writes the rows in the transaction of the token, so the rows and the token are committed together.
-For this, the processor must run its unit of work in a JPA transaction of that database.
+For this, the processor must run its unit of work in a transaction of that database.
 Storing the token checks that the node still owns the segment, so a node that lost its segment claim writes nothing.
 
 IMPORTANT: Do not use a workflow index in another database than the token store.
 A `MongoTokenStore` is not supported: the application does not start with both.
-Keep the default workflow index then.
+Keep the default workflow index instead, or file a feature request for a `MongoWorkflowIndex` when desired.
 
 [[workflow-index-initialization]]
 === Initialization
@@ -590,7 +586,7 @@ The interval is in milliseconds. It defaults to `0`, which forwards every reques
 
 === Segment claims
 
-With the default workflow index, every segment claim loads the list of running workflows and the list of open waits, which hold all segments.
+With the event store based workflow index, every segment claim loads the list of running workflows and the list of open waits, which hold all segments.
 The time and memory of a restart or a failover then grow with the number of segments and with the number of workflows of the whole application.
 With a <<workflow-index,workflow index>> that stores its rows, a segment claim reads only the rows of its own segment.
 Choose one when restarts or failovers take long.

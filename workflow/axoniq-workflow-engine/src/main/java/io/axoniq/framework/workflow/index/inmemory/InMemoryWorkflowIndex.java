@@ -13,10 +13,10 @@ import io.axoniq.framework.workflow.runtime.execution.WorkflowIndex;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WaitClosed;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WaitOpened;
-import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WakesAtCleared;
-import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WakesAtSet;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowEnded;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowHibernated;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowStarted;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowWoke;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexRows;
 import org.axonframework.common.FutureUtils;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
@@ -142,8 +142,8 @@ public class InMemoryWorkflowIndex implements WorkflowIndex {
                         new WaitKey(opened.workflowId(), opened.association().stepName()), opened.association()
                 );
                 case WaitClosed closed -> waits.remove(new WaitKey(closed.workflowId(), closed.stepName()));
-                case WakesAtSet set -> workflows.put(set.workflowId(), set.wakesAt());
-                case WakesAtCleared cleared -> {
+                case WorkflowHibernated set -> workflows.put(set.workflowId(), set.wakesAt());
+                case WorkflowWoke cleared -> {
                     if (workflows.containsKey(cleared.workflowId())) {
                         workflows.put(cleared.workflowId(), null);
                     }

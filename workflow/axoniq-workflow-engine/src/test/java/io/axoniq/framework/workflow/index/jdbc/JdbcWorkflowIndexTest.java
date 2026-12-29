@@ -12,7 +12,7 @@ import io.axoniq.framework.workflow.index.jpa.JpaWorkflowIndex;
 import io.axoniq.framework.workflow.runtime.execution.WaitAssociation;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndex;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WaitOpened;
-import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WakesAtSet;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowHibernated;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowStarted;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexRows;
 import jakarta.persistence.Persistence;
@@ -84,7 +84,7 @@ class JdbcWorkflowIndexTest extends WorkflowIndexTestSuite {
                 jdbc.store("orders", List.of(
                         new WorkflowStarted("order-2"),
                         new WaitOpened(wait("order-2")),
-                        new WakesAtSet("order-1", WAKES_AT)
+                        new WorkflowHibernated("order-1", WAKES_AT)
                 ), null).orTimeout(5, TimeUnit.SECONDS).join();
 
                 // then: both read the same rows
@@ -129,8 +129,7 @@ class JdbcWorkflowIndexTest extends WorkflowIndexTestSuite {
                     .withThrowableThat()
                     .havingCause()
                     .isInstanceOf(AxonConfigurationException.class)
-                    .withMessageContaining("[WorkflowIndexWaitEntry, WorkflowIndexInitialization]")
-                    .withMessageContaining("axon.workflow.index.store");
+                    .withMessageContaining("[WorkflowIndexWaitEntry, WorkflowIndexInitialization]");
         }
     }
 

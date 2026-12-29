@@ -12,10 +12,10 @@ import io.axoniq.framework.workflow.runtime.execution.WorkflowIndex;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WaitClosed;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WaitOpened;
-import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WakesAtCleared;
-import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WakesAtSet;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowEnded;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowHibernated;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowStarted;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowWoke;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexRows;
 import org.axonframework.messaging.core.QualifiedName;
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -187,11 +188,42 @@ public abstract class WorkflowIndexTestSuite {
         }
 
         @Test
+        void replacesTheOpenWaitOfTheSameStep() {
+            // given
+            store(startedAndWaiting("order-1").toList());
+            var replacement = new WaitAssociation("order-1",
+                                                  "awaitPaid",
+                                                  new QualifiedName("refunded"),
+                                                  Set.of("payload:refundId=refund-1"));
+
+            // when
+            store(List.of(new WaitOpened(replacement)));
+
+            // then
+            assertThat(load(Segment.ROOT_SEGMENT).waits()).containsExactly(replacement);
+        }
+
+        @Test
+        void isNotStoredWhenALaterChangeOfItsStoreFails() {
+            // given: a workflow id that is longer than its column
+            var tooLong = "x".repeat(300);
+
+            // when
+            var result = testSubject.store(
+                    MODULE, List.of(new WorkflowStarted("order-1"), new WorkflowStarted(tooLong)), null
+            );
+
+            // then
+            assertThat(result).failsWithin(5, TimeUnit.SECONDS);
+            assertThat(load(Segment.ROOT_SEGMENT).runningWorkflowIds()).isEmpty();
+        }
+
+        @Test
         void hasTheSameOutcomeWhenItIsStoredTwice() {
             // given
             List<WorkflowIndexChange> changes = new ArrayList<>(startedAndWaiting("order-1").toList());
             changes.addAll(startedAndWaiting("order-2").toList());
-            changes.add(new WakesAtSet("order-1", WAKES_AT));
+            changes.add(new WorkflowHibernated("order-1", WAKES_AT));
             changes.add(new WaitClosed("order-2", "awaitPaid"));
             store(changes);
             var once = load(Segment.ROOT_SEGMENT);
@@ -208,7 +240,7 @@ public abstract class WorkflowIndexTestSuite {
         @Test
         void addsTheRowOfAWorkflowThatHibernatedBeforeItsStartWasStored() {
             // when
-            store(List.of(new WakesAtSet("order-1", WAKES_AT)));
+            store(List.of(new WorkflowHibernated("order-1", WAKES_AT)));
 
             // then
             var rows = load(Segment.ROOT_SEGMENT);
@@ -219,10 +251,10 @@ public abstract class WorkflowIndexTestSuite {
         @Test
         void clearsTheWakeTimeOfAWorkflowThatWoke() {
             // given
-            store(List.of(new WorkflowStarted("order-1"), new WakesAtSet("order-1", WAKES_AT)));
+            store(List.of(new WorkflowStarted("order-1"), new WorkflowHibernated("order-1", WAKES_AT)));
 
             // when
-            store(List.of(new WakesAtCleared("order-1")));
+            store(List.of(new WorkflowWoke("order-1")));
 
             // then
             var rows = load(Segment.ROOT_SEGMENT);
@@ -236,7 +268,7 @@ public abstract class WorkflowIndexTestSuite {
             store(List.of(new WorkflowStarted("order-1"), new WorkflowEnded("order-1")));
 
             // when
-            store(List.of(new WakesAtCleared("order-1")));
+            store(List.of(new WorkflowWoke("order-1")));
 
             // then
             assertThat(load(Segment.ROOT_SEGMENT).runningWorkflowIds()).isEmpty();
@@ -268,7 +300,7 @@ public abstract class WorkflowIndexTestSuite {
         void addsTheGivenWorkflowsAndTheirWaitsWhileKeepingTheStoredRows() {
             // given: a stored row with a wake time, and a stored wait
             testSubject.store("payments", List.of(
-                    new WakesAtSet("order-1", WAKES_AT),
+                    new WorkflowHibernated("order-1", WAKES_AT),
                     new WaitOpened(wait("order-1", "payload:orderId=order-1"))
             ), null).orTimeout(5, TimeUnit.SECONDS).join();
 
@@ -289,6 +321,23 @@ public abstract class WorkflowIndexTestSuite {
                                             tuple("order-1", Set.of("payload:orderId=order-1")),
                                             tuple("order-2", Set.of("payload:orderId=order-2"))
                                     );
+        }
+
+        @Test
+        void addsMoreRowsThanOneBatchHolds() {
+            // given
+            var workflowIds = IntStream.range(0, 2_500).mapToObj(i -> "order-" + i).collect(Collectors.toSet());
+            var waits = workflowIds.stream()
+                                   .map(workflowId -> wait(workflowId, "payload:orderId=" + workflowId))
+                                   .toList();
+
+            // when
+            testSubject.initialize("payments", workflowIds, waits).orTimeout(30, TimeUnit.SECONDS).join();
+
+            // then
+            var rows = loadPayments().orElseThrow();
+            assertThat(rows.runningWorkflowIds()).isEqualTo(workflowIds);
+            assertThat(rows.waits()).containsExactlyInAnyOrderElementsOf(waits);
         }
 
         @Test

@@ -295,7 +295,7 @@ public class WorkflowConfigurationDefaults implements ConfigurationEnhancer {
                 });
     }
 
-    void registerWorkflowIndex(ComponentRegistry componentRegistry) {
+    private void registerWorkflowIndex(ComponentRegistry componentRegistry) {
         componentRegistry.registerIfNotPresent(
                 WorkflowIndex.class, cfg -> new EventSourcedWorkflowIndex(cfg.getComponent(WorkflowStore.class))
         );

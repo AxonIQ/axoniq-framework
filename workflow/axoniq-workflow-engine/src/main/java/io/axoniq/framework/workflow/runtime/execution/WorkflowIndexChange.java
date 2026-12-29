@@ -111,7 +111,7 @@ public sealed interface WorkflowIndexChange {
      * @param workflowId the identifier of the workflow
      * @param wakesAt    the nearest timeout of its open waits, which wakes it
      */
-    record WakesAtSet(String workflowId, Instant wakesAt) implements WorkflowIndexChange {
+    record WorkflowHibernated(String workflowId, Instant wakesAt) implements WorkflowIndexChange {
 
         /**
          * Creates the change for a hibernated workflow.
@@ -119,7 +119,7 @@ public sealed interface WorkflowIndexChange {
          * @param workflowId the identifier of the workflow
          * @param wakesAt    the nearest timeout of its open waits, which wakes it
          */
-        public WakesAtSet {
+        public WorkflowHibernated {
             Objects.requireNonNull(workflowId, "The workflow id must not be null.");
             Objects.requireNonNull(wakesAt, "The wake time must not be null.");
         }
@@ -130,14 +130,14 @@ public sealed interface WorkflowIndexChange {
      *
      * @param workflowId the identifier of the workflow
      */
-    record WakesAtCleared(String workflowId) implements WorkflowIndexChange {
+    record WorkflowWoke(String workflowId) implements WorkflowIndexChange {
 
         /**
          * Creates the change for a workflow that woke.
          *
          * @param workflowId the identifier of the workflow
          */
-        public WakesAtCleared {
+        public WorkflowWoke {
             Objects.requireNonNull(workflowId, "The workflow id must not be null.");
         }
     }

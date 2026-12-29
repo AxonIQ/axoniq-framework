@@ -13,12 +13,12 @@ import io.axoniq.framework.workflow.runtime.execution.WorkflowIndex;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WaitClosed;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WaitOpened;
-import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WakesAtCleared;
-import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WakesAtSet;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowEnded;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowHibernated;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowStarted;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowWoke;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexRows;
-import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexUtil;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexUtils;
 import org.axonframework.common.IdentifierFactory;
 import org.axonframework.common.TypeReference;
 import org.axonframework.common.jdbc.JdbcException;
@@ -168,9 +168,43 @@ public class JdbcWorkflowIndex implements WorkflowIndex {
                                          @Nullable ProcessingContext context) {
         return executor(context).accept(connection -> {
             for (WorkflowIndexChange change : changes) {
-                apply(connection, module, change);
+                doStore(connection, module, change);
             }
         });
+    }
+
+    private void doStore(Connection connection, String module, WorkflowIndexChange change) throws SQLException {
+        switch (change) {
+            case WorkflowStarted started -> {
+                if (!hasWorkflow(connection, module, started.workflowId())) {
+                    insertWorkflow(connection, module, started.workflowId(), null);
+                }
+            }
+            case WorkflowEnded ended -> {
+                update(connection,
+                       "DELETE FROM " + schema.workflowTable() + " WHERE " + schema.workflowModuleColumn()
+                               + " = ? AND " + schema.workflowIdColumn() + " = ?",
+                       module, ended.workflowId());
+                update(connection,
+                       "DELETE FROM " + schema.waitTable() + " WHERE " + schema.workflowModuleColumn()
+                               + " = ? AND " + schema.workflowIdColumn() + " = ?",
+                       module, ended.workflowId());
+            }
+            case WaitOpened opened -> {
+                var wait = opened.association();
+                removeWait(connection, module, wait.workflowId(), wait.stepName());
+                insertWait(connection, module, wait);
+            }
+            case WaitClosed closed -> removeWait(connection, module, closed.workflowId(), closed.stepName());
+            case WorkflowHibernated set -> {
+                // Added when missing: a workflow can hibernate before its start is stored.
+                if (setWakesAt(connection, module, set.workflowId(), set.wakesAt().toString()) == 0) {
+                    insertWorkflow(connection, module, set.workflowId(), set.wakesAt().toString());
+                }
+            }
+            // Never added: a workflow that woke and ended must not return.
+            case WorkflowWoke cleared -> setWakesAt(connection, module, cleared.workflowId(), null);
+        }
     }
 
     @Override
@@ -223,7 +257,7 @@ public class JdbcWorkflowIndex implements WorkflowIndex {
 
     @Override
     public CompletableFuture<Void> start() {
-        return WorkflowIndexUtil.checkTables(
+        return WorkflowIndexUtils.checkTables(
                 List.of(schema.workflowTable(), schema.waitTable(), schema.initializationTable()),
                 table -> executor(null).accept(connection -> {
                     try (var statement = connection.prepareStatement("SELECT 1 FROM " + table + " WHERE 1 = 0");
@@ -234,40 +268,6 @@ public class JdbcWorkflowIndex implements WorkflowIndex {
                     }
                 })
         );
-    }
-
-    private void apply(Connection connection, String module, WorkflowIndexChange change) throws SQLException {
-        switch (change) {
-            case WorkflowStarted started -> {
-                if (!hasWorkflow(connection, module, started.workflowId())) {
-                    insertWorkflow(connection, module, started.workflowId(), null);
-                }
-            }
-            case WorkflowEnded ended -> {
-                update(connection,
-                       "DELETE FROM " + schema.workflowTable() + " WHERE " + schema.workflowModuleColumn()
-                               + " = ? AND " + schema.workflowIdColumn() + " = ?",
-                       module, ended.workflowId());
-                update(connection,
-                       "DELETE FROM " + schema.waitTable() + " WHERE " + schema.workflowModuleColumn()
-                               + " = ? AND " + schema.workflowIdColumn() + " = ?",
-                       module, ended.workflowId());
-            }
-            case WaitOpened opened -> {
-                var wait = opened.association();
-                removeWait(connection, module, wait.workflowId(), wait.stepName());
-                insertWait(connection, module, wait);
-            }
-            case WaitClosed closed -> removeWait(connection, module, closed.workflowId(), closed.stepName());
-            case WakesAtSet set -> {
-                // Added when missing: a workflow can hibernate before its start is stored.
-                if (setWakesAt(connection, module, set.workflowId(), set.wakesAt().toString()) == 0) {
-                    insertWorkflow(connection, module, set.workflowId(), set.wakesAt().toString());
-                }
-            }
-            // Never added: a workflow that woke and ended must not return.
-            case WakesAtCleared cleared -> setWakesAt(connection, module, cleared.workflowId(), null);
-        }
     }
 
     private boolean isInitialized(Connection connection, String module) throws SQLException {
