@@ -8,12 +8,12 @@
 package io.axoniq.framework.workflow.configuration;
 
 import io.axoniq.framework.workflow.dsl.api.EventNameCustomizer;
+import io.axoniq.framework.workflow.index.eventsourced.EventSourcedWorkflowIndex;
 import io.axoniq.framework.workflow.runtime.execution.DefaultEventNameCustomizer;
 import io.axoniq.framework.workflow.runtime.execution.DefaultExecuteStepActionResolver;
 import io.axoniq.framework.workflow.runtime.execution.DefaultWorkflowScheduler;
 import io.axoniq.framework.workflow.runtime.execution.EventSourcedRunningWorkflows;
 import io.axoniq.framework.workflow.runtime.execution.EventSourcedWaitAssociations;
-import io.axoniq.framework.workflow.runtime.execution.EventSourcedWorkflowIndex;
 import io.axoniq.framework.workflow.runtime.execution.EventSourcedWorkflowState;
 import io.axoniq.framework.workflow.runtime.execution.EventSourcedWorkflowStore;
 import io.axoniq.framework.workflow.runtime.execution.ExecuteStepActionResolver;

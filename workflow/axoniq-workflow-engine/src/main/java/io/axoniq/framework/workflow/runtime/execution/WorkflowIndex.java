@@ -33,9 +33,9 @@ import java.util.concurrent.CompletableFuture;
  * rows.
  * <p>
  * This holds only while every node that processes a workflow module keeps the same index, and only the engine decides
- * when the processor stores a token. So a module with an index that is not {@link #isEventSourced() event sourced}
- * refuses to start when its processor has ordinary event handling components, stores its tokens in another way, or
- * keeps them in memory while the index survives a restart.
+ * when the processor stores a token. So a module with another index than the default one refuses to start when its
+ * processor has ordinary event handling components, stores its tokens in another way, or keeps them in memory while
+ * the index survives a restart.
  *
  * <h2>Initialization</h2>
  * An index introduced while the processor already stored tokens, or one that was emptied, misses the workflows that
@@ -49,7 +49,8 @@ import java.util.concurrent.CompletableFuture;
  * take effect as a whole or not at all. Storing a change twice has the same outcome as storing it once. An
  * initialization never removes a row, as another claim may already have stored a later change.
  * <p>
- * One index serves every workflow module, by default the {@link EventSourcedWorkflowIndex}. Register another one once;
+ * One index serves every workflow module, by default the
+ * {@link io.axoniq.framework.workflow.index.eventsourced.EventSourcedWorkflowIndex}. Register another one once;
  * each module hands it to its engine:
  * <pre>{@code
  * WorkflowConfigurer.create()
@@ -80,20 +81,6 @@ public interface WorkflowIndex {
     CompletableFuture<Void> initialize(String module,
                                        Set<String> runningWorkflowIds,
                                        Collection<WaitAssociation> waits);
-
-    /**
-     * Indicates whether this index reads the event store every time, instead of storing its rows. The engine writes the
-     * row changes of an index that stores them with the tokens of the event processor, so a workflow module is then
-     * stricter about that processor, see the class description.
-     * <p>
-     * By default, an index stores its rows.
-     *
-     * @return {@code true} when this index reads the event store every time, {@code false} when it stores its rows
-     */
-    @Internal
-    default boolean isEventSourced() {
-        return false;
-    }
 
     /**
      * Loads the rows the given {@code segment} owns in the given {@code module}, or nothing when the {@code module} is

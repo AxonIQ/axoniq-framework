@@ -5,8 +5,16 @@
  * use this file except in compliance with the Terms, available at
  * https://www.axoniq.io/legal/terms-of-service
  */
-package io.axoniq.framework.workflow.runtime.execution;
+package io.axoniq.framework.workflow.index.eventsourced;
 
+import io.axoniq.framework.workflow.runtime.execution.RunningWorkflows;
+import io.axoniq.framework.workflow.runtime.execution.WaitAssociation;
+import io.axoniq.framework.workflow.runtime.execution.WaitAssociations;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowEngine;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowIndex;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexRows;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowStore;
 import org.axonframework.common.FutureUtils;
 import org.axonframework.common.annotation.Internal;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
@@ -29,8 +37,6 @@ import java.util.stream.Collectors;
  * Each read goes through the {@link RunningWorkflows} and {@link WaitAssociations} of every workflow, so a claim gets
  * slower as an application runs more workflows. Snapshots of both lists, or an index that stores its rows, avoid that.
  * <p>
- * The {@link WorkflowEngine} also reads through this index to initialize an index that stores its rows.
- * <p>
  * Internal, because it is a storage detail of the {@link WorkflowEngine}.
  *
  * @author Stefan Dragisic
@@ -50,16 +56,6 @@ public class EventSourcedWorkflowIndex implements WorkflowIndex {
         this.workflowStore = Objects.requireNonNull(workflowStore, "The WorkflowStore must not be null.");
     }
 
-    /**
-     * {@inheritDoc}
-     * <p>
-     * Stores nothing, so the engine notes no row changes and the event processor may store its tokens in any way.
-     */
-    @Override
-    public boolean isEventSourced() {
-        return true;
-    }
-
     @Override
     public CompletableFuture<Optional<WorkflowIndexRows>> load(String module,
                                                                Segment segment,
@@ -67,35 +63,22 @@ public class EventSourcedWorkflowIndex implements WorkflowIndex {
         return loadRunningWorkflows(context).thenCompose(running -> loadWaitAssociations(context).thenApply(
                 waits -> Optional.of(new WorkflowIndexRows(
                         running.stream()
-                               .filter(workflowId -> WorkflowSegmentOwnership.ownedBy(segment, workflowId))
+                               .filter(segment::matches)
                                .collect(Collectors.toUnmodifiableSet()),
                         Map.of(),
                         waits.stream()
-                             .filter(wait -> WorkflowSegmentOwnership.ownedBy(segment, wait.workflowId()))
+                             .filter(wait -> segment.matches(wait.workflowId()))
                              .toList()
                 ))
         ));
     }
 
-    /**
-     * Sources the running workflows of every segment.
-     *
-     * @param context the context to source in
-     * @return a future with the identifiers of the running workflows
-     */
-    CompletableFuture<Set<String>> loadRunningWorkflows(@Nullable ProcessingContext context) {
+    private CompletableFuture<Set<String>> loadRunningWorkflows(@Nullable ProcessingContext context) {
         return workflowStore.loadRunningWorkflows(requireContext(context))
                             .thenApply(RunningWorkflows::workflowIds);
     }
 
-    /**
-     * Sources the open waits of every segment. Apart from the running workflows, as a claim restores its workflows also
-     * when the open waits cannot be read.
-     *
-     * @param context the context to source in
-     * @return a future with the open waits
-     */
-    CompletableFuture<Collection<WaitAssociation>> loadWaitAssociations(@Nullable ProcessingContext context) {
+    private CompletableFuture<Collection<WaitAssociation>> loadWaitAssociations(@Nullable ProcessingContext context) {
         return workflowStore.loadWaitAssociations(requireContext(context))
                             .thenApply(WaitAssociations::waitAssociations);
     }

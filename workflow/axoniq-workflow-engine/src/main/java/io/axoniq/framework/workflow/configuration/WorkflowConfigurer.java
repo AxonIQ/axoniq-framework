@@ -151,7 +151,7 @@ public class WorkflowConfigurer implements ApplicationConfigurer {
 
     /**
      * Registers the {@link WorkflowIndex} all workflow modules share, so a segment claim reads only its own rows. It
-     * replaces the default, an {@link io.axoniq.framework.workflow.runtime.execution.EventSourcedWorkflowIndex}, which
+     * replaces the default, an {@link io.axoniq.framework.workflow.index.eventsourced.EventSourcedWorkflowIndex}, which
      * sources all running workflows and open waits from the event store on every claim.
      * <p>
      * Example usage:

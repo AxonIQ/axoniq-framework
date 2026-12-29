@@ -7,6 +7,7 @@
  */
 package io.axoniq.framework.workflow.index.jpa;
 
+import io.axoniq.framework.workflow.index.util.WorkflowIndexUtils;
 import io.axoniq.framework.workflow.runtime.execution.SegmentKeyRange;
 import io.axoniq.framework.workflow.runtime.execution.WaitAssociation;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndex;
@@ -18,7 +19,6 @@ import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.Workfl
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowStarted;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowWoke;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexRows;
-import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexUtils;
 import jakarta.persistence.EntityManager;
 import org.axonframework.common.TypeReference;
 import org.axonframework.common.tx.TransactionalExecutor;
@@ -43,9 +43,9 @@ import java.util.concurrent.CompletableFuture;
 import static java.util.Objects.requireNonNull;
 
 /**
- * JPA implementation of {@link WorkflowIndex}, on the entities {@link WorkflowIndexEntry},
- * {@link WorkflowIndexWaitEntry} and {@link WorkflowIndexInitialization}. Give it the
- * {@link TransactionalExecutorProvider} of the token store, so the rows and the token commit together.
+ * JPA implementation of {@link WorkflowIndex}, on the entities {@link WorkflowIndexEntry} and
+ * {@link WorkflowIndexWaitEntry}. Give it the {@link TransactionalExecutorProvider} of the token store, so the rows
+ * and the token commit together.
  * <p>
  * Example usage:
  * <pre>{@code
@@ -208,7 +208,7 @@ public class JpaWorkflowIndex implements WorkflowIndex {
                  .filter(wait -> !storedWaits.contains(List.of(wait.workflowId(), wait.stepName())))
                  .forEach(wait -> add(entityManager, added, waitEntry(module, wait)));
             if (!isInitialized(entityManager, module)) {
-                add(entityManager, added, new WorkflowIndexInitialization(module));
+                add(entityManager, added, new WorkflowIndexEntry(WorkflowIndexUtils.CONFIG_MODULE, module, 0, null));
             }
             entityManager.flush();
             added.forEach(entityManager::detach);
@@ -216,16 +216,13 @@ public class JpaWorkflowIndex implements WorkflowIndex {
     }
 
     private static boolean isInitialized(EntityManager entityManager, String module) {
-        return entityManager.createQuery("select count(e) from WorkflowIndexInitialization e "
-                                                 + "where e.workflowModule = :workflowModule", Long.class)
-                            .setParameter(MODULE_PARAM, module)
-                            .getSingleResult() > 0;
+        return hasWorkflow(entityManager, WorkflowIndexUtils.CONFIG_MODULE, module);
     }
 
     @Override
     public CompletableFuture<Void> start() {
         return WorkflowIndexUtils.checkTables(
-                List.of("WorkflowIndexEntry", "WorkflowIndexWaitEntry", "WorkflowIndexInitialization"),
+                List.of("WorkflowIndexEntry", "WorkflowIndexWaitEntry"),
                 entity -> executor(null).accept(
                         entityManager -> entityManager.createQuery("select e from " + entity + " e")
                                                       .setMaxResults(1)

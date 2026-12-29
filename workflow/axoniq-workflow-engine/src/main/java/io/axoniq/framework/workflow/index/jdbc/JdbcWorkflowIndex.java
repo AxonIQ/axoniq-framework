@@ -7,6 +7,7 @@
  */
 package io.axoniq.framework.workflow.index.jdbc;
 
+import io.axoniq.framework.workflow.index.util.WorkflowIndexUtils;
 import io.axoniq.framework.workflow.runtime.execution.SegmentKeyRange;
 import io.axoniq.framework.workflow.runtime.execution.WaitAssociation;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndex;
@@ -18,7 +19,6 @@ import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.Workfl
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowStarted;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowWoke;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexRows;
-import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexUtils;
 import org.axonframework.common.IdentifierFactory;
 import org.axonframework.common.TypeReference;
 import org.axonframework.common.jdbc.JdbcException;
@@ -247,10 +247,7 @@ public class JdbcWorkflowIndex implements WorkflowIndex {
                            .map(wait -> waitRow(module, wait))
                            .iterator());
             if (!isInitialized(connection, module)) {
-                update(connection,
-                       "INSERT INTO " + schema.initializationTable() + " (" + schema.workflowModuleColumn()
-                               + ") VALUES (?)",
-                       module);
+                update(connection, insertWorkflowSql(), WorkflowIndexUtils.CONFIG_MODULE, module, 0L, null);
             }
         });
     }
@@ -258,7 +255,7 @@ public class JdbcWorkflowIndex implements WorkflowIndex {
     @Override
     public CompletableFuture<Void> start() {
         return WorkflowIndexUtils.checkTables(
-                List.of(schema.workflowTable(), schema.waitTable(), schema.initializationTable()),
+                List.of(schema.workflowTable(), schema.waitTable()),
                 table -> executor(null).accept(connection -> {
                     try (var statement = connection.prepareStatement("SELECT 1 FROM " + table + " WHERE 1 = 0");
                          var ignored = statement.executeQuery()) {
@@ -271,13 +268,7 @@ public class JdbcWorkflowIndex implements WorkflowIndex {
     }
 
     private boolean isInitialized(Connection connection, String module) throws SQLException {
-        try (var statement = prepare(connection,
-                                     "SELECT COUNT(*) FROM " + schema.initializationTable() + " WHERE "
-                                             + schema.workflowModuleColumn() + " = ?",
-                                     module);
-             var result = statement.executeQuery()) {
-            return result.next() && result.getLong(1) > 0;
-        }
+        return hasWorkflow(connection, WorkflowIndexUtils.CONFIG_MODULE, module);
     }
 
     private boolean hasWorkflow(Connection connection, String module, String workflowId) throws SQLException {

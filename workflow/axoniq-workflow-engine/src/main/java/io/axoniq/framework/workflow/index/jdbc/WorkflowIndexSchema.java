@@ -22,7 +22,6 @@ public class WorkflowIndexSchema {
 
     private final String workflowTable;
     private final String waitTable;
-    private final String initializationTable;
     private final String workflowModuleColumn;
     private final String workflowIdColumn;
     private final String segmentKeyColumn;
@@ -40,7 +39,6 @@ public class WorkflowIndexSchema {
     protected WorkflowIndexSchema(Builder builder) {
         this.workflowTable = builder.workflowTable;
         this.waitTable = builder.waitTable;
-        this.initializationTable = builder.initializationTable;
         this.workflowModuleColumn = builder.workflowModuleColumn;
         this.workflowIdColumn = builder.workflowIdColumn;
         this.segmentKeyColumn = builder.segmentKeyColumn;
@@ -70,7 +68,7 @@ public class WorkflowIndexSchema {
     }
 
     /**
-     * Returns the name of the table with a row per running workflow.
+     * Returns the name of the table with a row per running workflow, and a row per initialized workflow module.
      *
      * @return the configured name, {@code WorkflowIndexEntry} by default
      */
@@ -85,15 +83,6 @@ public class WorkflowIndexSchema {
      */
     public String waitTable() {
         return waitTable;
-    }
-
-    /**
-     * Returns the name of the table with a row per initialized workflow module.
-     *
-     * @return the configured name, {@code WorkflowIndexInitialization} by default
-     */
-    public String initializationTable() {
-        return initializationTable;
     }
 
     /**
@@ -177,7 +166,6 @@ public class WorkflowIndexSchema {
 
         private String workflowTable = "WorkflowIndexEntry";
         private String waitTable = "WorkflowIndexWaitEntry";
-        private String initializationTable = "WorkflowIndexInitialization";
         private String workflowModuleColumn = "workflowModule";
         private String workflowIdColumn = "workflowId";
         private String segmentKeyColumn = "segmentKey";
@@ -208,19 +196,6 @@ public class WorkflowIndexSchema {
         public Builder waitTable(String waitTable) {
             assertNonEmpty(waitTable, "The waitTable must not be null or empty.");
             this.waitTable = waitTable;
-            return this;
-        }
-
-        /**
-         * Sets the name of the table with a row per initialized workflow module.
-         * Defaults to {@code WorkflowIndexInitialization}.
-         *
-         * @param initializationTable the name to use
-         * @return this builder, for fluent interfacing
-         */
-        public Builder initializationTable(String initializationTable) {
-            assertNonEmpty(initializationTable, "The initializationTable must not be null or empty.");
-            this.initializationTable = initializationTable;
             return this;
         }
 

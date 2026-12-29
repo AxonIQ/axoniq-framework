@@ -69,7 +69,8 @@ final class WorkflowEngineIndexSupport {
     private static final Logger logger = LoggerFactory.getLogger(WorkflowEngineIndexSupport.class);
 
     private final WorkflowIndex index;
-    private final EventSourcedWorkflowIndex eventSourced;
+    private final boolean eventSourced;
+    private final WorkflowStore workflowStore;
     private final String module;
     private final UnitOfWorkFactory unitOfWorkFactory;
     private final Predicate<String> runsHere;
@@ -79,19 +80,22 @@ final class WorkflowEngineIndexSupport {
      * Creates the index support of an engine.
      *
      * @param index             the index to keep current and to claim from
-     * @param eventSourced      the index to read from while the rows of the other index cannot answer
+     * @param eventSourced      whether the index stores no rows: nothing is noted then, and every claim sources
+     * @param workflowStore     the store to source from while the rows of the index cannot answer
      * @param module            the name of the workflow module, which keeps its rows apart from those of other modules
      * @param unitOfWorkFactory creates the unit of work the tail of a claim is read in
      * @param runsHere          whether the engine holds a workflow that may still hibernate: in memory and not
      *                          terminal, or hibernated
      */
     WorkflowEngineIndexSupport(WorkflowIndex index,
-                               EventSourcedWorkflowIndex eventSourced,
+                               boolean eventSourced,
+                               WorkflowStore workflowStore,
                                String module,
                                UnitOfWorkFactory unitOfWorkFactory,
                                Predicate<String> runsHere) {
         this.index = Objects.requireNonNull(index, "The WorkflowIndex must not be null.");
-        this.eventSourced = Objects.requireNonNull(eventSourced, "The EventSourcedWorkflowIndex must not be null.");
+        this.eventSourced = eventSourced;
+        this.workflowStore = Objects.requireNonNull(workflowStore, "The WorkflowStore must not be null.");
         this.module = Objects.requireNonNull(module, "The module name must not be null.");
         this.unitOfWorkFactory = Objects.requireNonNull(unitOfWorkFactory, "The UnitOfWorkFactory must not be null.");
         this.runsHere = Objects.requireNonNull(runsHere, "The runs here predicate must not be null.");
@@ -105,7 +109,7 @@ final class WorkflowEngineIndexSupport {
      * @param event   an event that carries a workflow id and that the segment owns
      */
     void handle(@Nullable Segment segment, @Nullable TrackingToken token, EventMessage event) {
-        if (segment == null || index.isEventSourced()) {
+        if (segment == null || eventSourced) {
             return;
         }
         var changes = changesOf(event);
@@ -145,7 +149,7 @@ final class WorkflowEngineIndexSupport {
      * @param workflowId the identifier of the workflow
      */
     void ended(@Nullable Segment segment, String workflowId) {
-        if (segment != null && !index.isEventSourced()) {
+        if (segment != null && !eventSourced) {
             pendingOf(segment).note(null, List.of(new WorkflowEnded(workflowId)));
         }
     }
@@ -186,7 +190,7 @@ final class WorkflowEngineIndexSupport {
     }
 
     private void noteWakesAt(@Nullable Segment segment, String workflowId, Optional<Instant> wakesAt) {
-        if (segment != null && !index.isEventSourced()) {
+        if (segment != null && !eventSourced) {
             pendingOf(segment).noteWakesAt(workflowId, wakesAt);
         }
     }
@@ -261,8 +265,10 @@ final class WorkflowEngineIndexSupport {
                                          ProcessingContext sourcingContext) {
         return claimStoredRows(segment, claimedFrom, sourcingContext).thenCompose(
                 stored -> stored.map(CompletableFuture::completedFuture).orElseGet(
-                        () -> eventSourced.loadRunningWorkflows(sourcingContext).thenApply(
-                                running -> new ClaimedRows(running, null, new HibernatedWorkflows(Map.of()))
+                        () -> workflowStore.loadRunningWorkflows(sourcingContext).thenApply(
+                                running -> new ClaimedRows(
+                                        running.workflowIds(), null, new HibernatedWorkflows(Map.of())
+                                )
                         )
                 )
         );
@@ -275,7 +281,7 @@ final class WorkflowEngineIndexSupport {
      * @return a future with the open waits, to pass to {@link #sourced(Segment, Collection, Collection)}
      */
     CompletableFuture<Collection<WaitAssociation>> loadWaitAssociations(ProcessingContext sourcingContext) {
-        return eventSourced.loadWaitAssociations(sourcingContext);
+        return workflowStore.loadWaitAssociations(sourcingContext).thenApply(WaitAssociations::waitAssociations);
     }
 
     /**
@@ -291,7 +297,7 @@ final class WorkflowEngineIndexSupport {
     CompletableFuture<Optional<ClaimedRows>> claimStoredRows(Segment segment,
                                                              @Nullable TrackingToken claimedFrom,
                                                              ProcessingContext sourcingContext) {
-        if (index.isEventSourced()) {
+        if (eventSourced) {
             return CompletableFuture.completedFuture(Optional.empty());
         }
         // Changes noted while this node held the segment before are covered by the rows and the tail read now.
@@ -397,7 +403,7 @@ final class WorkflowEngineIndexSupport {
     CompletableFuture<Void> sourced(Segment segment,
                                     Collection<String> runningWorkflowIds,
                                     Collection<WaitAssociation> waits) {
-        if (index.isEventSourced()) {
+        if (eventSourced) {
             return FutureUtils.emptyCompletedFuture();
         }
         var pendingChanges = pendingOf(segment);

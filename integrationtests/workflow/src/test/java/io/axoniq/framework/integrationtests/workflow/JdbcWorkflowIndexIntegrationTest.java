@@ -5,7 +5,7 @@
  * use this file except in compliance with the Terms, available at
  * https://www.axoniq.io/legal/terms-of-service
  */
-package io.axoniq.framework.workflow.configuration;
+package io.axoniq.framework.integrationtests.workflow;
 
 import io.axoniq.framework.workflow.index.jdbc.GenericWorkflowIndexTableFactory;
 import io.axoniq.framework.workflow.index.jdbc.JdbcWorkflowIndex;
@@ -86,8 +86,7 @@ class JdbcWorkflowIndexIntegrationTest extends WorkflowIndexIntegrationTestSuite
         try (var connection = dataSource.getConnection(); var statement = connection.createStatement()) {
             for (String table : List.of(tokenStore.schema().tokenTable(),
                                         index.schema().workflowTable(),
-                                        index.schema().waitTable(),
-                                        index.schema().initializationTable())) {
+                                        index.schema().waitTable())) {
                 statement.executeUpdate("DROP TABLE IF EXISTS " + table);
             }
         } catch (SQLException e) {

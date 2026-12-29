@@ -5,14 +5,14 @@
  * use this file except in compliance with the Terms, available at
  * https://www.axoniq.io/legal/terms-of-service
  */
-package io.axoniq.framework.springboot.workflow;
+package io.axoniq.framework.integrationtests.workflow;
 
 import io.axoniq.framework.testcontainer.AxonServerContainer;
 import io.axoniq.framework.testcontainer.SharedAxonServerContainer;
 import io.axoniq.framework.workflow.annotation.Workflow;
 import io.axoniq.framework.workflow.dsl.simple.SimpleWorkflowContext;
+import io.axoniq.framework.workflow.index.eventsourced.EventSourcedWorkflowIndex;
 import io.axoniq.framework.workflow.index.jpa.JpaWorkflowIndex;
-import io.axoniq.framework.workflow.runtime.execution.EventSourcedWorkflowIndex;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndex;
 import jakarta.persistence.EntityManagerFactory;
 import org.axonframework.common.configuration.AxonConfiguration;

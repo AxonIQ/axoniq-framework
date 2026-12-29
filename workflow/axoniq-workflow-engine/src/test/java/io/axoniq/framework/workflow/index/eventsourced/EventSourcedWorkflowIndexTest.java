@@ -5,9 +5,13 @@
  * use this file except in compliance with the Terms, available at
  * https://www.axoniq.io/legal/terms-of-service
  */
-package io.axoniq.framework.workflow.runtime.execution;
+package io.axoniq.framework.workflow.index.eventsourced;
 
 import io.axoniq.framework.workflow.dsl.api.WorkflowStatus;
+import io.axoniq.framework.workflow.runtime.execution.EventSourcedRunningWorkflows;
+import io.axoniq.framework.workflow.runtime.execution.WaitAssociation;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexRows;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowStore;
 import io.axoniq.framework.workflow.runtime.util.MetadataUtils;
 import org.axonframework.messaging.core.QualifiedName;
 import org.axonframework.messaging.core.unitofwork.StubProcessingContext;
@@ -60,7 +64,7 @@ class EventSourcedWorkflowIndexTest {
         assertThat(Stream.of(first, second).flatMap(rows -> rows.runningWorkflowIds().stream()))
                 .containsExactlyInAnyOrder("order-1", "order-2", "order-3", "order-4");
         assertThat(first.runningWorkflowIds())
-                .allMatch(workflowId -> WorkflowSegmentOwnership.ownedBy(HALVES[0], workflowId));
+                .allMatch(workflowId -> HALVES[0].matches(workflowId));
         assertThat(first.waits()).extracting(WaitAssociation::workflowId)
                                  .containsExactlyInAnyOrderElementsOf(first.runningWorkflowIds());
         assertThat(second.waits()).extracting(WaitAssociation::workflowId)

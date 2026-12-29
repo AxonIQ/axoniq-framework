@@ -12,6 +12,7 @@ import io.axoniq.framework.workflow.dsl.api.WorkflowContext;
 import io.axoniq.framework.workflow.history.inmemory.InMemoryWorkflowHistoryRepository;
 import io.axoniq.framework.workflow.history.inmemory.MutableWorkflowHistoryRepository;
 import io.axoniq.framework.workflow.history.inmemory.WorkflowHistoryProjector;
+import io.axoniq.framework.workflow.index.eventsourced.EventSourcedWorkflowIndex;
 import io.axoniq.framework.workflow.index.inmemory.InMemoryWorkflowIndex;
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowConfiguration;
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowContextFactory;
@@ -316,6 +317,7 @@ class SimpleWorkflowModule<C extends WorkflowContext>
                                           c.getComponent(WorkflowCancellationService.class, cancellationServiceName()),
                                           c.getComponent(WorkflowStore.class),
                                           c.getComponent(WorkflowIndex.class),
+                                          isEventSourced(c.getComponent(WorkflowIndex.class)),
                                           name,
                                           c.getComponent(UnitOfWorkFactory.class)
                                   ))
@@ -425,7 +427,7 @@ class SimpleWorkflowModule<C extends WorkflowContext>
     ) {
         defaultProcessorConfig(config, psepConfig);
         var index = config.getComponent(WorkflowIndex.class);
-        if (!index.isEventSourced()) {
+        if (!isEventSourced(index)) {
             // The engine writes the rows of the index while the processor stores a token. A position that is not
             // stored checks no owner, so the claim of the segment is checked instead.
             psepConfig.progressStrategyFactoryBuilder(CheckpointingProgressStrategyFactory.detecting(
@@ -445,7 +447,7 @@ class SimpleWorkflowModule<C extends WorkflowContext>
                                       .addSegmentChangeListener(config.getComponent(
                                               WorkflowSegmentChangeListener.class, segmentChangeListenerName()
                                       ));
-        if (index.isEventSourced()) {
+        if (isEventSourced(index)) {
             return processorConfig;
         }
         requireDurableTokenStore(index, processorConfig.tokenStore());
@@ -453,6 +455,14 @@ class SimpleWorkflowModule<C extends WorkflowContext>
         return processorConfig.progressStrategyFactoryBuilder(
                 components -> requireFullyDeferred(components, progressStrategy.apply(components))
         );
+    }
+
+    /**
+     * Whether the given index is the default one, which stores no rows. The engine then notes no row changes, and the
+     * event processor may store its tokens in any way.
+     */
+    private static boolean isEventSourced(WorkflowIndex index) {
+        return index instanceof EventSourcedWorkflowIndex;
     }
 
     /**

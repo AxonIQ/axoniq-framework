@@ -37,13 +37,14 @@ stay the source of truth, and the rows are derived from them. The rest of this d
 ### Rows
 
 `WorkflowIndex` is the SPI, registered through `WorkflowConfigurer.registerWorkflowIndex(...)`.
-`InMemoryWorkflowIndex`, `JpaWorkflowIndex` and `JdbcWorkflowIndex` store rows. The engine and the workflow module ask
-an index only whether it is event sourced or stores rows, through `isEventSourced()`. One workflow index serves every
-workflow module, as each row carries the name of its module.
+`InMemoryWorkflowIndex`, `JpaWorkflowIndex` and `JdbcWorkflowIndex` store rows. The workflow module decides whether an
+index stores rows: every index does, except the default `EventSourcedWorkflowIndex`. It tells the engine so. One
+workflow index serves every workflow module, as each row carries the name of its module.
 
 - one row per running workflow: module, workflow id, segment key, and a nullable `wakesAt`
 - one row per open wait: module, workflow id, step name, segment key, event name, associations
-- one mark per initialized workflow module
+- one row per initialized workflow module, in the table of the running workflows: under the reserved module name
+  `__config`, with the name of the initialized module as its workflow id
 
 Every change to a row has the same outcome when it is stored twice. A workflow starts once and ends once, and a wait
 opens once and closes once, so a change that arrives late or again never hides a workflow or a wait.
@@ -148,7 +149,7 @@ the rows are stored in the transaction of the token. So the workflow index must 
   or a merge.
 - The workflow index must be in the database of the token store. A `MongoTokenStore` is not supported: the processor
   refuses to start with both.
-- The JPA and the JDBC workflow index add three tables. Each stored token also writes the rows that changed.
+- The JPA and the JDBC workflow index add two tables. Each stored token also writes the rows that changed.
 - A row holds a workflow id of at most 255 characters, a step name of at most 1024 characters, and at most 10,000 bytes
   of associations per wait.
 - The first claim with an empty workflow index sources the two lists and initializes the index for the whole module.
@@ -156,7 +157,7 @@ the rows are stored in the transaction of the token. So the workflow index must 
   does not source.
 - Every node of a workflow module must run with the same index. A rolling change from the default index to one that
   stores rows is not supported: stop every node first. Going back to the default index and returning later, or resetting the tokens of
-  the workflow processor, means emptying the index, its initialization included.
+  the workflow processor, means emptying the index.
 - A workflow module with an index that stores rows refuses to start when its processor could store a token past changes the rows do
   not hold.
 - The default index sources the running-workflow list and the open-wait list, so both keep their optional snapshots. An

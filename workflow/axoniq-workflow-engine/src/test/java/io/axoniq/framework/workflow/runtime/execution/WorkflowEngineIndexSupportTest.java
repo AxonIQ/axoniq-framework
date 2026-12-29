@@ -9,6 +9,7 @@ package io.axoniq.framework.workflow.runtime.execution;
 
 import io.axoniq.framework.messaging.eventstreaming.MultiSourceTrackingToken;
 import io.axoniq.framework.workflow.dsl.api.WorkflowStatus;
+import io.axoniq.framework.workflow.index.inmemory.InMemoryWorkflowIndex;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowEnded;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowHibernated;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowIndexChange.WorkflowStarted;
@@ -72,10 +73,11 @@ class WorkflowEngineIndexSupportTest {
                                                                                 new WorkflowEventTagResolver());
         private final UnitOfWorkFactory unitOfWorkFactory =
                 new SimpleUnitOfWorkFactory(new EventStoreApplicationContext(eventStore));
-        private final WorkflowIndex index = inMemoryIndex();
-        private final EventSourcedWorkflowIndex eventSourced = new EventSourcedWorkflowIndex(mock(WorkflowStore.class));
-        private final WorkflowEngineIndexSupport testSubject =
-                new WorkflowEngineIndexSupport(index, eventSourced, MODULE, unitOfWorkFactory, workflowId -> true);
+        private final WorkflowIndex index = new InMemoryWorkflowIndex();
+        private final WorkflowStore workflowStore = mock(WorkflowStore.class);
+        private final WorkflowEngineIndexSupport testSubject = new WorkflowEngineIndexSupport(
+                index, false, workflowStore, MODULE, unitOfWorkFactory, workflowId -> true
+        );
 
         @Test
         void appliesTheLifecycleEventsAfterTheClaimedTokenToTheRows() {
@@ -202,7 +204,8 @@ class WorkflowEngineIndexSupportTest {
             void doesNotFailTheClaimWhenAnotherClaimInitializedTheModuleAtTheSameTime() {
                 // given: the claim of another node initializes the module while this claim initializes it too
                 var support = new WorkflowEngineIndexSupport(new FailingInitialization(index, true),
-                                                             eventSourced,
+                                                             false,
+                                                             workflowStore,
                                                              MODULE,
                                                              unitOfWorkFactory,
                                                              workflowId -> true);
@@ -221,7 +224,8 @@ class WorkflowEngineIndexSupportTest {
             void doesNotFailTheClaimWhenTheModuleStaysUninitialized() {
                 // given
                 var support = new WorkflowEngineIndexSupport(new FailingInitialization(index, false),
-                                                             eventSourced,
+                                                             false,
+                                                             workflowStore,
                                                              MODULE,
                                                              unitOfWorkFactory,
                                                              workflowId -> true);
@@ -275,9 +279,10 @@ class WorkflowEngineIndexSupportTest {
                 new SimpleUnitOfWorkFactory(EmptyApplicationContext.INSTANCE);
         private final RecordingWorkflowIndex index = new RecordingWorkflowIndex();
         // This node still holds a copy of every workflow, which may hibernate.
-        private final EventSourcedWorkflowIndex eventSourced = new EventSourcedWorkflowIndex(mock(WorkflowStore.class));
-        private final WorkflowEngineIndexSupport testSubject =
-                new WorkflowEngineIndexSupport(index, eventSourced, MODULE, unitOfWorkFactory, workflowId -> true);
+        private final WorkflowStore workflowStore = mock(WorkflowStore.class);
+        private final WorkflowEngineIndexSupport testSubject = new WorkflowEngineIndexSupport(
+                index, false, workflowStore, MODULE, unitOfWorkFactory, workflowId -> true
+        );
 
         @Test
         void storesNoWakeTimeAfterTheEndOfTheWorkflow() {
@@ -340,17 +345,31 @@ class WorkflowEngineIndexSupportTest {
         }
     }
 
-    /**
-     * Creates an {@code InMemoryWorkflowIndex} by name. The in-memory index depends on this package, so a reference to
-     * its type here would make a package cycle.
-     */
-    private static WorkflowIndex inMemoryIndex() {
-        try {
-            return (WorkflowIndex) Class.forName("io.axoniq.framework.workflow.index.inmemory.InMemoryWorkflowIndex")
-                                        .getDeclaredConstructor()
-                                        .newInstance();
-        } catch (ReflectiveOperationException e) {
-            throw new IllegalStateException("Could not create the in-memory workflow index", e);
+    @Nested
+    class WithAnEventSourcedIndex {
+
+        private final UnitOfWorkFactory unitOfWorkFactory =
+                new SimpleUnitOfWorkFactory(EmptyApplicationContext.INSTANCE);
+        private final RecordingWorkflowIndex index = new RecordingWorkflowIndex();
+        private final WorkflowEngineIndexSupport testSubject = new WorkflowEngineIndexSupport(
+                index, true, mock(WorkflowStore.class), MODULE, unitOfWorkFactory, workflowId -> true
+        );
+
+        @Test
+        void notesNoRowChanges() {
+            // given
+            var token = new GlobalSequenceTrackingToken(1);
+            testSubject.handle(Segment.ROOT_SEGMENT, token, lifecycle("order-1", WorkflowStatus.STARTED));
+            testSubject.wakesAt(Segment.ROOT_SEGMENT, "order-1", Instant.parse("2026-12-03T14:15:35Z"));
+
+            // when
+            unitOfWorkFactory.create()
+                             .executeWithResult(context -> testSubject.store(Segment.ROOT_SEGMENT, token, context))
+                             .orTimeout(5, TimeUnit.SECONDS)
+                             .join();
+
+            // then
+            assertThat(index.stored).isEmpty();
         }
     }
 

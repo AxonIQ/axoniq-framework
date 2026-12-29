@@ -5,17 +5,21 @@
  * use this file except in compliance with the Terms, available at
  * https://www.axoniq.io/legal/terms-of-service
  */
-package io.axoniq.framework.workflow.configuration;
+package io.axoniq.framework.integrationtests.workflow;
 
-import io.axoniq.framework.workflow.configuration.AbstractEventSourcedEntityRepositoryTestBase.TestContext;
+import io.axoniq.framework.axonserver.connector.configuration.AxonServerConfigurationEnhancer;
+import io.axoniq.framework.workflow.configuration.WorkflowConfigurer;
+import io.axoniq.framework.workflow.configuration.WorkflowModule;
 import io.axoniq.framework.workflow.dsl.api.EventConditions;
 import io.axoniq.framework.workflow.dsl.api.PayloadMapping;
 import io.axoniq.framework.workflow.dsl.api.PrimitiveMetadata;
 import io.axoniq.framework.workflow.dsl.api.StepStatus;
 import io.axoniq.framework.workflow.dsl.api.Timing;
 import io.axoniq.framework.workflow.dsl.api.WaitForStepDefinition;
+import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowConfiguration;
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowExecution;
 import io.axoniq.framework.workflow.runtime.association.Associations;
+import io.axoniq.framework.workflow.runtime.execution.AbstractWorkflowContext;
 import io.axoniq.framework.workflow.runtime.execution.DefaultEventNameCustomizer;
 import io.axoniq.framework.workflow.runtime.execution.EventSourcedWorkflowState;
 import io.axoniq.framework.workflow.runtime.execution.WaitAssociation;
@@ -38,6 +42,7 @@ import org.axonframework.eventsourcing.eventstore.EventStore;
 import org.axonframework.eventsourcing.eventstore.inmemory.InMemoryEventStorageEngine;
 import org.axonframework.messaging.core.MessageType;
 import org.axonframework.messaging.core.QualifiedName;
+import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory;
 import org.axonframework.messaging.eventhandling.GenericEventMessage;
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
@@ -274,6 +279,8 @@ abstract class WorkflowIndexIntegrationTestSuite {
         var configurer = WorkflowConfigurer.create();
         configurer.registerWorkflowIndex(cfg -> buildWorkflowIndex(cfg.getComponent(GeneralConverter.class)));
         configurer.componentRegistry(cr -> cr
+                // The event store stays in memory, while the Axon Server connector is on the class path.
+                .disableEnhancer(AxonServerConfigurationEnhancer.class)
                 .registerComponent(EventStorageEngine.class, cfg -> storageEngine)
                 .registerComponent(TokenStore.class,
                                    cfg -> buildTokenStore(cfg.getComponent(GeneralConverter.class)))
@@ -362,5 +369,15 @@ abstract class WorkflowIndexIntegrationTestSuite {
                                                                 .thenApply(managed -> managed.entity()))
                             .orTimeout(5, TimeUnit.SECONDS)
                             .join();
+    }
+
+    static class TestContext extends AbstractWorkflowContext {
+
+        TestContext(Map<String, @Nullable Object> payload,
+                    String workflowId,
+                    ProcessingContext processingContext,
+                    WorkflowConfiguration<?> workflowConfiguration) {
+            super(workflowId, payload, processingContext, workflowConfiguration);
+        }
     }
 }

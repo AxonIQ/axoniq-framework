@@ -5,7 +5,7 @@
  * use this file except in compliance with the Terms, available at
  * https://www.axoniq.io/legal/terms-of-service
  */
-package io.axoniq.framework.workflow.runtime.execution;
+package io.axoniq.framework.workflow.index.util;
 
 import org.axonframework.common.AxonConfigurationException;
 import org.axonframework.common.annotation.Internal;
@@ -16,9 +16,9 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 
 /**
- * Shared logic of the {@link WorkflowIndex} implementations.
+ * Shared logic of the {@link io.axoniq.framework.workflow.runtime.execution.WorkflowIndex} implementations.
  * <p>
- * Internal, because only implementations of a {@link WorkflowIndex} that keep their rows in tables need it.
+ * Internal, because only implementations that keep their rows in tables need it.
  *
  * @author Stefan Dragisic
  * @since 5.5.0
@@ -26,13 +26,20 @@ import java.util.function.Function;
 @Internal
 public final class WorkflowIndexUtils {
 
+    /**
+     * The workflow module name of the rows that mark a workflow module as initialized. Such a row lives in the table
+     * of the running workflows, with the name of the initialized module as its workflow id. No workflow module loads
+     * it, as it never carries the name of that module.
+     */
+    public static final String CONFIG_MODULE = "__config";
+
     private WorkflowIndexUtils() {
         // Utility class
     }
 
     /**
      * Reads each given table on its own, and fails naming every table that cannot be read. For implementations of
-     * {@link WorkflowIndex#start()}.
+     * {@link io.axoniq.framework.workflow.runtime.execution.WorkflowIndex#start()}.
      *
      * @param tables the names of the tables of the index
      * @param read   reads the table of the given name, in a transaction of its own

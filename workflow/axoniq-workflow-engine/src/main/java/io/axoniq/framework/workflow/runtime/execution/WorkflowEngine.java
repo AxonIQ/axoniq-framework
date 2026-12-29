@@ -107,6 +107,8 @@ public class WorkflowEngine implements
      * @param workflowStore                 dedicated store for workflow information, like {@link RunningWorkflows} and
      *                                      {@link WorkflowState}
      * @param workflowIndex                 the index a segment claim reads its running workflows and open waits from
+     * @param eventSourced                  whether the index stores no rows, so the engine notes no row changes and
+     *                                      sources every segment claim from the {@code workflowStore}
      * @param name                          the name of the workflow module, which keeps its rows in the index apart
      *                                      from those of other modules
      * @param unitOfWorkFactory             a unit of work factory dedicated to construct a unit of work during
@@ -119,6 +121,7 @@ public class WorkflowEngine implements
             WorkflowCancellationService workflowCancellationService,
             WorkflowStore workflowStore,
             WorkflowIndex workflowIndex,
+            boolean eventSourced,
             String name,
             UnitOfWorkFactory unitOfWorkFactory
     ) {
@@ -135,7 +138,8 @@ public class WorkflowEngine implements
         this.unitOfWorkFactory = requireNonNull(unitOfWorkFactory, "The UnitOfWorkFactory must not be null.");
         this.waitIndex = new WaitAssociationIndex(this::tracksWaitsOf);
         this.index = new WorkflowEngineIndexSupport(workflowIndex,
-                                                    new EventSourcedWorkflowIndex(workflowStore),
+                                                    eventSourced,
+                                                    workflowStore,
                                                     name,
                                                     unitOfWorkFactory,
                                                     this::tracksWaitsOf);
@@ -169,7 +173,7 @@ public class WorkflowEngine implements
      * <p>
      * The component is set outside the
      * {@link #WorkflowEngine(WorkflowConfigurationRegistry, WorkflowExecutionRepository, WorkflowCancellationService,
-     * WorkflowStore, WorkflowIndex, String, UnitOfWorkFactory)}, because they require <b>this</b>
+     * WorkflowStore, WorkflowIndex, boolean, String, UnitOfWorkFactory)}, because they require <b>this</b>
      * {@code WorkflowEngine} itself to function. Hence, a cyclic dependency would exist upon start-up if completion
      * otherwise.
      *

@@ -12,6 +12,7 @@ import io.axoniq.framework.workflow.dsl.api.StepStatus;
 import io.axoniq.framework.workflow.dsl.api.WorkflowContext;
 import io.axoniq.framework.workflow.dsl.api.WorkflowState;
 import io.axoniq.framework.workflow.dsl.api.WorkflowStatus;
+import io.axoniq.framework.workflow.index.eventsourced.EventSourcedWorkflowIndex;
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowConfiguration;
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowContextFactory;
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowExecution;
@@ -201,6 +202,7 @@ class BusinessEventBroadcastRoutingTest {
                                     mock(WorkflowCancellationService.class),
                                     mock(WorkflowStore.class),
                                     new EventSourcedWorkflowIndex(mock(WorkflowStore.class)),
+                                    true,
                                     "orders",
                                     mock(UnitOfWorkFactory.class));
         checkpointingSupport = new WorkflowEngineCheckpointingSupport(engine, 0L);

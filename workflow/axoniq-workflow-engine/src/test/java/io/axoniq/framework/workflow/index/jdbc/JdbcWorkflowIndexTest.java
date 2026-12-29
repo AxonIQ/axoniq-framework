@@ -117,10 +117,10 @@ class JdbcWorkflowIndexTest extends WorkflowIndexTestSuite {
 
         @Test
         void failsNamingEveryTableThatDoesNotExist() throws SQLException {
-            // given: the tables of the waits and the initialization are dropped
+            // given: both tables are dropped
             try (var connection = dataSource.getConnection(); var statement = connection.createStatement()) {
+                statement.execute("DROP TABLE WorkflowIndexEntry");
                 statement.execute("DROP TABLE WorkflowIndexWaitEntry");
-                statement.execute("DROP TABLE WorkflowIndexInitialization");
             }
 
             // when / then
@@ -129,7 +129,7 @@ class JdbcWorkflowIndexTest extends WorkflowIndexTestSuite {
                     .withThrowableThat()
                     .havingCause()
                     .isInstanceOf(AxonConfigurationException.class)
-                    .withMessageContaining("[WorkflowIndexWaitEntry, WorkflowIndexInitialization]");
+                    .withMessageContaining("[WorkflowIndexEntry, WorkflowIndexWaitEntry]");
         }
     }
 

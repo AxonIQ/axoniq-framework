@@ -5,7 +5,7 @@
  * use this file except in compliance with the Terms, available at
  * https://www.axoniq.io/legal/terms-of-service
  */
-package io.axoniq.framework.springboot.workflow;
+package io.axoniq.framework.integrationtests.workflow;
 
 import io.axoniq.framework.testcontainer.AxonServerContainer;
 import io.axoniq.framework.testcontainer.SharedAxonServerContainer;
@@ -232,8 +232,7 @@ class JdbcWorkflowIndexAutoConfigurationIT {
     }
 
     @Configuration
-    // Excluded here, not with the spring.autoconfigure.exclude property: the build sets that property for every
-    // integration test, which would replace a value given by this test.
+    // Without JPA, although it is on the class path for the JPA workflow index.
     @EnableAutoConfiguration(excludeName = {
             "org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration",
             "org.springframework.boot.autoconfigure.data.jpa.JpaRepositoriesAutoConfiguration"

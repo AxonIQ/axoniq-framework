@@ -22,6 +22,11 @@ import java.util.Objects;
 /**
  * The row of one running workflow in the {@link JpaWorkflowIndex}.
  * <p>
+ * A row under the workflow module name
+ * {@link io.axoniq.framework.workflow.index.util.WorkflowIndexUtils#CONFIG_MODULE} is no running workflow: it marks
+ * the workflow module named by its workflow id as initialized. Without it, the index loads nothing for that module,
+ * and a claim sources the running workflows and the open waits instead, and initializes the index with them.
+ * <p>
  * Its segment key is the hash of the workflow id with the bits reversed, read as an unsigned number, see
  * {@link io.axoniq.framework.workflow.runtime.execution.SegmentKeyRange#keyOf(String)}. It comes from the workflow id
  * alone, so it never changes when segments split or merge.

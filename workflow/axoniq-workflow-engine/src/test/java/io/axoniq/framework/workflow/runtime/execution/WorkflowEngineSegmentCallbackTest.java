@@ -7,6 +7,7 @@
  */
 package io.axoniq.framework.workflow.runtime.execution;
 
+import io.axoniq.framework.workflow.index.eventsourced.EventSourcedWorkflowIndex;
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowExecution;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
@@ -57,6 +58,7 @@ class WorkflowEngineSegmentCallbackTest {
                                         cancellationService,
                                         workflowStore,
                                         new EventSourcedWorkflowIndex(workflowStore),
+                                        true,
                                         "orders",
                                         restoreUnitOfWorkFactory());
         engine.setCheckpointingSupport(new WorkflowEngineCheckpointingSupport(engine, 0L));
@@ -168,6 +170,7 @@ class WorkflowEngineSegmentCallbackTest {
                                         mock(WorkflowCancellationService.class),
                                         mock(WorkflowStore.class),
                                         new EventSourcedWorkflowIndex(mock(WorkflowStore.class)),
+                                        true,
                                         "orders",
                                         restoreUnitOfWorkFactory());
 

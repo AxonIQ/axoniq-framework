@@ -38,7 +38,6 @@ public class GenericWorkflowIndexTableFactory implements WorkflowIndexTableFacto
         Statement statement = connection.createStatement();
         statement.addBatch(workflowTableSql(schema));
         statement.addBatch(waitTableSql(schema));
-        statement.addBatch(initializationTableSql(schema));
         statement.addBatch(workflowSegmentIndexSql(schema));
         statement.addBatch(waitSegmentIndexSql(schema));
         statement.addBatch(waitWorkflowIndexSql(schema));
@@ -47,7 +46,7 @@ public class GenericWorkflowIndexTableFactory implements WorkflowIndexTableFacto
 
     /**
      * Returns the SQL that creates the {@link WorkflowIndexSchema#workflowTable() workflow table}, with one row per
-     * running workflow.
+     * running workflow and one row per initialized workflow module.
      *
      * @param schema the schema defining the table and column names
      * @return the SQL to create the workflow table
@@ -77,19 +76,6 @@ public class GenericWorkflowIndexTableFactory implements WorkflowIndexTableFacto
                 + schema.eventNameColumn() + " VARCHAR(255),\n"
                 + schema.associationsColumn() + " " + associationsType() + ",\n"
                 + "PRIMARY KEY (" + schema.waitIdColumn() + ")\n)";
-    }
-
-    /**
-     * Returns the SQL that creates the {@link WorkflowIndexSchema#initializationTable() initialization table}, with one
-     * row per initialized workflow module.
-     *
-     * @param schema the schema defining the table and column names
-     * @return the SQL to create the initialization table
-     */
-    protected String initializationTableSql(WorkflowIndexSchema schema) {
-        return "CREATE TABLE IF NOT EXISTS " + schema.initializationTable() + " (\n"
-                + schema.workflowModuleColumn() + " VARCHAR(255) NOT NULL,\n"
-                + "PRIMARY KEY (" + schema.workflowModuleColumn() + ")\n)";
     }
 
     /**
