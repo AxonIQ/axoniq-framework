@@ -8,6 +8,7 @@
 
 package io.axoniq.framework.messaging.deadletter;
 
+import org.axonframework.common.FutureUtils;
 import org.axonframework.common.infra.DescribableComponent;
 import org.axonframework.messaging.core.Message;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
@@ -264,6 +265,26 @@ public interface SequencedDeadLetterQueue<M extends Message> extends Describable
             @Nullable ProcessingContext context
     ) {
         return process(letter -> true, processingTask, context);
+    }
+
+    /**
+     * Validates that the transaction of the given {@code context} can still store {@link DeadLetter dead letters}.
+     * <p>
+     * An event handler that shares its transaction with this queue can break that transaction without failing itself.
+     * For example, because its changes are only sent to the database later on, or because it hides an error. This
+     * operation sends the outstanding changes to the database, and completes exceptionally with the error of the
+     * database when it refuses them.
+     * <p>
+     * Does nothing by default. Queues that take part in the transaction of the given {@code context} are advised to
+     * override this operation.
+     *
+     * @param context the {@link ProcessingContext} of which to validate the transaction
+     * @return a {@link CompletableFuture} that completes when the transaction is valid, and completes exceptionally
+     * when it is not
+     * @since 5.5.0
+     */
+    default CompletableFuture<Void> validateTransaction(@Nullable ProcessingContext context) {
+        return FutureUtils.emptyCompletedFuture();
     }
 
     /**

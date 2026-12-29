@@ -31,6 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
@@ -167,6 +168,20 @@ class CachingSequencedDeadLetterQueueTest {
             // then
             assertThat(cachingQueue.cacheEnqueuedSize()).isZero();
             assertThat(delegate.size(null).join()).isZero();
+        }
+
+        @Test
+        void validateTransactionDelegates() {
+            // given
+            doReturn(CompletableFuture.failedFuture(new RuntimeException("refused")))
+                    .when(delegate).validateTransaction(any());
+            ProcessingContext context = contextForSegment(SEGMENT_0);
+
+            // when
+            CompletableFuture<Void> result = cachingQueue.validateTransaction(context);
+
+            // then
+            assertThat(result).isCompletedExceptionally();
         }
 
         @Test

@@ -35,6 +35,7 @@ import org.axonframework.messaging.eventhandling.replay.GenericResetContext;
 import org.axonframework.messaging.eventhandling.replay.ReplayStatusChanged;
 import org.axonframework.messaging.eventhandling.replay.ResetContext;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.*;
 
 import java.time.Clock;
@@ -237,6 +238,217 @@ class DeadLetteringEventHandlingComponentTest {
 
             // then - the enqueueIfPresent failure should propagate
             assertFailedStreamWithError(result, RuntimeException.class, "queue failure");
+        }
+    }
+
+    @Nested
+    class WhenBatchIsRolledBack {
+
+        private final RuntimeException handlerFailure = new RuntimeException("handler failure");
+        private final RuntimeException transactionFailure = new RuntimeException("transaction failure");
+        private final EventMessage testEvent = EventTestUtils.asEventMessage("test-payload");
+
+        @BeforeEach
+        void setUp() {
+            queue = spy(queue);
+            delegate = spy(delegate);
+            testSubject =
+                    new DeadLetteringEventHandlingComponent(delegate, queue, enqueuePolicy, unitOfWorkFactory, true);
+        }
+
+        @Test
+        void deadLettersEventThatFailedAgainWithoutInvokingTheDelegate() {
+            // given
+            delegate.failingWith(handlerFailure);
+            doReturn(CompletableFuture.failedFuture(transactionFailure))
+                    .doReturn(CompletableFuture.failedFuture(transactionFailure))
+                    .doCallRealMethod()
+                    .when(queue).enqueue(any(), any(), any());
+            assertThat(handleInBatch(testEvent)).hasMessageContaining("transaction failure");
+            assertThat(handleInBatch(testEvent)).hasMessageContaining("transaction failure");
+
+            // when
+            Throwable result = handleInBatch(testEvent);
+
+            // then
+            assertThat(result).isNull();
+            verify(delegate, times(2)).handle(eq(testEvent), any());
+            assertThat(queue.sequenceSize(TEST_SEQUENCE_ID, null).join()).isEqualTo(1);
+            DeadLetter<? extends EventMessage> letter =
+                    queue.deadLetterSequence(TEST_SEQUENCE_ID, null).join().iterator().next();
+            assertThat(letter.cause()).hasValueSatisfying(
+                    cause -> assertThat(cause.message()).isEqualTo("handler failure")
+            );
+        }
+
+        @Test
+        void doesNotDeadLetterEventThatSucceedsOnTheNextAttempt() {
+            // given
+            delegate.failingWith(handlerFailure);
+            doReturn(CompletableFuture.failedFuture(transactionFailure)).when(queue).enqueue(any(), any(), any());
+            assertThat(handleInBatch(testEvent)).isNotNull();
+            delegate.failingWith(null);
+
+            // when
+            Throwable result = handleInBatch(testEvent);
+
+            // then
+            assertThat(result).isNull();
+            assertThat(queue.contains(TEST_SEQUENCE_ID, null).join()).isFalse();
+        }
+
+        @Test
+        void deadLettersEventThatBrokeTheTransactionWithoutFailing() {
+            // given
+            doReturn(CompletableFuture.failedFuture(transactionFailure)).when(queue).validateTransaction(any());
+            assertThat(handleInBatchThatFailsToCommit(testEvent)).isNotNull();
+            verify(queue, never()).validateTransaction(any());
+            doReturn(CompletableFuture.failedFuture(transactionFailure))
+                    .doCallRealMethod()
+                    .when(queue).enqueue(any(), any(), any());
+            assertThat(handleInBatch(testEvent)).isNotNull();
+
+            // when
+            Throwable result = handleInBatch(testEvent);
+
+            // then
+            assertThat(result).isNull();
+            verify(delegate, times(2)).handle(eq(testEvent), any());
+            assertThat(queue.sequenceSize(TEST_SEQUENCE_ID, null).join()).isEqualTo(1);
+        }
+
+        @Test
+        void doesNotDeadLetterEventThatFailedBecauseOfAnEarlierOne() {
+            // given
+            EventMessage laterEvent = EventTestUtils.asEventMessage("later-payload");
+            doReturn("later-sequence-id").when(delegate).sequenceIdentifierFor(eq(laterEvent), any());
+            delegate.failingWith(handlerFailure);
+            assertThat(handleInBatchThatFailsToCommit(testEvent, laterEvent)).isNotNull();
+            queue.clear(null).join();
+            assertThat(handleInBatchThatFailsToCommit(testEvent, laterEvent)).isNotNull();
+            queue.clear(null).join();
+            delegate.failingWith(null);
+
+            // when
+            Throwable result = handleInBatch(testEvent, laterEvent);
+
+            // then
+            assertThat(result).isNull();
+            assertThat(queue.contains(TEST_SEQUENCE_ID, null).join()).isTrue();
+            assertThat(queue.contains("later-sequence-id", null).join()).isFalse();
+        }
+
+        @Test
+        void invokesTheDelegateAgainWhenTheEventCannotBeDeadLettered() {
+            // given
+            delegate.failingWith(handlerFailure);
+            doReturn(CompletableFuture.failedFuture(transactionFailure)).when(queue).enqueue(any(), any(), any());
+            for (int attempt = 0; attempt < 3; attempt++) {
+                assertThat(handleInBatch(testEvent)).isNotNull();
+            }
+            verify(delegate, times(2)).handle(eq(testEvent), any());
+            delegate.failingWith(null);
+
+            // when
+            Throwable result = handleInBatch(testEvent);
+
+            // then
+            assertThat(result).isNull();
+            verify(delegate, times(3)).handle(eq(testEvent), any());
+            assertThat(queue.contains(TEST_SEQUENCE_ID, null).join()).isFalse();
+        }
+
+        @Test
+        void invokesTheDelegateAgainAfterReset() {
+            // given
+            delegate.failingWith(handlerFailure);
+            doReturn(CompletableFuture.failedFuture(transactionFailure)).when(queue).enqueue(any(), any(), any());
+            assertThat(handleInBatch(testEvent)).isNotNull();
+            assertThat(handleInBatch(testEvent)).isNotNull();
+            assertSuccessfulStream(testSubject.handle(new GenericResetContext(
+                    new MessageType("reset"), null
+            ), new StubProcessingContext()));
+            delegate.failingWith(null);
+
+            // when
+            Throwable result = handleInBatch(testEvent);
+
+            // then
+            assertThat(result).isNull();
+            verify(delegate, times(3)).handle(eq(testEvent), any());
+        }
+
+        @Test
+        void remembersTheEventWhenAnotherBatchIsCommitted() {
+            // given
+            EventMessage otherEvent = EventTestUtils.asEventMessage("other-payload");
+            doReturn("other-sequence-id").when(delegate).sequenceIdentifierFor(eq(otherEvent), any());
+            delegate.failingWith(handlerFailure);
+            doReturn(CompletableFuture.failedFuture(transactionFailure))
+                    .doReturn(CompletableFuture.failedFuture(transactionFailure))
+                    .doCallRealMethod()
+                    .when(queue).enqueue(any(), any(), any());
+            assertThat(handleInBatch(testEvent)).isNotNull();
+            assertThat(handleInBatch(testEvent)).isNotNull();
+            delegate.failingWith(null);
+            assertThat(handleInBatch(otherEvent)).isNull();
+
+            // when
+            Throwable result = handleInBatch(testEvent);
+
+            // then
+            assertThat(result).isNull();
+            verify(delegate, times(2)).handle(eq(testEvent), any());
+            assertThat(queue.contains(TEST_SEQUENCE_ID, null).join()).isTrue();
+        }
+
+        @Test
+        void forgetsTheEventAfterTheRetention() {
+            // given
+            Instant start = Instant.now();
+            GenericDeadLetter.clock = Clock.fixed(start, ZoneId.systemDefault());
+            EventMessage otherEvent = EventTestUtils.asEventMessage("other-payload");
+            delegate.failingWith(handlerFailure);
+            doReturn(CompletableFuture.failedFuture(transactionFailure)).when(queue).enqueue(any(), any(), any());
+            assertThat(handleInBatch(testEvent)).isNotNull();
+            assertThat(handleInBatch(testEvent)).isNotNull();
+            GenericDeadLetter.clock = Clock.fixed(start.plus(RolledBackEvents.RETENTION).plusSeconds(1),
+                                                  ZoneId.systemDefault());
+            assertThat(handleInBatch(otherEvent)).isNotNull();
+
+            // when
+            Throwable result = handleInBatch(testEvent);
+
+            // then
+            assertThat(result).isNotNull();
+            verify(delegate, times(3)).handle(eq(testEvent), any());
+        }
+
+        private @Nullable Throwable handleInBatch(EventMessage... events) {
+            return handleInBatch(false, events);
+        }
+
+        private @Nullable Throwable handleInBatchThatFailsToCommit(EventMessage... events) {
+            return handleInBatch(true, events);
+        }
+
+        private @Nullable Throwable handleInBatch(boolean failToCommit, EventMessage... events) {
+            CompletableFuture<Message> batch = unitOfWorkFactory.create().executeWithResult(context -> {
+                if (failToCommit) {
+                    context.runOnCommit(c -> {
+                        throw transactionFailure;
+                    });
+                }
+                MessageStream<Message> result = MessageStream.empty().cast();
+                for (EventMessage event : events) {
+                    result = result.concatWith(testSubject.handle(event, context).cast());
+                }
+                return result.ignoreEntries()
+                             .<Message>cast()
+                             .asCompletableFuture()
+                             .thenApply(ignored -> null);
+            });
+            return batch.handle((ignored, error) -> error).join();
         }
     }
 

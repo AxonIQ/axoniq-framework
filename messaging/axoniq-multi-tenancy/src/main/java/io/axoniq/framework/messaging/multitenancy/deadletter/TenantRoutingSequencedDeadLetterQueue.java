@@ -119,6 +119,11 @@ public class TenantRoutingSequencedDeadLetterQueue implements SequencedDeadLette
     }
 
     @Override
+    public CompletableFuture<Void> validateTransaction(@Nullable ProcessingContext context) {
+        return queueFor(context).thenCompose(queue -> queue.validateTransaction(context));
+    }
+
+    @Override
     public CompletableFuture<Void> clear(@Nullable ProcessingContext context) {
         return queueFor(context).thenCompose(queue -> queue.clear(context));
     }
