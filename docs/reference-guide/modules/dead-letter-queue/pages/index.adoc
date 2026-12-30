@@ -312,7 +312,10 @@ In Spring Boot, configure each processor individually using `axon.eventhandling.
 To set the capacity limits, supply a custom `SequencedDeadLetterQueueFactory` bean as shown in <<Using a custom factory>>.
 ====
 
-You can set dead-letter queue defaults that apply to all pooled streaming processors, which individual processors can then override:
+You can set dead-letter queue defaults that apply to all processors of one type, which individual processors can then override.
+Defaults set through `defaults` directly on `eventProcessing(...)` apply to both types of processor.
+
+The following example sets the defaults for pooled streaming processors:
 
 [source,java]
 ----
