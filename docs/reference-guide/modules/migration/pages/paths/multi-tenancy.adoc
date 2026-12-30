@@ -64,8 +64,9 @@ The xref:migration:paths/event-schedulers.adoc#axon-server[event scheduler migra
 **Saga deadlines lose their tenant.**
 The extension had no tenant-aware deadline manager, but its `TenantCorrelationProvider` put `tenantId` on every deadline, so a fired deadline still found its tenant.
 The deadline managers in `axoniq-legacy` keep their deadlines in a single store and copy only the correlation data into a deadline, which no longer includes `tenantId`.
-A deadline that a running saga schedules therefore fires without a tenant, and its handler fails as soon as it sends a command or appends an event.
-Registering a `CorrelationDataProvider` for `tenantId` across the application carries the tenant into the deadline again.
+A deadline that a running saga schedules therefore fires without a tenant, so a command its handler sends isn't delivered and an event can't be appended.
+If the handler doesn't wait for the command's result, the deadline still counts as handled, and all you see is a warning in the log.
+Registering a `CorrelationDataProvider` for `tenantId` across the application carries the tenant into the deadline again, provided that the events the saga handles carry `tenantId` too.
 Deadlines that Axon Framework 4 stored already carry `tenantId`.
 link:https://github.com/AxonIQ/axoniq-framework/issues/886[Issue #886,role=external,window=_blank] tracks tenant-aware sagas and deadlines.
 
