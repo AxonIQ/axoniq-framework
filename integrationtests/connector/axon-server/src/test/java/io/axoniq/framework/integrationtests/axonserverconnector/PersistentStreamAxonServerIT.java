@@ -44,7 +44,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
-import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -324,7 +323,12 @@ class PersistentStreamAxonServerIT {
                                                 DLQ_COMPONENT_NAME, cfg -> buildDeadLetterQueueComponent(sequenceOf)
                                         ))
                                         .customized((c, subscribing) -> subscribing
-                                                .eventSource(buildPersistentStreamSource(streamName, c))
+                                                .eventSource(buildPersistentStreamSource(
+                                                        streamName,
+                                                        PersistentStreamSequencingPolicy.SEQUENTIAL_POLICY,
+                                                        Collections.emptyList(),
+                                                        c
+                                                ))
                                                 .extend(DeadLetterQueueConfiguration.class,
                                                         () -> new DeadLetterQueueConfiguration()
                                                                 .enabled()
@@ -407,7 +411,7 @@ class PersistentStreamAxonServerIT {
      * @param streamName                 the unique persistent stream identifier in Axon Server
      * @param sequencingPolicy           the name of the sequencing policy Axon Server creates the stream with
      * @param sequencingPolicyParameters the parameters of the sequencing policy
-     * @paramc          the running application configuration
+     * @param c                          the running application configuration
      * @return a ready-to-subscribe {@link SubscribableEventSource}
      */
     private SubscribableEventSource buildPersistentStreamSource(String streamName,
