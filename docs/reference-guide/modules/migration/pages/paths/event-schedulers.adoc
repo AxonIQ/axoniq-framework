@@ -180,12 +180,23 @@ This matters when that class name differs from the name your handlers subscribe 
 Nested payload classes are the common case, because Axon Framework 5 names them differently than Axon Framework 4 did.
 Axon Framework 4 used the class name, so a `PaymentDue` class nested in `Order` was `com.example.Order$PaymentDue`.
 Axon Framework 5 names it by its package and simple name, `com.example.PaymentDue`, so its handlers subscribe to that name.
-A payload class with an `@Event` name runs into the same mismatch.
-Event handlers and sagas then skip the event without any error.
+A payload class with an `@Event` name runs into the same mismatch in event handlers.
+Sagas ignore `@Event` names and subscribe to the package and simple name of the payload class, so they receive the scheduled events of a top-level class but miss those of a nested class.
 
-Use xref:message-transformation:index.adoc[event transformation] to give these events their Axon Framework 5 name.
-For event handlers, you can instead give a nested payload class its Axon Framework 4 name, leaving out the package because the namespace adds it: `@Event(name = "Order$PaymentDue")`.
-Sagas ignore `@Event` names, so for them event transformation is the only option at the moment.
+Use xref:message-transformation:index.adoc[event transformation] to give the events of a nested class their package and simple name, `com.example.PaymentDue`.
+Sagas then receive them, and so do event handlers if the class has no `@Event` name.
+The version to transform from is the `@Revision` the class had when Axon Framework 4 scheduled the event, or `0.0.0` if there was none.
+Events that Axon Framework 5 nodes schedule always have version `0.0.0`.
+For a class with an `@Event` name, you can rename its events to that name for event handlers instead.
+
+[WARNING]
+====
+If a saga handles the event, don't rename it to an `@Event` name, because the saga then misses it.
+Don't give its class an `@Event` name such as `@Event(name = "Order$PaymentDue")` either, because the saga then also misses the events of that class that you publish.
+There's no error in either case.
+For a nested class, transforming its events to the package and simple name, as described above, is then the only option.
+This applies until link:https://github.com/AxonIQ/axoniq-framework/issues/865[issue #865,role=external,window=_blank] is fixed.
+====
 
 Metadata arrives as text.
 On Axon Framework 5 nodes, the text, number and boolean metadata values of events Axon Framework 4 scheduled arrive as `String` values, and other values, such as maps, lists, `UUID` or `Instant` values, arrive as the text of their serialized form.
