@@ -344,6 +344,26 @@ public interface WorkflowModule<C extends WorkflowContext> extends Module {
         }
 
         /**
+         * Sets the task queue size for a given workflow before new tasks have to wait.
+         * <p>
+         * Every event handed to a workflow adds a task, which the workflow handles on its own thread. Whenever a
+         * workflow has a filled task queue, the workflow engine will not provide new events and as such block its
+         * {@link org.axonframework.messaging.eventhandling.processing.streaming.StreamingEventProcessor} from
+         * proceeding through the event stream.
+         * <p>
+         * Defaults to a task queue size of {@code 1000}.
+         *
+         * @param taskQueueCapacity the number of tasks that may wait for one workflow, at least {@code 1}
+         * @return this phase, for further optional configuration
+         * @throws org.axonframework.common.AxonConfigurationException if {@code taskQueueCapacity} is not positive
+         * @throws UnsupportedOperationException                       if this phase does not support a task queue
+         *                                                             capacity
+         */
+        default OptionalPhase<C> taskQueueCapacity(int taskQueueCapacity) {
+            throw new UnsupportedOperationException();
+        }
+
+        /**
          * Enables workflow history tracking, storing collected history in the given
          * {@link MutableWorkflowHistoryRepository}.
          * <p>

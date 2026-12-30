@@ -40,12 +40,15 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 
+import static io.axoniq.framework.workflow.configuration.WorkflowConfigurationDefaults.WORKFLOW_ENGINE_EXECUTOR;
 import static io.axoniq.framework.workflow.runtime.execution.EventSourcedWorkflowState.PAYLOAD_TYPE;
 import static io.axoniq.framework.workflow.runtime.execution.NewWorkflowInstanceRouting.hasDerivedWorkflowId;
 import static io.axoniq.framework.workflow.runtime.execution.NewWorkflowInstanceRouting.resolveWorkflowIdForNewInstance;
@@ -74,6 +77,11 @@ public class WorkflowEngine implements
      * release needs no such bound: the processor already caps it at its claim extension threshold.
      */
     static final Duration DEFAULT_RESTORE_TIMEOUT = Duration.ofSeconds(30);
+    // The longest an event waits for a workflow without remaining capacity. Its batch fails after that, so the
+    // segment is released.
+    private static final Duration DEFAULT_CAPACITY_TIMEOUT = Duration.ofSeconds(60);
+    // How long to wait before asking a workflow again whether it has remaining capacity.
+    private static final long CAPACITY_CHECK_INTERVAL_MILLIS = 100;
     private static final Logger logger = LoggerFactory.getLogger(WorkflowEngine.class);
     private final WorkflowConfigurationRegistry<?> workflowConfigurationRegistry;
     private final WorkflowExecutionRepository workflowExecutionRepository;
@@ -84,6 +92,8 @@ public class WorkflowEngine implements
     private final WorkflowEngineSequencingPolicy segmentedRouting;
     private final WorkflowEngineIndexSupport index;
     private final UnsafeCheckpointWorkIndex checkpointWorkIndex = new UnsafeCheckpointWorkIndex();
+    // Package-private so a test can shrink it instead of waiting out the production timeout.
+    Duration capacityTimeout = DEFAULT_CAPACITY_TIMEOUT;
     // Package-private so a test can check whether a segment loaded its open waits.
     final WaitAssociationIndex waitIndex;
     // Package-private so a test can shrink it instead of waiting out the production timeout.
@@ -241,7 +251,7 @@ public class WorkflowEngine implements
             // always find them.
             waitIndex.evolve(event);
             // Skip events whose workflowId isn't owned by this engine (expected in multi-module setups).
-            if (!hibernationSupport.deliver(workflowId, event, context)) {
+            if (!deliver(workflowId, event, context)) {
                 logger.debug("Ignoring event [{}] for workflowId [{}] - no matching execution in this engine.",
                              event.type(), workflowId);
                 activateSegmentWhenCaughtUp(segment, currentToken);
@@ -292,9 +302,51 @@ public class WorkflowEngine implements
         }
         for (var workflowId : workflowIds) {
             if (WorkflowSegmentOwnership.ownedBy(segment, workflowId)) {
-                hibernationSupport.deliver(workflowId, event, context);
+                deliver(workflowId, event, context);
             }
         }
+    }
+
+    /**
+     * Delivers the event to the given workflow. When that workflow has no remaining capacity afterwards, the unit of
+     * work stays open until it has some again, so the event processor hands its segment no further events. It waits
+     * before the processor stores its position, so no lock on that position is held meanwhile.
+     */
+    private boolean deliver(String workflowId, EventMessage event, ProcessingContext context) {
+        boolean delivered = hibernationSupport.deliver(workflowId, event, context);
+        workflowExecutionRepository.findById(workflowId)
+                                   .filter(execution -> !execution.hasRemainingCapacity())
+                                   .ifPresent(execution -> context.onPostInvocation(ignored -> awaitRemainingCapacity(
+                                           execution,
+                                           CompletableFuture.delayedExecutor(
+                                                   CAPACITY_CHECK_INTERVAL_MILLIS,
+                                                   TimeUnit.MILLISECONDS,
+                                                   context.component(ExecutorService.class, WORKFLOW_ENGINE_EXECUTOR)
+                                           ),
+                                           System.nanoTime() + capacityTimeout.toNanos()
+                                   )));
+        return delivered;
+    }
+
+    /**
+     * Asks the given workflow whether it has remaining capacity, and asks again a little later while it has none, the
+     * way the coordinator of a pooled streaming event processor asks its work packages.
+     */
+    private CompletableFuture<Void> awaitRemainingCapacity(WorkflowExecution execution,
+                                                           Executor nextCheck,
+                                                           long deadline) {
+        if (execution.hasRemainingCapacity()) {
+            return CompletableFuture.completedFuture(null);
+        }
+        if (System.nanoTime() - deadline >= 0) {
+            return CompletableFuture.failedFuture(new TimeoutException(
+                    "Workflow '" + execution.workflowId() + "' had no remaining capacity in its task queue for "
+                            + capacityTimeout
+            ));
+        }
+        return CompletableFuture.completedFuture(null).thenComposeAsync(
+                ignored -> awaitRemainingCapacity(execution, nextCheck, deadline), nextCheck
+        );
     }
 
     private Set<String> checkAndCreateNewInstance(EventMessage eventMessage,

@@ -9,6 +9,7 @@
 package io.axoniq.framework.messaging.multitenancy.util;
 
 import org.axonframework.common.infra.ComponentDescriptor;
+import org.axonframework.conversion.Converter;
 import org.axonframework.eventsourcing.snapshot.api.Snapshot;
 import org.axonframework.eventsourcing.snapshot.api.SnapshotMatch;
 import org.axonframework.eventsourcing.snapshot.api.SnapshotQuery;
@@ -62,6 +63,12 @@ public class RecordingSnapshotStore implements SnapshotStore {
      */
     public int storeCount() {
         return storeCount;
+    }
+
+    @Override
+    @Nullable
+    public Converter converter() {
+        return null;
     }
 
     @Override

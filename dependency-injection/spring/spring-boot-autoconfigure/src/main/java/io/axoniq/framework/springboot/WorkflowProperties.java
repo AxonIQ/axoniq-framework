@@ -74,9 +74,8 @@ public class WorkflowProperties {
     /**
      * Whether the workflow event processor's coordinator - not only its workers - also extends segment claims.
      * <p>
-     * Defaults to {@code false}, matching {@code EventProcessorProperties.ProcessorSettings}. There is no explicit
-     * "disable" - an application that wants to force this off should do so through the generic event processing
-     * configuration instead.
+     * Has no effect for the `WorkflowEngine`: the coordinator of the workflow event processor always extends segment claims. A worker cannot
+     * extend its claim while its batch waits for a workflow with a full task queue.
      */
     private boolean coordinatorClaimExtension = false;
 
@@ -87,6 +86,14 @@ public class WorkflowProperties {
      * Defaults to {@code 0}, which requests a checkpoint after every event.
      */
     private long checkpointInterval = 0L;
+
+    /**
+     * The task queue size for a given workflow before its next task, like a next event, has to wait before being
+     * added to the queue.
+     * <p>
+     * Defaults to {@code 1000}.
+     */
+    private int taskQueueCapacity = 1000;
     private final HistoryProcessorProperties history = new HistoryProcessorProperties();
     private final SnapshotProperties snapshots = new SnapshotProperties();
     private final IndexProperties index = new IndexProperties();
@@ -224,6 +231,30 @@ public class WorkflowProperties {
      */
     public void setCheckpointInterval(long checkpointInterval) {
         this.checkpointInterval = checkpointInterval;
+    }
+
+    /**
+     * Returns the task queue size for a given workflow before its next task, like a next event, has to wait before
+     * being added to the queue.
+     * <p>
+     * Defaults to {@code 1000}.
+     *
+     * @return the task queue size for a given workflow
+     */
+    public int getTaskQueueCapacity() {
+        return taskQueueCapacity;
+    }
+
+    /**
+     * Sets the task queue size for a given workflow before its next task, like a next event, has to wait before being
+     * added to the queue.
+     * <p>
+     * Defaults to {@code 1000}.
+     *
+     * @param taskQueueCapacity the task queue size for a given workflow, at least {@code 1}
+     */
+    public void setTaskQueueCapacity(int taskQueueCapacity) {
+        this.taskQueueCapacity = taskQueueCapacity;
     }
 
     /**

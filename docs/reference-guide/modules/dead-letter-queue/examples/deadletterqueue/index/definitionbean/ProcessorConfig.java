@@ -10,6 +10,7 @@ package deadletterqueue.index.definitionbean;
 
 // tag::event-processor-definition[]
 import io.axoniq.framework.messaging.eventhandling.deadletter.DeadLetterQueueConfiguration;
+import io.axoniq.framework.messaging.eventhandling.deadletter.SequencedDeadLetterQueueFactory;
 import org.axonframework.extension.spring.config.EventProcessorDefinition;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -18,7 +19,7 @@ import org.springframework.context.annotation.Configuration;
 public class ProcessorConfig {
 
     @Bean
-    EventProcessorDefinition orderProcessor() {
+    EventProcessorDefinition orderProcessor(SequencedDeadLetterQueueFactory factory) {
         return EventProcessorDefinition.pooledStreaming("order-processor")
                 .assigningHandlers(descriptor ->
                         descriptor.beanName().startsWith("order"))
@@ -26,6 +27,7 @@ public class ProcessorConfig {
                         .extend(DeadLetterQueueConfiguration.class,
                                 () -> new DeadLetterQueueConfiguration()
                                         .enabled()
+                                        .factory(factory)
                                         .cacheMaxSize(2048)));
     }
 }

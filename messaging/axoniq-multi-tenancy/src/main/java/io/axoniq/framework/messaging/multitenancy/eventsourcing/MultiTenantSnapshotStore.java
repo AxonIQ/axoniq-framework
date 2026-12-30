@@ -14,6 +14,7 @@ import io.axoniq.framework.messaging.multitenancy.api.TenantRouter;
 import io.axoniq.license.entitlement.EntitlementManager;
 import org.axonframework.common.annotation.Internal;
 import org.axonframework.common.infra.ComponentDescriptor;
+import org.axonframework.conversion.Converter;
 import org.axonframework.eventsourcing.snapshot.api.Snapshot;
 import org.axonframework.eventsourcing.snapshot.api.SnapshotMatch;
 import org.axonframework.eventsourcing.snapshot.api.SnapshotQuery;
@@ -60,6 +61,18 @@ public class MultiTenantSnapshotStore implements SnapshotStore {
         this.snapshotStoreFactory = requireNonNull(snapshotStoreFactory, "The snapshot store factory must not be null");
         this.tenantRouter = requireNonNull(tenantRouter, "The tenant router must not be null");
         EntitlementManager.INSTANCE.registerAddon(MultiTenancyAxoniqAddon.class);
+    }
+
+    /**
+     * Always returns {@code null}: this store only routes to the {@link SnapshotStore} of a tenant and has no
+     * {@link Converter} of its own.
+     *
+     * @return always {@code null}
+     */
+    @Override
+    @Nullable
+    public Converter converter() {
+        return null;
     }
 
     @Override
