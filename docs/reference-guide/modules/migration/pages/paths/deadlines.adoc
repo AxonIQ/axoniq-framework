@@ -76,6 +76,11 @@ Without Spring, create the `QuartzDeadlineManager` before calling `scheduler.sta
 A deadline that fires before the manager exists fails without a retry, and Quartz deletes it, as in Axon Framework 4.
 * *JobRunr cannot cancel all deadlines within a scope.* `JobRunrDeadlineManager.cancelAllWithinScope` throws an
 `UnsupportedOperationException`, as it did in Axon Framework 4. Cancel JobRunr deadlines by their schedule identifier instead.
+* *Start db-scheduler after the application.* With db-scheduler's Spring Boot starter, set
+`db-scheduler.delay-startup-until-context-ready=true`.
+By default, the starter starts db-scheduler while Spring is still creating beans.
+An overdue deadline can then fire before the deadline manager bean exists, and in rare cases this deadlocks the startup
+of your application.
 * *db-scheduler also holds the scheduled events of Axon Framework 4.* Axon Framework 4's db-scheduler
 auto-configuration also registered the event scheduler's `AxonScheduledEvent` task, so the same `Scheduler` needs
 that task next to the deadline task.
