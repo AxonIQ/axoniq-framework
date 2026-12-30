@@ -74,7 +74,7 @@ public class WorkflowProperties {
     /**
      * Whether the workflow event processor's coordinator - not only its workers - also extends segment claims.
      * <p>
-     * Has no effect: the coordinator of the workflow event processor always extends segment claims. A worker cannot
+     * Has no effect for the `WorkflowEngine`: the coordinator of the workflow event processor always extends segment claims. A worker cannot
      * extend its claim while its batch waits for a workflow with a full task queue.
      */
     private boolean coordinatorClaimExtension = false;

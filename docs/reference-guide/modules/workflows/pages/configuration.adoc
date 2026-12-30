@@ -409,7 +409,7 @@ A task is an event for the workflow, the result of a step, a timer that fired, o
 Events fill the queue when the event processor reads them faster than the workflow handles them.
 
 The task queue capacity sets how many tasks may wait for one workflow.
-When 1000 tasks wait for one workflow, the segment of that workflow finishes no batch and handles no further events until the workflow catches up.
+When the default queue capacity of a 1000 tasks was reached for a given workflow, the segment of that workflow finishes no batch and handles no further events until the workflow catches up.
 The results of steps, timers and cancellations still enter the queue.
 Other segments continue until the buffer of the waiting segment is full. From then on, the event processor on that node waits as well.
 When a workflow has no room for another event within 60 seconds, the processor releases the segment and claims it again.
