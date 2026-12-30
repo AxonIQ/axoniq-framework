@@ -161,6 +161,8 @@ Keep the following in mind when you combine a persistent stream with a dead-lett
 * The dead-letter queue keeps events of one sequence in order, based on the sequencing policy of the event handling component.
 The persistent stream distributes events over its segments based on its own, server-side sequencing policy.
 Make sure the policy of the persistent stream is at least as strict as the one of the component.
+By default, the component puts all events without an aggregate identifier in one sequence, so one failed event blocks all of them.
+If the persistent stream uses another policy, for example one based on metadata, set the same policy on the component with `@SequencingPolicy`.
 Otherwise, two events of the same sequence may be handled at the same time on different segments, which breaks the guarantee that a failed event blocks later events of its sequence.
 * `clearOnReset` has no effect, as persistent streams do not deliver a reset.
 * The sequence identifier cache (`cacheMaxSize`) is not used, since a subscribing processor does not claim segments.
