@@ -100,7 +100,8 @@ class AutoDetectingWorkflowBuilder<C extends WorkflowContext>
                     return AutoDetectionUtils.workflowMethods(instance.getClass())
                                              .map(workflowMethod -> mapToWorkflowConfiguration(
                                                      workflowMethod, configuration, instance, inspector,
-                                                     workflowContextType, workflowContextFactoryBuilder
+                                                     workflowContextType, workflowContextFactoryBuilder,
+                                                     parent.taskQueueCapacity()
                                              ))
                                              .toList();
                 };
@@ -137,7 +138,8 @@ class AutoDetectingWorkflowBuilder<C extends WorkflowContext>
             Object instance,
             AnnotatedHandlerInspector<Object> inspector,
             Class<C> workflowContextType,
-            ComponentBuilder<WorkflowContextFactory<C>> workflowContextFactoryBuilder
+            ComponentBuilder<WorkflowContextFactory<C>> workflowContextFactoryBuilder,
+            int taskQueueCapacity
     ) {
         Class<?> instanceType = instance.getClass();
         Map<String, @Nullable Object> attributes = workflowMethod.attributes();
@@ -185,7 +187,8 @@ class AutoDetectingWorkflowBuilder<C extends WorkflowContext>
                         config.getComponent(
                                 RecoverableWorkflowExceptionPolicy.class,
                                 () -> RecoverableWorkflowExceptionPolicy.DEFAULT
-                        )
+                        ),
+                        taskQueueCapacity
                 )
         );
     }

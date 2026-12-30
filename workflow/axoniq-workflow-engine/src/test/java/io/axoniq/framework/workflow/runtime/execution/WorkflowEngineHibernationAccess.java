@@ -11,6 +11,8 @@ import org.axonframework.messaging.core.unitofwork.StubProcessingContext;
 import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
 
+import java.time.Duration;
+
 /**
  * Lets a test outside this package run an idle scan of a {@link WorkflowEngine} now, instead of waiting for the
  * idle scan interval.
@@ -80,5 +82,12 @@ public final class WorkflowEngineHibernationAccess {
             return support;
         }
         throw new IllegalStateException("Hibernation is not enabled for this engine.");
+    }
+
+    /**
+     * Shortens how long an event waits for a full workflow.
+     */
+    public static void capacityTimeout(WorkflowEngine engine, Duration timeout) {
+        engine.capacityTimeout = timeout;
     }
 }

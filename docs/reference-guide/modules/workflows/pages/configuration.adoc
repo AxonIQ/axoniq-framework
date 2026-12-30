@@ -327,11 +327,15 @@ The history processor uses the same properties under `axon.workflow.history.*`.
 
 |`coordinator-claim-extension`
 |`false`
-|Whether the coordinator extends claims.
+|Whether the coordinator extends claims. History processor only: the coordinator of the engine processor always extends claims.
 
 |`checkpoint-interval`
 |`0`
 |Minimum milliseconds between two checkpoint requests of one segment. Engine processor only.
+
+|`task-queue-capacity`
+|`1000`
+|Task queue size of one workflow before its next task, like a next event, has to wait. Engine processor only.
 |===
 
 <<snapshots,Snapshots>> are configured with `axon.workflow.snapshots.*` properties.
@@ -397,6 +401,21 @@ The engine requests a checkpoint after every event it handles.
 A positive checkpoint interval forwards at most one request per segment within that interval, so the workflows are asked to reach a safe point less often under load.
 The stored position then lags by at most the events of one interval, and those events are processed again after a crash.
 The interval is in milliseconds. It defaults to `0`, which forwards every request.
+
+=== Task queue capacity
+
+Every workflow has a task queue, which the workflow handles on its own thread.
+A task is an event for the workflow, the result of a step, a timer that fired, or a cancellation.
+Events fill the queue when the event processor reads them faster than the workflow handles them.
+
+The task queue capacity sets how many tasks may wait for one workflow.
+When the default queue capacity of a 1000 tasks was reached for a given workflow, the segment of that workflow finishes no batch and handles no further events until the workflow catches up.
+The results of steps, timers and cancellations still enter the queue.
+Other segments continue until the buffer of the waiting segment is full. From then on, the event processor on that node waits as well.
+When a workflow has no room for another event within 60 seconds, the processor releases the segment and claims it again.
+A batch that waits keeps its thread, and with a transaction manager also its database connection.
+So keep the connection pool larger than the thread count.
+Set another capacity with `taskQueueCapacity` on the `WorkflowModule`, or with the `axon.workflow.task-queue-capacity` property.
 
 === Java version
 

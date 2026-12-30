@@ -63,6 +63,7 @@ import java.util.function.Function;
 
 import static java.util.Objects.requireNonNull;
 import static org.axonframework.common.BuilderUtils.assertPositive;
+import static org.axonframework.common.BuilderUtils.assertStrictPositive;
 
 /**
  * Workflow module used to create multiple {@link WorkflowConfiguration} (one per workflow definition) defined for the
@@ -103,6 +104,7 @@ class SimpleWorkflowModule<C extends WorkflowContext>
             psepConfig -> psepConfig;
     private boolean useHistory = true;
     private long checkpointInterval = 0L;
+    private int taskQueueCapacity = WorkflowConfiguration.DEFAULT_TASK_QUEUE_CAPACITY;
     // Null while hibernation is disabled.
     private @Nullable WorkflowHibernationConfiguration hibernation;
     private ComponentBuilder<MutableWorkflowHistoryRepository> historyRepository =
@@ -192,6 +194,17 @@ class SimpleWorkflowModule<C extends WorkflowContext>
         assertPositive(checkpointInterval, "The checkpoint interval must not be negative.");
         this.checkpointInterval = checkpointInterval;
         return this;
+    }
+
+    @Override
+    public OptionalPhase<C> taskQueueCapacity(int taskQueueCapacity) {
+        assertStrictPositive(taskQueueCapacity, "The task queue capacity must be positive.");
+        this.taskQueueCapacity = taskQueueCapacity;
+        return this;
+    }
+
+    int taskQueueCapacity() {
+        return taskQueueCapacity;
     }
 
     @Override
@@ -422,6 +435,9 @@ class SimpleWorkflowModule<C extends WorkflowContext>
                                      // the process it replaces.
                                      .initialToken(source -> source.latestToken(null))
                                      .eventCriteria(SimpleWorkflowModule::eventCriteria)
+                                     // An event waits while its workflow has no room for it. The worker cannot extend
+                                     // the claim meanwhile, so another node would take the segment.
+                                     .enableCoordinatorClaimExtension()
                                      .addSegmentChangeListener(config.getComponent(
                                              WorkflowSegmentChangeListener.class, segmentChangeListenerName()
                                      ));

@@ -49,7 +49,8 @@ record SimpleWorkflowConfiguration<C extends WorkflowContext>(
         WorkflowIdProvider workflowIdProvider,
         EventNameCustomizer eventNameCustomizer,
         Map<WorkflowStatus, WorkflowStatusChangeListener> workflowStatusChangeListeners,
-        RecoverableWorkflowExceptionPolicy recoverableExceptionPolicy
+        RecoverableWorkflowExceptionPolicy recoverableExceptionPolicy,
+        int taskQueueCapacity
 ) implements WorkflowConfiguration<C> {
 
     SimpleWorkflowConfiguration {
