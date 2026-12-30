@@ -76,6 +76,11 @@ Don't make it the event converter just for this, because your application then a
 With Axon Server, the fired events are part of your event store, so reading them is up to your event converter, like the rest of your Axon Framework 4 events.
 If you rewrite your XStream events to another format, events still scheduled in Axon Server aren't rewritten with them, and keep firing as XStream until they've drained.
 
+Metadata of stored events arrives as text, whichever event scheduler stored it.
+On Axon Framework 5 nodes, the text, number and boolean metadata values of events Axon Framework 4 scheduled arrive as `String` values, and other values, such as maps, lists, `UUID` or `Instant` values, arrive as the text of their serialized form.
+Check the handlers of these events for non-text metadata before you migrate.
+The same goes the other way round: Axon Framework 4 nodes read the metadata of events that Axon Framework 5 nodes schedule as `String` values.
+
 [#spring-boot]
 === Spring Boot
 
@@ -215,11 +220,6 @@ There's no error in either case.
 For a nested class, transforming its events to the package and simple name, as described above, is then the only option.
 This applies until link:https://github.com/AxonIQ/axoniq-framework/issues/865[issue #865,role=external,window=_blank] is fixed.
 ====
-
-Metadata arrives as text.
-On Axon Framework 5 nodes, the text, number and boolean metadata values of events Axon Framework 4 scheduled arrive as `String` values, and other values, such as maps, lists, `UUID` or `Instant` values, arrive as the text of their serialized form.
-Check the handlers of these events for non-text metadata before you migrate.
-The same goes the other way round: Axon Framework 4 nodes read the metadata of events that Axon Framework 5 nodes schedule as `String` values.
 
 There's no tenant-aware event scheduler yet.
 With xref:migration:paths/multi-tenancy.adoc[multi-tenancy], the Axon Server event scheduler would schedule the events of every tenant in a single context.
