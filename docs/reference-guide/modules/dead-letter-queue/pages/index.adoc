@@ -181,6 +181,20 @@ As an extension of the `EventProcessorConfiguration`, it supports both the poole
 The examples below use a pooled streaming processor.
 When you use the subscribing processor instead, because you're for example using xref:connector:persistent-streams.adoc#_persistent_streams_and_the_dead_letter_queue[persistent streams], you can use `EventProcessorModule.subscribing(...)` and its `customized` method in the same way.
 
+.Effect on the sender of a command
+[WARNING]
+====
+Whether a failing event handler affects the sender of a command depends on the event source of the `SubscribingEventProcessor`.
+
+When the source is the `EventStore`, the processor handles an event in the thread that publishes it.
+Without a dead-letter queue, a failing event handler therefore fails the command that published the event.
+With the dead-letter queue enabled, the failed event is parked and the command succeeds.
+This also applies when you enable the queue through shared defaults or through the `dlq.enabled` property of a subscribing processor.
+
+When the source is a `SubscribableEventSource` with its own threading, such as a persistent stream or Kafka, events are handled on the threads of that source.
+The publisher of the event is not involved in handling it, so enabling the dead-letter queue does not change what the sender of a command sees.
+====
+
 [tabs]
 ====
 Configuration API::
