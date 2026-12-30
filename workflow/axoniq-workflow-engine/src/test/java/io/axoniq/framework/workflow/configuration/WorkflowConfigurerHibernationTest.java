@@ -65,7 +65,6 @@ import org.axonframework.modelling.repository.Repository;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.*;
 
-import java.lang.reflect.Type;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -301,6 +300,38 @@ class WorkflowConfigurerHibernationTest {
             assertThatThrownBy(cancellation::join)
                     .hasMessageContaining("could not be woken from hibernation")
                     .hasRootCauseMessage("The payload cannot be read.");
+            payment.readable.set(true);
+            storageEngine.releaseHeldSourcing();
+            awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED);
+        }
+
+        @Test
+        void failsACancellationAskedAgainBeforeTheRetryOfAFailedHandOver() throws InterruptedException {
+            // given: a hibernated workflow with a queued payment that cannot be read for now, the load of the wake of
+            // that payment held, and a cancellation whose wake failed to hand its request over
+            var configuration = start(true);
+            var engine = engine(configuration);
+            var manager = find(configuration, WorkflowManager.class).orElseThrow();
+            var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
+            awaitHibernated(configuration, workflowId);
+            storageEngine.holdSourcingOf(workflowId);
+            var payment = new TemporarilyUnreadableEvent(new MessageType("paid"), Map.of("orderId", "order-1"));
+            WorkflowEngineHibernationAccess.deliver(engine, workflowId, payment);
+            assertThat(storageEngine.awaitHeldSourcing()).isTrue();
+            assertThatThrownBy(() -> manager.findOne(WorkflowStateQuery.byWorkflowId(workflowId))
+                                            .requestWorkflowCancellation(null)
+                                            .orTimeout(10, TimeUnit.SECONDS)
+                                            .join())
+                    .hasMessageContaining("could not be woken from hibernation");
+
+            // when: the cancellation is asked again while the workflow is still hibernated
+            var again = manager.findOne(WorkflowStateQuery.byWorkflowId(workflowId))
+                               .requestWorkflowCancellation(null)
+                               .orTimeout(10, TimeUnit.SECONDS);
+
+            // then: it fails as well, instead of reporting a cancellation that never happened
+            assertThat(WorkflowEngineHibernationAccess.isHibernated(engine, workflowId)).isTrue();
+            assertThatThrownBy(again::join).hasMessageContaining("could not be woken from hibernation");
             payment.readable.set(true);
             storageEngine.releaseHeldSourcing();
             awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED);

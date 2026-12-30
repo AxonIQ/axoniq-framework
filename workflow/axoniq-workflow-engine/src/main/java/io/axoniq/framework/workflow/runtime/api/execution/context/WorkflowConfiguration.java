@@ -25,6 +25,11 @@ import java.util.Map;
 public interface WorkflowConfiguration<T extends WorkflowContext> {
 
     /**
+     * The default {@link #taskQueueCapacity() task queue capacity} of a workflow.
+     */
+    int DEFAULT_TASK_QUEUE_CAPACITY = 1000;
+
+    /**
      * Returns the type of the workflow context.
      *
      * @return type of the workflow context.
@@ -103,5 +108,14 @@ public interface WorkflowConfiguration<T extends WorkflowContext> {
      */
     default RecoverableWorkflowExceptionPolicy recoverableExceptionPolicy() {
         return RecoverableWorkflowExceptionPolicy.DEFAULT;
+    }
+
+    /**
+     * Returns the task queue size for a given workflow before its next task, like a next event, has to wait.
+     *
+     * @return the task queue capacity of a workflow, by default {@value #DEFAULT_TASK_QUEUE_CAPACITY}
+     */
+    default int taskQueueCapacity() {
+        return DEFAULT_TASK_QUEUE_CAPACITY;
     }
 }

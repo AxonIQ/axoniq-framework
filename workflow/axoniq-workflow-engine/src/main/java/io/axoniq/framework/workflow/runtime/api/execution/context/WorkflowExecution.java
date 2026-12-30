@@ -114,16 +114,15 @@ public interface WorkflowExecution extends DescribableComponent {
     boolean hasTasks();
 
     /**
-     * Returns a future that completes once this workflow execution has remaining capacity for the task of another
-     * event.
+     * Indicates whether this workflow execution has remaining capacity in its task queue, or whether it has reached
+     * its soft limit. Note that one can still add tasks to this workflow execution.
      *
-     * @param taskQueueCapacity the number of queued tasks from which on there is no remaining capacity
-     * @return a future that completes once there is remaining capacity, by default a completed one
+     * @return {@code true} if the workflow execution has remaining capacity, or {@code false} if the soft limit has
+     * been reached
      */
-    default CompletableFuture<Void> awaitRemainingCapacity(int taskQueueCapacity) {
-        return CompletableFuture.completedFuture(null);
+    default boolean hasRemainingCapacity() {
+        return true;
     }
-
 
     /**
      * Adds a {@code latch} task to this {@code WorkflowExecution} representing a point in time when a checkpoint can be

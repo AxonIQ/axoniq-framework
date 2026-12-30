@@ -104,7 +104,7 @@ class SimpleWorkflowModule<C extends WorkflowContext>
             psepConfig -> psepConfig;
     private boolean useHistory = true;
     private long checkpointInterval = 0L;
-    private int taskQueueCapacity = WorkflowEngine.DEFAULT_TASK_QUEUE_CAPACITY;
+    private int taskQueueCapacity = WorkflowConfiguration.DEFAULT_TASK_QUEUE_CAPACITY;
     // Null while hibernation is disabled.
     private @Nullable WorkflowHibernationConfiguration hibernation;
     private ComponentBuilder<MutableWorkflowHistoryRepository> historyRepository =
@@ -201,6 +201,10 @@ class SimpleWorkflowModule<C extends WorkflowContext>
         assertStrictPositive(taskQueueCapacity, "The task queue capacity must be positive.");
         this.taskQueueCapacity = taskQueueCapacity;
         return this;
+    }
+
+    int taskQueueCapacity() {
+        return taskQueueCapacity;
     }
 
     @Override
@@ -324,7 +328,6 @@ class SimpleWorkflowModule<C extends WorkflowContext>
                                       engine.setCheckpointingSupport(
                                               c.getComponent(WorkflowEngineCheckpointingSupport.class)
                                       );
-                                      engine.setTaskQueueCapacity(taskQueueCapacity);
                                       var hibernationConfiguration = hibernation;
                                       if (hibernationConfiguration != null) {
                                           engine.enableHibernation(

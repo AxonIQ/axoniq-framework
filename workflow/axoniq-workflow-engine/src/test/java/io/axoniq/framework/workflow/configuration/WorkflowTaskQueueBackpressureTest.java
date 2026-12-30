@@ -140,8 +140,8 @@ class WorkflowTaskQueueBackpressureTest {
         node = startNode();
         var workflowId = startBusyWorkflow();
 
-        // when
-        publish("tick", 1000);
+        // when - 10 batches of ticks, each of which fills the task queue
+        publish("tick", 10 * BATCH_SIZE);
         publish("tick", Map.of("last", "true"));
 
         // then

@@ -74,9 +74,8 @@ public class WorkflowProperties {
     /**
      * Whether the workflow event processor's coordinator - not only its workers - also extends segment claims.
      * <p>
-     * Defaults to {@code false}, matching {@code EventProcessorProperties.ProcessorSettings}. There is no explicit
-     * "disable" - an application that wants to force this off should do so through the generic event processing
-     * configuration instead.
+     * Has no effect: the coordinator of the workflow event processor always extends segment claims. A worker cannot
+     * extend its claim while its batch waits for a workflow with a full task queue.
      */
     private boolean coordinatorClaimExtension = false;
 
@@ -89,7 +88,8 @@ public class WorkflowProperties {
     private long checkpointInterval = 0L;
 
     /**
-     * The number of tasks that may wait for one workflow before its next events have to wait.
+     * The task queue size for a given workflow before its next task, like a next event, has to wait before being
+     * added to the queue.
      * <p>
      * Defaults to {@code 1000}.
      */
@@ -233,22 +233,24 @@ public class WorkflowProperties {
     }
 
     /**
-     * Returns the number of tasks that may wait for one workflow before its next events have to wait.
+     * Returns the task queue size for a given workflow before its next task, like a next event, has to wait before
+     * being added to the queue.
      * <p>
      * Defaults to {@code 1000}.
      *
-     * @return the number of tasks that may wait for one workflow
+     * @return the task queue size for a given workflow
      */
     public int getTaskQueueCapacity() {
         return taskQueueCapacity;
     }
 
     /**
-     * Sets the number of tasks that may wait for one workflow before its next events have to wait.
+     * Sets the task queue size for a given workflow before its next task, like a next event, has to wait before being
+     * added to the queue.
      * <p>
      * Defaults to {@code 1000}.
      *
-     * @param taskQueueCapacity the number of tasks that may wait for one workflow, at least {@code 1}
+     * @param taskQueueCapacity the task queue size for a given workflow, at least {@code 1}
      */
     public void setTaskQueueCapacity(int taskQueueCapacity) {
         this.taskQueueCapacity = taskQueueCapacity;

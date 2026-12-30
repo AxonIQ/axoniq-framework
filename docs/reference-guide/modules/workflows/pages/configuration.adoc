@@ -327,7 +327,7 @@ The history processor uses the same properties under `axon.workflow.history.*`.
 
 |`coordinator-claim-extension`
 |`false`
-|Whether the coordinator extends claims. The engine processor always does.
+|Whether the coordinator extends claims. History processor only: the coordinator of the engine processor always extends claims.
 
 |`checkpoint-interval`
 |`0`
@@ -335,7 +335,7 @@ The history processor uses the same properties under `axon.workflow.history.*`.
 
 |`task-queue-capacity`
 |`1000`
-|Number of tasks that may wait for one workflow before its next events have to wait. Engine processor only.
+|Task queue size of one workflow before its next task, like a next event, has to wait. Engine processor only.
 |===
 
 <<snapshots,Snapshots>> are configured with `axon.workflow.snapshots.*` properties.
@@ -404,8 +404,13 @@ The interval is in milliseconds. It defaults to `0`, which forwards every reques
 
 === Task queue capacity
 
-Every event for a workflow waits in the task queue of that workflow until the workflow handles it.
+Every workflow has a task queue, which the workflow handles on its own thread.
+A task is an event for the workflow, the result of a step, a timer that fired, or a cancellation.
+Events fill the queue when the event processor reads them faster than the workflow handles them.
+
+The task queue capacity sets how many tasks may wait for one workflow.
 When 1000 tasks wait for one workflow, the segment of that workflow finishes no batch and handles no further events until the workflow catches up.
+The results of steps, timers and cancellations still enter the queue.
 Other segments continue until the buffer of the waiting segment is full. From then on, the event processor on that node waits as well.
 When a workflow has no room for another event within 60 seconds, the processor releases the segment and claims it again.
 A batch that waits keeps its thread, and with a transaction manager also its database connection.
