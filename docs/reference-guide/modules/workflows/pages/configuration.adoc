@@ -398,6 +398,7 @@ Without this row, the segment claims of that module source both lists, see <<wor
 |===
 
 A row holds a module name and a workflow id of at most 255 characters, a step name of at most 1024 characters, and at most 10,000 bytes of associations per wait.
+A database that enforces these lengths rejects a longer value, and the segment then fails to store its token.
 
 The `JdbcWorkflowIndex` does not create its tables.
 Create them with your migration tool, or once with `createSchema` and a `WorkflowIndexTableFactory`, such as the `GenericWorkflowIndexTableFactory` or the `PostgresWorkflowIndexTableFactory`:
@@ -410,7 +411,6 @@ include::example$workflows/configuration/ConfigurationExamples.java[tag=workflow
 The default names of `WorkflowIndexSchema` are those the JPA entities get without a naming strategy.
 Under a naming strategy that renames them, such as the default one of Spring Boot, the JPA tables get other names, for example `workflow_index_entry`.
 To share the tables then, give the `WorkflowIndexSchema` the names that naming strategy produces.
-A database that enforces these lengths rejects a longer value, and the segment then fails to store its token.
 
 === Database of the token store
 
@@ -541,7 +541,7 @@ The <<workflow-index,workflow index>> is configured with `axon.workflow.index.*`
 
 Choose the workflow index that fits the token store: `jpa` with a `JpaTokenStore`, `jdbc` with a `JdbcTokenStore`.
 Spring Boot does not create the tables of a `JdbcWorkflowIndex`, see <<workflow-index-tables,Tables>>.
-A `WorkflowIndexSchema` bean of the application renames its tables and columns.
+For the JDBC approach, a `WorkflowIndexSchema` bean of the application renames its tables and columns.
 An application that defines its own `WorkflowIndex` bean replaces all of them.
 Changing this property follows the rules of <<workflow-index-upgrades,Upgrades and token resets>>.
 
