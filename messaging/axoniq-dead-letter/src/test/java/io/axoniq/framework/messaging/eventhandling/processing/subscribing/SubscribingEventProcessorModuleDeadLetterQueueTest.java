@@ -38,7 +38,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * Test class validating dead letter queue configuration, decoration and behavior within the
  * {@link SubscribingEventProcessorModule}.
- *1
+ *
  * @author Steven van Beelen
  */
 class SubscribingEventProcessorModuleDeadLetterQueueTest {
