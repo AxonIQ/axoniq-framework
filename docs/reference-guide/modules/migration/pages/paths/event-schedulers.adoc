@@ -4,8 +4,8 @@
 :page-aliases: deadlines:event-schedulers.adoc
 
 Axon Framework 5 has no built-in event scheduling.
-Scheduling a message yourself is straightforward: pick the scheduling library you like and have it dispatch the command or event through the `CommandGateway` or `EventGateway` at the time you want.
-The xref:message-scheduling-guide:ROOT:index.adoc[Message Scheduling guide] describes how we see message scheduling going forward.
+To schedule a message yourself, pick the scheduling library you like and let it dispatch the command or event through the `CommandGateway` or `EventGateway` at the time you want.
+The xref:message-scheduling-guide:ROOT:index.adoc[Message Scheduling guide] shows how to do that.
 
 Your Axon Framework 4 application has probably scheduled events that haven't fired yet, and your sagas may still hold the tokens to cancel them.
 To keep those events firing and cancellable, `axoniq-legacy` ports the Axon Framework 4 `EventScheduler` together with all its implementations: the `SimpleEventScheduler` and the Quartz, JobRunr, db-scheduler and Axon Server event schedulers.
@@ -147,8 +147,11 @@ An overdue event can then fire before the event scheduler bean exists, and in ra
 ====
 
 Without Spring Boot, create your `Scheduler` with the event task yourself.
-Use `DbSchedulerEventScheduler.binaryTask` if your Axon Framework 4 event scheduler used the default binary task data, or `humanReadableTask` if it was built with `useBinaryPojo(false)`, in which case you build the new event scheduler with `useBinaryPojo(false)` too.
-The task needs the event scheduler, but the event scheduler needs the `Scheduler`, so the task gets a `DbSchedulerEventSchedulerSupplier` that you hand the event scheduler to once the configuration has built it:
+Use `DbSchedulerEventScheduler.binaryTask` if your Axon Framework 4 event scheduler used the default binary task data.
+If it was built with `useBinaryPojo(false)`, use `humanReadableTask` and build the new event scheduler with `useBinaryPojo(false)` too.
+
+The task needs the event scheduler, but the event scheduler needs the `Scheduler`.
+To solve that, give the task a `DbSchedulerEventSchedulerSupplier`, and set the event scheduler on it once the configuration has built it:
 
 [source,java]
 ----
