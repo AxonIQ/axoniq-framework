@@ -13,6 +13,7 @@ import io.axoniq.license.entitlement.EntitlementMessageType;
 import org.axonframework.common.annotation.Internal;
 import org.axonframework.common.infra.ComponentDescriptor;
 import org.axonframework.common.tx.TransactionalExecutor;
+import org.axonframework.conversion.Converter;
 import org.axonframework.eventsourcing.eventstore.AppendCondition;
 import org.axonframework.eventsourcing.eventstore.AppendEventsTransactionRejectedException;
 import org.axonframework.eventsourcing.eventstore.ConsistencyMarker;
@@ -718,6 +719,11 @@ public final class PostgresqlEventStorageEngine implements EventStorageEngine, S
      *
      * @throws IllegalArgumentException if the position of the snapshot is not supported
      */
+    @Override
+    public Converter converter() {
+        return snapshotStore.converter();
+    }
+
     @Override
     public CompletableFuture<Void> store(QualifiedName qualifiedName, Object identifier, Snapshot snapshot,
                                          @Nullable ProcessingContext context) {

@@ -25,6 +25,7 @@ import io.grpc.StatusRuntimeException;
 import org.axonframework.common.ExceptionUtils;
 import org.axonframework.common.FutureUtils;
 import org.axonframework.common.infra.ComponentDescriptor;
+import org.axonframework.conversion.Converter;
 import org.axonframework.eventsourcing.eventstore.AppendCondition;
 import org.axonframework.eventsourcing.eventstore.AppendEventsTransactionRejectedException;
 import org.axonframework.eventsourcing.eventstore.ConsistencyMarker;
@@ -332,6 +333,11 @@ public class AxonServerEventStorageEngine implements EventStorageEngine, Snapsho
 
     private DcbEventChannel eventChannel() {
         return connection.dcbEventChannel();
+    }
+
+    @Override
+    public Converter converter() {
+        return snapshotStore.converter();
     }
 
     @Override
