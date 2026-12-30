@@ -330,6 +330,11 @@ For example, if `assigningHandlers` matches beans `orderProjection` and `orderNo
 include::example$deadletterqueue/index/definitionbean/ProcessorConfig.java[tag=event-processor-definition,indent=0]
 ----
 
+The `DeadLetterQueueConfiguration` registered here replaces the one Spring Boot prepared for the processor, including its JPA, JDBC or MongoDB factory.
+Pass the auto-configured `SequencedDeadLetterQueueFactory` bean to `factory(...)`, as the example does.
+Without a factory, the queue is kept in memory and its dead letters are lost when the application restarts.
+This is especially harmful with xref:connector:persistent-streams.adoc#_persistent_streams_and_the_dead_letter_queue[persistent streams]: Axon Server has already acknowledged the failed event, so it never redelivers it.
+
 Properties-based DLQ configuration (`axon.eventhandling.processors.<name>.dlq.enabled=true`) is applied _before_ the `EventProcessorDefinition` customization.
 The `EventProcessorDefinition` always takes precedence: registering a `DeadLetterQueueConfiguration` extension with `.enabled()` or `.disabled()` explicitly overrides the property in either direction.
 
@@ -496,6 +501,8 @@ Spring Boot::
 ----
 include::example$deadletterqueue/index/custompolicybean/ProcessorConfig.java[tag=event-processor-definition-policy,indent=0]
 ----
+
+The bean passes the auto-configured `SequencedDeadLetterQueueFactory` to `factory(...)` for the same reason as in <<Configuring DLQ with an `EventProcessorDefinition` bean>>: without it, the queue falls back to memory.
 --
 ====
 
