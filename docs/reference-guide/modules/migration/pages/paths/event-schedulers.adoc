@@ -139,6 +139,13 @@ With `axoniq-legacy`, Spring Boot registers the task as the `eventDataTask` bean
 If your `EventScheduler` is a different one, say the Axon Server event scheduler because you moved the event store, db-scheduler keeps retrying the events every five minutes without firing them until you define a `DbSchedulerEventScheduler` bean.
 Keep that bean until the events have fired.
 
+[IMPORTANT]
+====
+With db-scheduler's Spring Boot starter, set `db-scheduler.delay-startup-until-context-ready=true`.
+By default, the starter starts db-scheduler while Spring is still creating beans.
+An overdue event can then fire before the event scheduler bean exists, and in rare cases this deadlocks the startup of your application.
+====
+
 Without Spring Boot, create your `Scheduler` with the event task yourself.
 Use `DbSchedulerEventScheduler.binaryTask` if your Axon Framework 4 event scheduler used the default binary task data, or `humanReadableTask` if it was built with `useBinaryPojo(false)`, in which case you build the new event scheduler with `useBinaryPojo(false)` too.
 The task needs the event scheduler, but the event scheduler needs the `Scheduler`, so the task gets a `DbSchedulerEventSchedulerSupplier` that you hand the event scheduler to once the configuration has built it:
