@@ -8,6 +8,7 @@
 
 package io.axoniq.framework.messaging.multitenancy.util;
 
+import org.axonframework.conversion.Converter;
 import org.axonframework.eventsourcing.eventstore.EventStorageEngine;
 import org.axonframework.eventsourcing.eventstore.SnapshotEventMessage;
 import org.axonframework.eventsourcing.eventstore.SourcingCondition;
@@ -76,6 +77,12 @@ public class RecordingSnapshotResolvingEventStorageEngine extends RecordingEvent
             }
         }
         return sourced;
+    }
+
+    @Override
+    @Nullable
+    public Converter converter() {
+        return snapshots.converter();
     }
 
     @Override

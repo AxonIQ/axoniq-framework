@@ -407,6 +407,11 @@ class SnapshotTransformingEventStoreTest {
         }
 
         @Override
+        public Converter converter() {
+            return delegate.converter();
+        }
+
+        @Override
         public CompletableFuture<Void> store(QualifiedName qualifiedName, Object identifier, Snapshot snapshot,
                                              @Nullable ProcessingContext context) {
             return delegate.store(qualifiedName, identifier, snapshot, context);
