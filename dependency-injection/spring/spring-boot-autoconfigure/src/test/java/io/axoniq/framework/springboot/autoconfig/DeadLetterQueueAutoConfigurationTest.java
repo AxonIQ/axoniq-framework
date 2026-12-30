@@ -41,11 +41,12 @@ import static org.mockito.Mockito.*;
  */
 class DeadLetterQueueAutoConfigurationTest {
 
+    private SequencedDeadLetterQueueFactory factory;
     private ApplicationContextRunner testContext;
 
     @BeforeEach
     void setUp() {
-        SequencedDeadLetterQueueFactory factory = (name, config) -> InMemorySequencedDeadLetterQueue.defaultQueue();
+        factory = (name, config) -> InMemorySequencedDeadLetterQueue.defaultQueue();
         testContext = new ApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(DeadLetterQueueAutoConfiguration.class))
                 .withBean(SequencedDeadLetterQueueFactory.class, () -> factory);
@@ -72,6 +73,7 @@ class DeadLetterQueueAutoConfigurationTest {
                                    result.extension(DeadLetterQueueConfiguration.class);
                            assertThat(extension).isNotNull();
                            assertThat(extension.isEnabled()).isTrue();
+                           assertThat(extension.factory()).isSameAs(factory);
                        });
         }
 
@@ -114,6 +116,7 @@ class DeadLetterQueueAutoConfigurationTest {
                                    result.extension(DeadLetterQueueConfiguration.class);
                            assertThat(extension).isNotNull();
                            assertThat(extension.isEnabled()).isTrue();
+                           assertThat(extension.factory()).isSameAs(factory);
                        });
         }
 
