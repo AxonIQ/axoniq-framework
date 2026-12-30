@@ -8,6 +8,7 @@
 package io.axoniq.framework.workflow.configuration;
 
 import io.axoniq.framework.workflow.dsl.api.EventNameCustomizer;
+import io.axoniq.framework.workflow.index.eventsourced.EventSourcedWorkflowIndex;
 import io.axoniq.framework.workflow.runtime.execution.DefaultEventNameCustomizer;
 import io.axoniq.framework.workflow.runtime.execution.DefaultExecuteStepActionResolver;
 import io.axoniq.framework.workflow.runtime.execution.DefaultWorkflowScheduler;
@@ -17,6 +18,7 @@ import io.axoniq.framework.workflow.runtime.execution.EventSourcedWorkflowState;
 import io.axoniq.framework.workflow.runtime.execution.EventSourcedWorkflowStore;
 import io.axoniq.framework.workflow.runtime.execution.ExecuteStepActionResolver;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowEventTagResolver;
+import io.axoniq.framework.workflow.runtime.execution.WorkflowIndex;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowScheduler;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowStore;
 import io.axoniq.framework.workflow.runtime.execution.payload.PayloadReducerRegistry;
@@ -141,6 +143,7 @@ public class WorkflowConfigurationDefaults implements ConfigurationEnhancer {
         registerWaitAssociationsModule(componentRegistry);
         registerWorkflowEngineExecutor(componentRegistry);
         registerWorkflowStore(componentRegistry);
+        registerWorkflowIndex(componentRegistry);
     }
 
     private void registerPayloadReducerRegistry(ComponentRegistry componentRegistry) {
@@ -290,6 +293,12 @@ public class WorkflowConfigurationDefaults implements ConfigurationEnhancer {
                                                          waitAssociationsRepository,
                                                          workflowStateRepository);
                 });
+    }
+
+    private void registerWorkflowIndex(ComponentRegistry componentRegistry) {
+        componentRegistry.registerIfNotPresent(
+                WorkflowIndex.class, cfg -> new EventSourcedWorkflowIndex(cfg.getComponent(WorkflowStore.class))
+        );
     }
 
     @Override

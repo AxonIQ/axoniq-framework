@@ -9,6 +9,7 @@ package io.axoniq.framework.workflow.runtime.execution;
 
 import io.axoniq.framework.workflow.dsl.api.WorkflowState;
 import io.axoniq.framework.workflow.dsl.api.WorkflowStatus;
+import io.axoniq.framework.workflow.index.eventsourced.EventSourcedWorkflowIndex;
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowExecution;
 import io.axoniq.framework.workflow.runtime.execution.WorkflowConfigurationRegistry.PredicatedWorkflowConfiguration;
 import org.axonframework.common.TypeReference;
@@ -90,6 +91,9 @@ class WorkflowEngineSegmentCheckpointTest {
                 new InMemoryWorkflowExecutionRepository(),
                 mock(WorkflowCancellationService.class),
                 mock(WorkflowStore.class),
+                new EventSourcedWorkflowIndex(mock(WorkflowStore.class)),
+                true,
+                "orders",
                 mock(UnitOfWorkFactory.class)
         );
         checkpointingSupport = new WorkflowEngineCheckpointingSupport(workflowEngine, 0L);

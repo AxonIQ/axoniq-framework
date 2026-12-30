@@ -158,6 +158,26 @@ class SimpleWorkflowManagerTest {
     }
 
     @Test
+    void reportsNoStepCancellationWhenNoMatchingLiveInstanceRecordsOne() {
+        // given: 2 live workflows that both refuse to cancel the step
+        var executions = new InMemoryWorkflowExecutionRepository();
+        executions.save("order-42", () -> execution("order-42", "PaymentWorkflow"));
+        executions.save("order-43", () -> execution("order-43", "PaymentWorkflow"));
+        var cancellations = new WorkflowCancellationService();
+        cancellations.register("order-42", cancellation(false, 0));
+        cancellations.register("order-43", cancellation(false, 0));
+        var manager = manager(history(), executions, cancellations);
+
+        // when
+        var instances = manager.findMany(WorkflowStateQuery.byWorkflowDefinitionId(
+                VersionedType.of("PaymentWorkflow", "1.0")
+        ));
+
+        // then
+        assertThat(instances.requestStepCancellation("reserve-funds", null).join()).isFalse();
+    }
+
+    @Test
     void cancelsEveryMatchingLiveInstanceWhileTheStoreCannotBeRead() {
         // given: 2 workflows in memory, and a store that cannot be read
         var executions = new InMemoryWorkflowExecutionRepository();
