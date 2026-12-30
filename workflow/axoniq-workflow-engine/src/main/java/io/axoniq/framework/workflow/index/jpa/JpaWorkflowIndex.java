@@ -63,6 +63,8 @@ public class JpaWorkflowIndex implements WorkflowIndex {
     private static final String MODULE_PARAM = "workflowModule";
     private static final String WORKFLOW_ID_PARAM = "workflowId";
     private static final String STEP_NAME_PARAM = "stepName";
+    // Each query of a store checks every entity added before it, so a large store flushes and detaches them in batches.
+    private static final int BATCH_SIZE = 50;
 
     private final TransactionalExecutorProvider<EntityManager> transactionalExecutorProvider;
     private final Converter converter;
@@ -132,9 +134,11 @@ public class JpaWorkflowIndex implements WorkflowIndex {
             List<Object> added = new ArrayList<>();
             for (WorkflowIndexChange change : changes) {
                 doStore(entityManager, module, change, added);
+                if (added.size() >= BATCH_SIZE) {
+                    flushAndDetach(entityManager, added);
+                }
             }
-            entityManager.flush();
-            added.forEach(entityManager::detach);
+            flushAndDetach(entityManager, added);
         });
     }
 
@@ -210,8 +214,7 @@ public class JpaWorkflowIndex implements WorkflowIndex {
             if (!isInitialized(entityManager, module)) {
                 add(entityManager, added, new WorkflowIndexEntry(WorkflowIndexUtils.CONFIG_MODULE, module, 0, null));
             }
-            entityManager.flush();
-            added.forEach(entityManager::detach);
+            flushAndDetach(entityManager, added);
         });
     }
 
@@ -234,6 +237,12 @@ public class JpaWorkflowIndex implements WorkflowIndex {
     private static void add(EntityManager entityManager, List<Object> added, Object entry) {
         entityManager.persist(entry);
         added.add(entry);
+    }
+
+    private static void flushAndDetach(EntityManager entityManager, List<Object> added) {
+        entityManager.flush();
+        added.forEach(entityManager::detach);
+        added.clear();
     }
 
     private static void addRunning(String workflowId,

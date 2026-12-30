@@ -284,9 +284,9 @@ public class WorkflowEngine implements
         if (workflowPublishedEvent) {
             workflowIds.add(MetadataUtils.getWorkflowId(event.metadata()));
         }
-        if (!narrowed || !waitIndex.isLoaded(segment) || !isSegmentCaughtUp(segment)) {
-            // Until the segment has loaded its open waits, and while it works through its startup backlog, the index
-            // may miss a wait, so every workflow the segment owns gets the event.
+        if (!narrowed || !waitIndex.isLoaded(segment)) {
+            // Until the segment has loaded its open waits, the index may miss a wait, so every workflow the segment
+            // owns gets the event. From then on, a workflow awaits an event only after the index knows its wait.
             workflowExecutionRepository.findAll(ownedBy(segment))
                                        .forEach(execution -> workflowIds.add(execution.workflowId()));
         }
