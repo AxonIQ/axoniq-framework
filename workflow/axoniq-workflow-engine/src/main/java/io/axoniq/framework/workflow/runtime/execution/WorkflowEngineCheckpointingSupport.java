@@ -15,6 +15,8 @@ import org.axonframework.common.annotation.Internal;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.TrackingToken;
+import org.axonframework.messaging.eventhandling.processing.streaming.token.TrackingTokenUtils;
+import org.axonframework.messaging.eventhandling.processing.streaming.token.WrappedToken;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Map;
@@ -57,6 +59,7 @@ public class WorkflowEngineCheckpointingSupport implements Checkpointing {
     private final Map<Integer, CheckpointTrigger> segmentIdToTrigger = new ConcurrentHashMap<>();
     private final long checkpointIntervalNanos;
     private final Map<Integer, Long> lastForwardNanos = new ConcurrentHashMap<>();
+    private final Map<Integer, TrackingToken> lastHandled = new ConcurrentHashMap<>();
 
     /**
      * Creates checkpointing support for a {@link WorkflowEngine} that forwards at most one checkpoint request per
@@ -88,6 +91,9 @@ public class WorkflowEngineCheckpointingSupport implements Checkpointing {
                                  @Nullable TrackingToken from,
                                  CheckpointTrigger trigger) {
         segmentIdToTrigger.put(segment.getSegmentId(), trigger);
+        if (from != null) {
+            lastHandled.put(segment.getSegmentId(), from);
+        }
     }
 
     @Override
@@ -138,15 +144,18 @@ public class WorkflowEngineCheckpointingSupport implements Checkpointing {
     @Override
     public CompletableFuture<TrackingToken> onSegmentReleased(Segment segment,
                                                               TrackingToken requested) {
+        // The requested position also covers the events of a batch that failed before the engine handled them.
+        var handled = lastHandled.get(segment.getSegmentId());
         var released = checkpointLatchCoordinator.holdsCheckpoint(segment)
                 ? CompletableFuture.<TrackingToken>failedFuture(new IllegalStateException(
                         "Segment " + segment.getSegmentId() + " holds workflow work that is not durable yet"))
-                : onCheckpointAdvanced(segment, requested);
+                : onCheckpointAdvanced(segment, requested).thenApply(safe -> handled);
         return released
                 // Only this segment's trigger dies with its claim; the segments still held keep checkpointing.
                 .whenComplete((ignored, cause) -> {
                     segmentIdToTrigger.remove(segment.getSegmentId());
                     lastForwardNanos.remove(segment.getSegmentId());
+                    lastHandled.remove(segment.getSegmentId());
                 });
     }
 
@@ -179,6 +188,13 @@ public class WorkflowEngineCheckpointingSupport implements Checkpointing {
      * @param token   the token to request, ignored when {@code null}
      */
     void requestCheckpoint(@Nullable Segment segment, @Nullable TrackingToken token) {
+        if (segment != null && token != null) {
+            // A finished workflow requests the position it started at, which must not move this one back.
+            lastHandled.merge(segment.getSegmentId(), token,
+                              (handled, next) -> TrackingTokenUtils.coversWhenUnwrapped(handled, next)
+                                      ? handled
+                                      : WrappedToken.advance(handled, next));
+        }
         if (segment == null || token == null || checkpointLatchCoordinator.holdsCheckpoint(segment)) {
             return;
         }

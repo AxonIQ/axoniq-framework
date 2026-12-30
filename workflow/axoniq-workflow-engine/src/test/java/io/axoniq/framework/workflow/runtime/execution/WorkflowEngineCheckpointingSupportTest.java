@@ -10,6 +10,7 @@ package io.axoniq.framework.workflow.runtime.execution;
 import org.axonframework.common.AxonConfigurationException;
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.GlobalSequenceTrackingToken;
+import org.axonframework.messaging.eventhandling.processing.streaming.token.MergedTrackingToken;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.TrackingToken;
 import org.junit.jupiter.api.*;
 
@@ -98,6 +99,101 @@ class WorkflowEngineCheckpointingSupportTest {
             // then
             assertThat(released).isCompletedExceptionally();
             assertThat(coordinator.scheduledBarriers).isZero();
+        }
+    }
+
+    @Nested
+    class WhenTheSegmentIsReleased {
+
+        private final WorkflowEngineCheckpointingSupport support =
+                new WorkflowEngineCheckpointingSupport(new InlineCheckpointLatchCoordinator(), 0L);
+        private final List<TrackingToken> requests = new ArrayList<>();
+
+        @Test
+        void reportsTheLastHandledPositionWhenTheProcessorConsumedEventsPastIt() {
+            // given
+            support.onSegmentClaimed(Segment.ROOT_SEGMENT, new GlobalSequenceTrackingToken(10), requests::add);
+            support.requestCheckpoint(Segment.ROOT_SEGMENT, new GlobalSequenceTrackingToken(11));
+
+            // when: the batch of the event at position 12 failed before the engine handled it
+            var released = support.onSegmentReleased(Segment.ROOT_SEGMENT, new GlobalSequenceTrackingToken(12));
+
+            // then
+            assertThat(released).isCompletedWithValue(new GlobalSequenceTrackingToken(11));
+        }
+
+        @Test
+        void reportsTheClaimedPositionWhenNoEventWasHandled() {
+            // given
+            support.onSegmentClaimed(Segment.ROOT_SEGMENT, new GlobalSequenceTrackingToken(10), requests::add);
+
+            // when
+            var released = support.onSegmentReleased(Segment.ROOT_SEGMENT, new GlobalSequenceTrackingToken(12));
+
+            // then
+            assertThat(released).isCompletedWithValue(new GlobalSequenceTrackingToken(10));
+        }
+
+        @Test
+        void reportsNoPositionWhenNoEventWasHandledSinceAClaimAtTheStartOfTheStream() {
+            // given
+            support.onSegmentClaimed(Segment.ROOT_SEGMENT, null, requests::add);
+
+            // when
+            var released = support.onSegmentReleased(Segment.ROOT_SEGMENT, new GlobalSequenceTrackingToken(12));
+
+            // then
+            assertThat(released).isCompletedWithValue(null);
+        }
+
+        @Test
+        void keepsTheLastHandledPositionWhenAFinishedWorkflowRequestsAnEarlierOne() {
+            // given
+            support.onSegmentClaimed(Segment.ROOT_SEGMENT, new GlobalSequenceTrackingToken(10), requests::add);
+            support.requestCheckpoint(Segment.ROOT_SEGMENT, new GlobalSequenceTrackingToken(12));
+            support.requestCheckpoint(Segment.ROOT_SEGMENT, new GlobalSequenceTrackingToken(11));
+
+            // when
+            var released = support.onSegmentReleased(Segment.ROOT_SEGMENT, new GlobalSequenceTrackingToken(13));
+
+            // then
+            assertThat(released).isCompletedWithValue(new GlobalSequenceTrackingToken(12));
+        }
+
+        @Test
+        void reportsAMergedPositionForASegmentClaimedAtAMergedToken() {
+            // given: the upper half of the merged segment is ahead of the lower half
+            var claimedFrom = new MergedTrackingToken(new GlobalSequenceTrackingToken(5),
+                                                      new GlobalSequenceTrackingToken(10));
+            support.onSegmentClaimed(Segment.ROOT_SEGMENT, claimedFrom, requests::add);
+            support.requestCheckpoint(Segment.ROOT_SEGMENT, new GlobalSequenceTrackingToken(6));
+            // a workflow restored at the claim finishes, and requests the position it started at
+            support.requestCheckpoint(Segment.ROOT_SEGMENT, claimedFrom);
+
+            // when
+            var released = support.onSegmentReleased(
+                    Segment.ROOT_SEGMENT, claimedFrom.advancedTo(new GlobalSequenceTrackingToken(7))
+            );
+
+            // then
+            assertThat(released).isCompletedWithValue(new MergedTrackingToken(
+                    new GlobalSequenceTrackingToken(6), new GlobalSequenceTrackingToken(10)
+            ));
+        }
+
+        @Test
+        void forgetsTheHandledPositionOfAReleasedSegment() {
+            // given
+            support.onSegmentClaimed(Segment.ROOT_SEGMENT, new GlobalSequenceTrackingToken(10), requests::add);
+            support.requestCheckpoint(Segment.ROOT_SEGMENT, new GlobalSequenceTrackingToken(11));
+            support.onSegmentReleased(Segment.ROOT_SEGMENT, new GlobalSequenceTrackingToken(11));
+
+            // when
+            support.onSegmentClaimed(Segment.ROOT_SEGMENT, null, requests::add);
+            var released = support.onSegmentReleased(Segment.ROOT_SEGMENT, new GlobalSequenceTrackingToken(12));
+
+            // then
+            assertThat(released).isCompletedWithValue(null);
         }
     }
 
