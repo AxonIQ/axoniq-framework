@@ -12,7 +12,10 @@ import io.axoniq.framework.axonserver.connector.configuration.AxonServerConfigur
 import org.axonframework.common.FutureUtils;
 import org.axonframework.common.configuration.AxonConfiguration;
 import org.axonframework.config.SagaConfigurer;
+import org.axonframework.messaging.core.ClassBasedMessageTypeResolver;
 import org.axonframework.messaging.core.MessageType;
+import org.axonframework.messaging.core.MessageTypeResolver;
+import org.axonframework.messaging.core.NamespaceMessageTypeResolver;
 import org.axonframework.messaging.core.annotation.UnsupportedHandlerException;
 import org.axonframework.messaging.core.configuration.MessagingConfigurer;
 import org.axonframework.messaging.eventhandling.EventMessage;
@@ -26,6 +29,7 @@ import org.junit.jupiter.api.*;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -138,6 +142,41 @@ class SealedSagaEventHandlerTest {
     }
 
     @Nested
+    class NamesOfTheConfiguredMessageTypeResolver {
+
+        @Test
+        void everySubtypeReachesTheSagaUnderItsResolvedName() {
+            // given
+            MessageTypeResolver custom =
+                    payloadType -> Optional.of(new MessageType("custom", payloadType.getSimpleName(), "1.0.0"));
+            configuration = configurer(AccountSaga.class, custom).start();
+            EventConverter converter = configuration.getComponent(EventConverter.class);
+
+            // when
+            publish(serialized(new AccountOpened("account-6"), custom, converter));
+            publish(serialized(new MoneyDeposited("account-6"), custom, converter));
+
+            // then
+            assertThat(AccountSaga.HANDLED).containsExactly(new AccountOpened("account-6"),
+                                                            new MoneyDeposited("account-6"));
+        }
+
+        @Test
+        void aSubtypeTheResolverDoesNotKnowReachesTheSagaUnderItsClassName() {
+            // given
+            MessageTypeResolver unknowing = NamespaceMessageTypeResolver.namespace("custom").noFallback();
+            configuration = configurer(AccountSaga.class, unknowing).start();
+            EventConverter converter = configuration.getComponent(EventConverter.class);
+
+            // when
+            publish(serialized(new AccountOpened("account-7"), new ClassBasedMessageTypeResolver(), converter));
+
+            // then
+            assertThat(AccountSaga.HANDLED).containsExactly(new AccountOpened("account-7"));
+        }
+    }
+
+    @Nested
     class FamilyWithANonSealedBranch {
 
         @Test
@@ -168,8 +207,18 @@ class SealedSagaEventHandlerTest {
                 ));
     }
 
+    private MessagingConfigurer configurer(Class<?> sagaType, MessageTypeResolver messageTypeResolver) {
+        return configurer(sagaType).componentRegistry(
+                cr -> cr.registerComponent(MessageTypeResolver.class, c -> messageTypeResolver)
+        );
+    }
+
     private static EventMessage serialized(AccountEvent event, EventConverter converter) {
-        return new GenericEventMessage(new MessageType(event.getClass()), converter.convert(event, byte[].class));
+        return serialized(event, new ClassBasedMessageTypeResolver(), converter);
+    }
+
+    private static EventMessage serialized(AccountEvent event, MessageTypeResolver resolver, EventConverter converter) {
+        return new GenericEventMessage(resolver.resolveOrThrow(event), converter.convert(event, byte[].class));
     }
 
     private void publish(EventMessage event) {
