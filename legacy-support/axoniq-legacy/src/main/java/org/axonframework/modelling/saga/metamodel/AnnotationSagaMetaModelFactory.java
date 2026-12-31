@@ -129,7 +129,7 @@ public class AnnotationSagaMetaModelFactory implements SagaMetaModelFactory {
         return new InspectedSagaModel<>(
                 handlerInspector.getHandlers(sagaType).stream()
                                 .<MessageHandlingMember<? super T>>flatMap(handler -> SealedPayloadSplitter.split(
-                                        handler, MESSAGE_TYPE_RESOLVER,
+                                        handler, messageTypeResolver,
                                         HandlerAttributes.EVENT_NAME, HandlerAttributes.EVENT_LOCAL_NAME
                                 ).stream())
                                 .toList()
