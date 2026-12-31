@@ -113,6 +113,16 @@ public interface WorkflowExecution extends DescribableComponent {
      */
     boolean hasTasks();
 
+    /**
+     * Indicates whether this workflow execution has remaining capacity in its task queue, or whether it has reached
+     * its soft limit. Note that one can still add tasks to this workflow execution.
+     *
+     * @return {@code true} if the workflow execution has remaining capacity, or {@code false} if the soft limit has
+     * been reached
+     */
+    default boolean hasRemainingCapacity() {
+        return true;
+    }
 
     /**
      * Adds a {@code latch} task to this {@code WorkflowExecution} representing a point in time when a checkpoint can be

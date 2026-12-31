@@ -10,6 +10,7 @@ package io.axoniq.framework.springboot.workflow;
 import io.axoniq.framework.springboot.WorkflowProperties;
 import io.axoniq.framework.springboot.autoconfig.WorkflowAutoConfiguration;
 import io.axoniq.framework.workflow.configuration.WorkflowConfigurationDefaults;
+import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowConfiguration;
 import org.axonframework.eventsourcing.snapshot.api.SnapshotPolicy;
 import org.junit.jupiter.api.*;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
@@ -91,6 +92,21 @@ class WorkflowPropertiesTest {
     }
 
     @Test
+    void taskQueueCapacityBindsFromTheApplicationProperties() {
+        contextRunner.withPropertyValues("axon.workflow.task-queue-capacity=50")
+                     .run(context -> assertThat(
+                             context.getBean(WorkflowProperties.class).getTaskQueueCapacity()
+                     ).isEqualTo(50));
+    }
+
+    @Test
+    void taskQueueCapacityDefaultsToTheDefaultOfTheWorkflowModule() {
+        contextRunner.run(context -> assertThat(
+                context.getBean(WorkflowProperties.class).getTaskQueueCapacity()
+        ).isEqualTo(WorkflowConfiguration.DEFAULT_TASK_QUEUE_CAPACITY));
+    }
+
+    @Test
     void everyPropertyDefaultsToTheSameValueAsEventProcessorPropertiesProcessorSettings() {
         contextRunner.run(context -> {
             var properties = context.getBean(WorkflowProperties.class);
@@ -155,6 +171,18 @@ class WorkflowPropertiesTest {
                                            .hasBean(WorkflowConfigurationDefaults.WORKFLOW_STATE_SNAPSHOT_POLICY)
                                            .hasBean(WorkflowConfigurationDefaults.WAIT_ASSOCIATIONS_SNAPSHOT_POLICY));
         }
+    }
+
+    @Test
+    void theWorkflowIndexReadsTheEventStoreUnlessThePropertyNamesAnotherStore() {
+        contextRunner.run(context -> assertThat(context.getBean(WorkflowProperties.class).getIndex().getStore())
+                .isEqualTo(WorkflowProperties.IndexStore.EVENT_STORE));
+        contextRunner.withPropertyValues("axon.workflow.index.store=event-store")
+                     .run(context -> assertThat(context.getBean(WorkflowProperties.class).getIndex().getStore())
+                             .isEqualTo(WorkflowProperties.IndexStore.EVENT_STORE));
+        contextRunner.withPropertyValues("axon.workflow.index.store=jdbc")
+                     .run(context -> assertThat(context.getBean(WorkflowProperties.class).getIndex().getStore())
+                             .isEqualTo(WorkflowProperties.IndexStore.JDBC));
     }
 
     @Configuration

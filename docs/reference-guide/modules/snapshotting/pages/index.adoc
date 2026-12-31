@@ -79,7 +79,7 @@ Useful when combining Axon Server for snapshots with a different event storage b
 * *`PostgresqlEventStorageEngine`* - Stores both events and snapshots in PostgreSQL.
 When no other `SnapshotStore` is configured, it registers itself as the `SnapshotStore` as well, enabling the single round-trip optimisation described above.
 
-Note that the Axon Server and PostgreSQL-backed implementations are part of Axoniq Framework and require a xref:axoniq-platform-reference:ROOT:licensing/index.adoc[license] for production use.
+Note that the Axon Server and PostgreSQL-backed implementations are part of Axoniq Framework. Company use requires a xref:axoniq-platform-reference:ROOT:licensing/index.adoc[commercial license] after a 14-day evaluation.
 
 Each snapshot contains the entity identifier, payload, position, version, timestamp, and optional metadata. By default, only a single snapshot per entity is retained; new snapshots overwrite the previous one. Future versions of the framework may allow storing multiple snapshots per entity, enabling scenarios such as rollbacks or retaining older snapshot versions.
 

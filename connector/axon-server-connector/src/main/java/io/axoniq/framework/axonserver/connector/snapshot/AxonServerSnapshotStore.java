@@ -72,6 +72,11 @@ public class AxonServerSnapshotStore implements SnapshotStore {
     }
 
     @Override
+    public Converter converter() {
+        return converter;
+    }
+
+    @Override
     public CompletableFuture<Void> store(QualifiedName qualifiedName, Object identifier, Snapshot snapshot,
                                          @Nullable ProcessingContext context) {
         Objects.requireNonNull(qualifiedName, "The qualifiedName parameter must not be null.");

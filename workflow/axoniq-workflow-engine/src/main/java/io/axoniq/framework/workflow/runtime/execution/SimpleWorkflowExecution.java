@@ -38,9 +38,9 @@ import org.slf4j.LoggerFactory;
 
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -72,7 +72,8 @@ public final class SimpleWorkflowExecution
     private final WorkflowExecutionOperationsDelegation contextDelegate;
     // Why one of this execution's own appends stopped it. Set by the store callback before the body sees the failure.
     private final AtomicReference<StopReason> stopReason = new AtomicReference<>();
-    private final BlockingQueue<Consumer<WorkflowExecution>> taskQueue = new ArrayBlockingQueue<>(1000);
+    private final BlockingQueue<Consumer<WorkflowExecution>> taskQueue = new LinkedBlockingQueue<>();
+    private final int taskQueueCapacity;
     private final EventWaitConditions eventWaitConditions;
     private final RunningSteps runningSteps;
     private final ReachedSteps reachedSteps;
@@ -94,11 +95,7 @@ public final class SimpleWorkflowExecution
 
                         @Override
                         public void appendTask(Consumer<WorkflowExecution> task) {
-                            if (taskQueue.offer(task)) {
-                                return;
-                            }
-                            // whoops, we're overloading this workflow with events. STOP!!!
-                            throw new RuntimeException("Too many tasks to perform workflow instance");
+                            taskQueue.add(task);
                         }
                     },
                     CheckpointWorkStateListener.NO_OP
@@ -148,6 +145,7 @@ public final class SimpleWorkflowExecution
         this.workflowId = Objects.requireNonNull(workflowId, "Workflow id must not be null");
         this.workflowConfiguration = Objects.requireNonNull(workflowConfiguration,
                                                             "Workflow configuration must not be null");
+        this.taskQueueCapacity = workflowConfiguration.taskQueueCapacity();
         this.runningSteps = Objects.requireNonNull(runningSteps, "Running steps must not be null");
         this.eventWaitConditions = Objects.requireNonNull(eventWaitConditions,
                                                           "Event wait conditions must not be null");
@@ -210,6 +208,10 @@ public final class SimpleWorkflowExecution
      */
     @Override
     public CompletableFuture<Void> execute(Consumer<WorkflowExecution> terminationHandler) {
+        if (running) {
+            // One execution drives one body: a start requested while it runs is ignored.
+            return CompletableFuture.completedFuture(null);
+        }
         this.stoppedForRecovery = false;
         this.running = true;
         checkpointingSupport.refreshCheckpointWorkState();
@@ -607,6 +609,12 @@ public final class SimpleWorkflowExecution
     @Override
     public boolean hasTasks() {
         return !this.taskQueue.isEmpty();
+    }
+
+    @Override
+    public boolean hasRemainingCapacity() {
+        // Nothing takes tasks from the queue while the body does not run, so waiting for that would never end.
+        return !isRunning() || taskQueue.size() < taskQueueCapacity;
     }
 
     private boolean isForeignStep(EventMessage eventMessage) {

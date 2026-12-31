@@ -117,7 +117,8 @@ class DeclarativeWorkflowBuilder<C extends WorkflowContext> implements
                         workflowModuleConfiguration.workflowIdProvider,
                         workflowModuleConfiguration.eventNameCustomizer,
                         workflowModuleConfiguration.workflowStatusChangeListeners(),
-                        workflowModuleConfiguration.recoverableExceptionPolicy()
+                        workflowModuleConfiguration.recoverableExceptionPolicy(),
+                        parent.taskQueueCapacity()
                 )
         ));
     }

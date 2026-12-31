@@ -282,7 +282,8 @@ the application has started, at most 30 seconds, and fails afterwards so that it
 `axon.deadline.scope-aware-provider-readiness-timeout` to change the timeout, or register a
 `ScopeAwareProviderSettings` component without Spring. To avoid the wait, start the scheduler after the application:
 with db-scheduler's Spring Boot starter by setting `db-scheduler.delay-startup-until-context-ready=true`, and without
-Spring by starting it after `configuration.start()`.
+Spring by starting it after `configuration.start()`. We recommend always setting the db-scheduler property, as an
+overdue deadline can otherwise deadlock the startup of a Spring Boot application in rare cases.
 
 == Mapping Axon Framework 4 saga concepts to Axon Framework 5
 
@@ -338,7 +339,7 @@ single method that reads top to bottom, using the regular event store for event-
 
 [NOTE]
 ====
-Workflows are an Axoniq Framework feature and require an Axoniq license to run in production.
+Workflows are an Axoniq Framework feature. Company use requires a commercial license after a 14-day evaluation.
 ====
 
 Saga concepts map onto Workflow concepts:

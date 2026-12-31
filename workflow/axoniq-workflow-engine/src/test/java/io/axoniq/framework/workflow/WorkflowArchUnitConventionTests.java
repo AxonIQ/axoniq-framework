@@ -7,6 +7,7 @@
  */
 package io.axoniq.framework.workflow;
 
+import com.tngtech.archunit.core.importer.ImportOption.DoNotIncludeTests;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchRule;
@@ -30,7 +31,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
 @AnalyzeClasses(
-        packages = {"io.axoniq.framework.workflow"}
+        packages = {"io.axoniq.framework.workflow"},
+        importOptions = DoNotIncludeTests.class
 )
 public class WorkflowArchUnitConventionTests implements MainArchUnitConventions {
 

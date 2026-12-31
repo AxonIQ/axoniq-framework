@@ -4,7 +4,7 @@
 Multi-tenancy support lets a single application instance serve multiple tenants while keeping each tenant's data separated, both in transit and at rest.
 Each tenant is represented by a dedicated Axon Server context: commands, events, and queries are routed to the context of the tenant they belong to, and every tenant's events are stored in its own event store.
 
-Note that the Multi-Tenancy functionality is part of Axoniq Framework and requires a xref:axoniq-platform-reference:ROOT:licensing/index.adoc[license] for production use.
+Note that the Multi-Tenancy functionality is part of Axoniq Framework. Company use requires a xref:axoniq-platform-reference:ROOT:licensing/index.adoc[commercial license] after a 14-day evaluation.
 
 == Tenant management
 

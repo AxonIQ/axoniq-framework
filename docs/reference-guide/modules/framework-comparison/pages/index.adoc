@@ -8,7 +8,8 @@ It provides the core messaging infrastructure (commands, events, and queries), m
 
 Axoniq Framework builds on top of Axon Framework and adds advanced modules.
 These modules cover scenarios that go beyond the open-source baseline, such as PostgreSQL-optimized event storage, distributed messaging, sequenced dead-letter queue support, data protection, and connectivity to Axon Server.
-Axoniq Framework modules are commercial offerings under the link:https://www.axoniq.io/legal/terms-of-service[Axoniq Terms of Service], and require an active xref:how-to-use[license] for production use.
+Axoniq Framework modules are commercial offerings under the link:https://www.axoniq.io/legal/terms-of-service[Axoniq Terms of Service].
+Company use requires a xref:how-to-use[commercial license] after a 14-day evaluation.
 
 For an overview of the features in Axon Framework and Axoniq Framework, be sure to check the xref:feature_comparison[Feature comparison] table.
 However, you do not have to jump to this table to understand what is in Axon or in Axoniq Framework.
@@ -699,7 +700,7 @@ If you depended strongly on any of the removed features, be sure to reach out.
 | —
 | **✓**
 | **5.5.0**
-| Part of `axoniq-legacy`, used to drain already scheduled events in Axon Framework 4 to allow an easy upgrade to Axon Framework 5. Supports the simple, Quartz, JobRunr, db-scheduler and Axon Server `EventScheduler` implementations. You can still cancel scheduled events, but scheduling new ones is deprecated. See xref:migration:paths/event-schedulers.adoc[Event Scheduler Migration].
+| Part of `axoniq-legacy`. It keeps the stored events of the Axon Framework 4 schedulers firing, so you can upgrade first and replace the scheduler later. Supports the simple, Quartz, JobRunr, db-scheduler and Axon Server `EventScheduler` implementations. You can still cancel scheduled events, but scheduling new ones is deprecated. See xref:migration:paths/event-schedulers.adoc[Event Scheduler Migration].
 
 | Deadline Manager API
 | **X**

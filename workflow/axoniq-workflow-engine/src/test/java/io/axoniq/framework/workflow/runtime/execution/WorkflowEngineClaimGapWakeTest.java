@@ -10,6 +10,7 @@ package io.axoniq.framework.workflow.runtime.execution;
 import io.axoniq.framework.workflow.dsl.api.EventConditions;
 import io.axoniq.framework.workflow.dsl.api.WorkflowContext;
 import io.axoniq.framework.workflow.dsl.api.WorkflowStatus;
+import io.axoniq.framework.workflow.index.eventsourced.EventSourcedWorkflowIndex;
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowConfiguration;
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowContextFactory;
 import io.axoniq.framework.workflow.runtime.api.execution.context.WorkflowExecution;
@@ -135,6 +136,9 @@ class WorkflowEngineClaimGapWakeTest {
                 new InMemoryWorkflowExecutionRepository(),
                 mock(WorkflowCancellationService.class),
                 workflowStore,
+                new EventSourcedWorkflowIndex(workflowStore),
+                true,
+                "orders",
                 restoreUnitOfWorkFactory()
         );
         checkpointingSupport = new WorkflowEngineCheckpointingSupport(workflowEngine, 0L);
@@ -236,19 +240,31 @@ class WorkflowEngineClaimGapWakeTest {
         }
 
         @Test
-        void aClaimBehindTheStartupHeadHandsBacklogEventsToEveryInstanceItOwns() {
-            // given: the open waits loaded on this claim miss the wait of the restored instance
-            when(workflowStore.loadWaitAssociations(any()))
-                    .thenReturn(CompletableFuture.completedFuture(() -> List.of()));
+        void aClaimBehindTheStartupHeadHandsABacklogEventToTheInstanceWaitingForIt() {
+            // given: the open waits loaded on this claim contain the wait of the restored instance
             claimFrom(new GlobalSequenceTrackingToken(0));
             var waitStep = registerWaitFor(WAIT_STEP);
 
             // when: an event from the backlog arrives
             workflowEngine.handle(resumeEvent(), deliveryContext(owner, new GlobalSequenceTrackingToken(1)));
 
-            // then: the segment still works through its backlog, so the event reaches the instance anyway
+            // then
             drainOneTask();
             assertThat(waitStep.isCancelled()).isTrue();
+        }
+
+        @Test
+        void aClaimBehindTheStartupHeadHandsNoBacklogEventToAnInstanceNotWaitingForIt() {
+            // given: the restored instance has no open wait
+            when(workflowStore.loadWaitAssociations(any()))
+                    .thenReturn(CompletableFuture.completedFuture(() -> List.of()));
+            claimFrom(new GlobalSequenceTrackingToken(0));
+
+            // when: an event from the backlog arrives
+            workflowEngine.handle(resumeEvent(), deliveryContext(owner, new GlobalSequenceTrackingToken(1)));
+
+            // then
+            assertThat(restored.hasTasks()).isFalse();
         }
 
         private void claimFrom(TrackingToken claimedFrom) {

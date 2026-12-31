@@ -24,6 +24,7 @@ import org.axonframework.common.configuration.ComponentRegistry;
 import org.axonframework.common.configuration.Configuration;
 import org.axonframework.common.configuration.DecoratingComponent;
 import org.axonframework.common.infra.ComponentDescriptor;
+import org.axonframework.conversion.Converter;
 import org.axonframework.eventsourcing.configuration.EventSourcingConfigurer;
 import org.axonframework.eventsourcing.eventstore.EventStorageEngine;
 import org.axonframework.eventsourcing.eventstore.SnapshotCapableEventStorageEngine;
@@ -145,6 +146,11 @@ class AxonServerConfigurationEnhancerTest {
 
         DecoratingSnapshotStore(SnapshotStore delegate) {
             this.delegate = delegate;
+        }
+
+        @Override
+        public Converter converter() {
+            return delegate.converter();
         }
 
         @Override
