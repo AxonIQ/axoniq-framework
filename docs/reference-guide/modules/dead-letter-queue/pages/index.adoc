@@ -84,11 +84,6 @@ That transaction covers three things atomically:
 * the tracking token update
 * any DLQ enqueue operations for events that failed earlier in the same batch
 
-[IMPORTANT]
-====
-The DLQ cannot protect against database exceptions that break the active transaction, regardless of whether the exception originates in the handler or in the DLQ persistence itself.
-====
-
 The `JpaSequencedDeadLetterQueue`, `JdbcSequencedDeadLetterQueue` and `MongoSequencedDeadLetterQueue` obtain their database connection, entity manager or MongoDB session from the active `ProcessingContext`, so they join the same transaction as the event handler.
 Because all three participate in the same transaction, a failure in any one of them rolls back all the others.
 For the MongoDB queue, see xref:mongo:dead-letter-queue.adoc#_transactions[Transactions] for how the session is bound.
@@ -98,9 +93,41 @@ This has two practical consequences:
 * *Handler failure rolls back the DLQ entry.* When a handler's database write fails with a transaction-breaking exception (for example, a projection write where a value is too large for a column), the entire transaction is rolled back.
 Any DLQ entries added earlier in the same batch are undone along with the handler's work and the tracking token update.
 The processor retries the same batch from its last committed position.
+See <<_events_that_break_the_transaction,Events that break the transaction>> for how the event still ends up in the queue.
 
 * *DLQ persistence failure rolls back the handler's transactional work.* If the DLQ itself fails to persist a dead letter, that also breaks the transaction.
 Any transactional work performed by the handler earlier in the same batch (such as a projection update) is rolled back as well.
+
+[#_events_that_break_the_transaction]
+=== Events that break the transaction
+
+An event can break the transaction every time it is handled.
+PostgreSQL, for example, refuses every statement after a failed one, including the statement that stores the dead letter.
+To keep such an event from stalling its segment, the framework remembers the events of a rolled back batch:
+
+. The event breaks the transaction, and the batch is rolled back.
+. The processor retries the batch.
+When the event succeeds this time, nothing is dead-lettered.
+This covers a lost connection or a deadlock.
+. When the event fails again, the framework remembers its error, and the batch is rolled back once more.
+. On the next retry, the framework dead-letters the event with that error, _without_ invoking the event handler.
+The transaction stays intact, so the dead letter, the other events of the batch, and the tracking token are committed together.
+
+An event handler can also break the transaction without failing itself.
+A JPA projection, for example, often only sends its changes to the database when the transaction commits.
+During a retry, the JPA dead-letter queue therefore flushes the persistence context after each event, so that the error of the database is linked to the right event.
+Batches that were not rolled back are not flushed.
+
+Keep the following in mind:
+
+* The processor waits between retries, so the segment is delayed before the event is dead-lettered.
+A batch with several of these events needs an additional retry for each of them.
+* The events remembered by the framework are kept in memory.
+When another node claims the segment, that node makes the same attempts once more.
+* An error that only occurs during the commit, such as a deferred constraint, cannot be linked to an event.
+Neither can a transaction that is marked as rollback-only while the event handler hides the exception.
+The processor keeps retrying the batch in both cases.
+* A custom `SequencedDeadLetterQueue` that takes part in the transaction of the event handler should implement `validateTransaction`.
 
 [#_capacity_and_overflow]
 == Capacity and overflow

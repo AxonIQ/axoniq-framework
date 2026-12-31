@@ -56,6 +56,29 @@ class TenantRoutingSequencedDeadLetterQueueTest {
     }
 
     @Test
+    void validatesTheTransactionWithTheQueueOfTheTenant() {
+        StubTenantProvider tenantProvider = new StubTenantProvider();
+        tenantProvider.addTenant(TENANT_A);
+        ProcessingContext context = mock(ProcessingContext.class);
+        when(context.getResource(TenantDescriptor.RESOURCE_KEY)).thenReturn(TENANT_A);
+        @SuppressWarnings("unchecked")
+        SequencedDeadLetterQueue<EventMessage> tenantQueue = mock(SequencedDeadLetterQueue.class);
+        RuntimeException refused = new RuntimeException("refused");
+        when(tenantQueue.validateTransaction(context)).thenReturn(CompletableFuture.failedFuture(refused));
+        TenantRoutingSequencedDeadLetterQueueRegistry registry = new TenantRoutingSequencedDeadLetterQueueRegistry();
+        tenantProvider.subscribe(registry);
+        TenantRoutingSequencedDeadLetterQueue testSubject = new TenantRoutingSequencedDeadLetterQueue(
+                "DeadLetterQueue[projection]", mock(Configuration.class),
+                (tenant, processorName, configuration) -> tenantQueue, registry
+        );
+
+        CompletableFuture<Void> result = testSubject.validateTransaction(context);
+
+        assertThat(result).isCompletedExceptionally();
+        verify(tenantQueue).validateTransaction(context);
+    }
+
+    @Test
     void rejectsProcessingWithoutATenantCarryingContext() {
         TenantRoutingSequencedDeadLetterQueue testSubject = new TenantRoutingSequencedDeadLetterQueue(
                 "DeadLetterQueue[projection]", mock(Configuration.class), (tenant, processorName, configuration) -> null,

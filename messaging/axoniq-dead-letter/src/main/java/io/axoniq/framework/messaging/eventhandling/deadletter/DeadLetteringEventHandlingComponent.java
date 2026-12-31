@@ -15,6 +15,7 @@ import io.axoniq.framework.messaging.deadletter.GenericDeadLetter;
 import io.axoniq.framework.messaging.deadletter.SequencedDeadLetterProcessor;
 import io.axoniq.framework.messaging.deadletter.SequencedDeadLetterQueue;
 import io.axoniq.license.entitlement.EntitlementManager;
+import org.axonframework.common.FutureUtils;
 import org.axonframework.messaging.core.Context;
 import org.axonframework.messaging.core.DelayedMessageStream;
 import org.axonframework.messaging.core.Message;
@@ -35,6 +36,7 @@ import java.lang.invoke.MethodHandles;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Spliterator;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -54,6 +56,11 @@ import java.util.stream.StreamSupport;
  * Replayed events already present in the sequence are skipped, and a replayed event that fails is enqueued in position
  * order instead of at the tail. Placing letters in position order touches every later letter of the sequence, so it is
  * strongly recommended to resolve enqueued dead letters, by processing or evicting them, before replaying.
+ * <p>
+ * The event handlers and the queue typically share one transaction. When a failing event handler breaks that
+ * transaction, the dead letter cannot be stored in it, and the whole batch is rolled back. This component therefore
+ * remembers the events of a rolled back batch. An event that fails again is dead-lettered with its error on the attempt
+ * after that, without invoking the delegate, so that the transaction of that attempt stays intact.
  * <p>
  * This component provides operations to {@link #processAny()} {@link DeadLetter dead letters} it has enqueued through
  * the {@link SequencedDeadLetterProcessor} contract. It ensures the same delegate {@link EventHandlingComponent} is
@@ -85,6 +92,7 @@ public class DeadLetteringEventHandlingComponent extends DelegatingEventHandling
     private final EnqueuePolicy<EventMessage> enqueuePolicy;
     private final UnitOfWorkFactory unitOfWorkFactory;
     private final boolean allowReset;
+    private final RolledBackEvents rolledBackEvents = new RolledBackEvents();
 
     /**
      * Instantiate a {@code DeadLetteringEventHandlingComponent} with the given {@code delegate}, {@code queue}, custom
@@ -200,6 +208,10 @@ public class DeadLetteringEventHandlingComponent extends DelegatingEventHandling
 
     /**
      * Handles an event normally through the delegate, with dead-lettering on failure.
+     * <p>
+     * An event marked by {@link RolledBackEvents} is dead-lettered without invoking the delegate. For any other event
+     * of a rolled back batch, the transaction is validated after the delegate handled it. That finds the event whose
+     * failure only shows once its changes are sent to the database.
      *
      * @param event          the event to handle
      * @param context        the processing context
@@ -211,14 +223,40 @@ public class DeadLetteringEventHandlingComponent extends DelegatingEventHandling
                                           ProcessingContext context,
                                           Object sequenceId,
                                           boolean enqueueInOrder) {
+        Optional<RolledBackEvents.Attempt> lastAttempt = rolledBackEvents.register(event, context);
+        Throwable lastError = lastAttempt.map(RolledBackEvents.Attempt::error).orElse(null);
+        if (lastError != null) {
+            return handleError(event, context, sequenceId, lastError, enqueueInOrder)
+                    .onErrorContinue(error -> {
+                        rolledBackEvents.unmark(event, context);
+                        return MessageStream.failed(error);
+                    });
+        }
+
         if (logger.isTraceEnabled()) {
             logger.trace("Event [{}] with sequence id [{}] is not present in the dead-letter queue. "
                                  + "Handle operation is delegated to the wrapped EventHandlingComponent.",
                          event.identifier(), sequenceId);
         }
 
-        return delegate.handle(event, context)
-                       .onErrorContinue(error -> handleError(event, context, sequenceId, error, enqueueInOrder));
+        MessageStream<Message> result = delegate.handle(event, context).cast();
+        if (lastAttempt.isPresent()) {
+            result = validateTransactionAfter(result, context);
+        }
+        return result.onErrorContinue(error -> {
+            Throwable cause = FutureUtils.unwrap(error);
+            rolledBackEvents.failed(event, cause, context);
+            return handleError(event, context, sequenceId, cause, enqueueInOrder);
+        });
+    }
+
+    private MessageStream<Message> validateTransactionAfter(MessageStream<Message> result, ProcessingContext context) {
+        CompletableFuture<MessageStream<Message>> validated =
+                result.ignoreEntries()
+                      .asCompletableFuture()
+                      .thenCompose(ignored -> queue.validateTransaction(context))
+                      .thenApply(ignored -> MessageStream.empty());
+        return DelayedMessageStream.create(validated);
     }
 
     /**
@@ -280,6 +318,7 @@ public class DeadLetteringEventHandlingComponent extends DelegatingEventHandling
 
     @Override
     public MessageStream.Empty<Message> handle(ResetContext resetContext, ProcessingContext context) {
+        rolledBackEvents.clear();
         if (allowReset) {
             CompletableFuture<MessageStream<Message>> resultFuture =
                     queue.clear(context)

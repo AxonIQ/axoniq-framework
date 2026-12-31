@@ -274,6 +274,11 @@ public class CachingSequencedDeadLetterQueue<M extends Message> implements Seque
         return delegate.process(sequenceFilter, processingTask, context);
     }
 
+    @Override
+    public CompletableFuture<Void> validateTransaction(@Nullable ProcessingContext context) {
+        return delegate.validateTransaction(context);
+    }
+
     /**
      * {@inheritDoc}
      * <p>

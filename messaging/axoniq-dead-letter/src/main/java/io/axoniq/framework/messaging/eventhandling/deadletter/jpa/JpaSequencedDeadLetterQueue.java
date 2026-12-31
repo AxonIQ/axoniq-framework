@@ -563,6 +563,22 @@ public class JpaSequencedDeadLetterQueue<M extends EventMessage> implements Sequ
         return GenericDeadLetter.clock.instant().minus(claimDuration);
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>
+     * Flushes the persistence context, and executes a query. PostgreSQL refuses that query when an earlier statement of
+     * the transaction failed.
+     */
+    @Override
+    public CompletableFuture<Void> validateTransaction(@Nullable ProcessingContext context) {
+        return FutureUtils.runFailing(() -> entityManagerExecutor(context).accept(em -> {
+            if (em.isJoinedToTransaction()) {
+                em.flush();
+            }
+        })).thenCompose(ignored -> sequenceSize("", context))
+           .thenApply(FutureUtils::ignoreResult);
+    }
+
     @Override
     public CompletableFuture<Void> clear(@Nullable ProcessingContext context) {
         return FutureUtils.runFailing(() -> entityManagerExecutor(context).accept(

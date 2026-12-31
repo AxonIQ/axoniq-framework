@@ -649,6 +649,16 @@ public class JdbcSequencedDeadLetterQueue<E extends EventMessage> implements Seq
         ));
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>
+     * Executes a query. PostgreSQL refuses that query when an earlier statement of the transaction failed.
+     */
+    @Override
+    public CompletableFuture<Void> validateTransaction(@Nullable ProcessingContext context) {
+        return contains("", context).thenApply(FutureUtils::ignoreResult);
+    }
+
     @Override
     @NonNull
     public CompletableFuture<Void> clear(@Nullable ProcessingContext context) {
