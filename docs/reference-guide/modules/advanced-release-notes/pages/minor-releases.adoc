@@ -6,6 +6,23 @@ Any patch release made for an Axon project is tailored towards resolving bugs. T
 [#release_5_4]
 == Release 5.4
 
+=== Release 5.4.4
+
+==== Bug fixes
+
+- Workflow fails when its node stops or releases its segment while a step starts link:https://github.com/AxonIQ/axoniq-framework/issues/841[#841]
+- New workflow runs twice after a node restart link:https://github.com/AxonIQ/axoniq-framework/issues/900[#900]
+- Describe the 14-day evaluation in the licensing notes (5.4) link:https://github.com/AxonIQ/axoniq-framework/pull/902[#902]
+- [Backport #906] Add the workflow sample of the library home page link:https://github.com/AxonIQ/axoniq-framework/pull/907[#907]
+- [Backport | #900] Ignore a start of a workflow execution that already runslink:https://github.com/AxonIQ/axoniq-framework/pull/908[#908]
+- [Backport | #841] Pause a workflow instead of failing it when a step start is interrupted link:https://github.com/AxonIQ/axoniq-framework/pull/909[#909]
+
+==== Contributors
+
+Thank you to all the contributors who worked on this release:
+
+link:https://github.com/Ayadi-Axoniq[@Ayadi-Axoniq], link:https://github.com/hatzlj[@hatzlj], link:https://github.com/schananas[@schananas], and link:https://github.com/smcvb[@smcvb]
+
 === Release 5.4.3
 
 ==== Enhancements
