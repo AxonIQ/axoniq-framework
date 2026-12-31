@@ -120,6 +120,21 @@ class SealedSagaEventHandlerTest {
             assertThat(AccountSagaWithDepositHandler.HANDLED).containsExactly("sealed AccountOpened",
                                                                               "own MoneyDeposited");
         }
+
+        @Test
+        void anEndSagaHandlerOnTheSealedTypeEndsTheSagaOnASubtype() {
+            // given a saga started by an event with a handler of its own
+            configuration = configurer(AccountSagaEndedByTheSealedType.class).start();
+            AssociationValue association = new AssociationValue("accountId", "account-5");
+            publish(asEventMessage(new AccountOpened("account-5")));
+            assertThat(sagaStore.findSagas(AccountSagaEndedByTheSealedType.class, association)).hasSize(1);
+
+            // when
+            publish(asEventMessage(new MoneyDeposited("account-5")));
+
+            // then
+            assertThat(sagaStore.findSagas(AccountSagaEndedByTheSealedType.class, association)).isEmpty();
+        }
     }
 
     @Nested
@@ -215,6 +230,20 @@ class SealedSagaEventHandlerTest {
         @SagaEventHandler(associationProperty = "accountId")
         public void on(MoneyDeposited event) {
             HANDLED.add("own " + event.getClass().getSimpleName());
+        }
+    }
+
+    @SuppressWarnings({"unused", "deprecation", "removal"})
+    public static class AccountSagaEndedByTheSealedType {
+
+        @StartSaga
+        @SagaEventHandler(associationProperty = "accountId")
+        public void on(AccountOpened event) {
+        }
+
+        @EndSaga
+        @SagaEventHandler(associationProperty = "accountId")
+        public void on(AccountEvent event) {
         }
     }
 
