@@ -8,7 +8,11 @@
 
 package org.axonframework.modelling.saga;
 
+import org.axonframework.messaging.core.MessageTypeResolver;
 import org.axonframework.messaging.core.QualifiedName;
+import org.axonframework.messaging.core.annotation.AnnotationMessageTypeResolver;
+import org.axonframework.messaging.core.annotation.ClasspathHandlerDefinition;
+import org.axonframework.messaging.core.annotation.ClasspathParameterResolverFactory;
 import org.axonframework.messaging.core.annotation.HandlerDefinition;
 import org.axonframework.messaging.core.annotation.ParameterResolverFactory;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
@@ -23,6 +27,7 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import static org.axonframework.common.BuilderUtils.assertNonNull;
+import static org.axonframework.common.ObjectUtils.getOrDefault;
 
 /**
  * Implementation of the SagaManager that uses annotations on the Sagas to describe the lifecycle management. This
@@ -104,8 +109,14 @@ public class AnnotatedSagaManager<T> extends AbstractSagaManager<T> {
     protected EventMessage withHandlerPayload(EventMessage event, ProcessingContext context) {
         return sagaMetaModel.payloadTypeFor(event.type().qualifiedName())
                             .filter(type -> !type.isInstance(event.payload()))
+                            .filter(type -> !hasHandlerForDeserializedPayload(event, context))
                             .map(type -> event.withConvertedPayload(type, context.component(EventConverter.class)))
                             .orElse(event);
+    }
+
+    private boolean hasHandlerForDeserializedPayload(EventMessage event, ProcessingContext context) {
+        return sagaMetaModel.findHandlerMethods(event, context).stream()
+                            .anyMatch(handler -> !handler.payloadType().isAssignableFrom(byte[].class));
     }
 
     @SuppressWarnings("unchecked")
@@ -137,6 +148,7 @@ public class AnnotatedSagaManager<T> extends AbstractSagaManager<T> {
 
         private ParameterResolverFactory parameterResolverFactory;
         private HandlerDefinition handlerDefinition;
+        private MessageTypeResolver messageTypeResolver = new AnnotationMessageTypeResolver();
         private SagaModel<T> sagaModel;
 
         @Override
@@ -186,6 +198,22 @@ public class AnnotatedSagaManager<T> extends AbstractSagaManager<T> {
         }
 
         /**
+         * Sets the {@link MessageTypeResolver} used to resolve the names of the events the given {@code sagaType}
+         * handles. Only used to instantiate a {@link SagaModel} if no SagaModel has been provided directly. Defaults
+         * to an {@link AnnotationMessageTypeResolver}.
+         *
+         * @param messageTypeResolver a {@link MessageTypeResolver} used to resolve the names of the events the given
+         *                            {@code sagaType} handles
+         * @return the current Builder instance, for fluent interfacing
+         * @since 5.5.0
+         */
+        public Builder<T> messageTypeResolver(MessageTypeResolver messageTypeResolver) {
+            assertNonNull(messageTypeResolver, "MessageTypeResolver may not be null");
+            this.messageTypeResolver = messageTypeResolver;
+            return this;
+        }
+
+        /**
          * Sets the {@link SagaModel} of generic type {@code T}, describing the structure of the Saga this
          * {@link AbstractSagaManager} implementation will manage. If this is not provided directly, the
          * {@code sagaType} will be used to instantiate a SagaModel.
@@ -224,17 +252,14 @@ public class AnnotatedSagaManager<T> extends AbstractSagaManager<T> {
             }
         }
 
-        @SuppressWarnings("Duplicates")
         private SagaModel<T> inspectSagaModel() {
-            if (parameterResolverFactory == null && handlerDefinition == null) {
-                return new AnnotationSagaMetaModelFactory().modelOf(sagaType);
-            } else if (parameterResolverFactory != null && handlerDefinition == null) {
-                return new AnnotationSagaMetaModelFactory(parameterResolverFactory).modelOf(sagaType);
-            } else {
-                return new AnnotationSagaMetaModelFactory(
-                        parameterResolverFactory, handlerDefinition
-                ).modelOf(sagaType);
-            }
+            ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
+            return new AnnotationSagaMetaModelFactory(
+                    getOrDefault(parameterResolverFactory,
+                                 () -> ClasspathParameterResolverFactory.forClassLoader(classLoader)),
+                    getOrDefault(handlerDefinition, () -> ClasspathHandlerDefinition.forClassLoader(classLoader)),
+                    messageTypeResolver
+            ).modelOf(sagaType);
         }
     }
 }

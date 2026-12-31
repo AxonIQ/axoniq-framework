@@ -339,7 +339,11 @@ class AnnotatedSagaTest {
                     new QualifiedName(RegularEvent.class),
                     new QualifiedName(UniformAccessEvent.class),
                     new QualifiedName(EventWithoutProperties.class),
-                    new QualifiedName(SagaEndEvent.class)
+                    new QualifiedName(SagaEndEvent.class),
+                    new QualifiedName(RegularEvent.class.getName()),
+                    new QualifiedName(UniformAccessEvent.class.getName()),
+                    new QualifiedName(EventWithoutProperties.class.getName()),
+                    new QualifiedName(SagaEndEvent.class.getName())
             );
         }
 

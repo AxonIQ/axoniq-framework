@@ -214,7 +214,8 @@ Scheduled events fire in the Axon Framework 4 format, so an Axon Framework 5 nod
 That's also true for the events an Axon Framework 5 node schedules, which lets Axon Framework 4 nodes read them during a rolling upgrade.
 It does mean that a scheduled `EventMessage` loses its type and fires under the class name of its payload too.
 
-This matters when that class name differs from the name your handlers subscribe to.
+Sagas receive these events, because a saga subscribes to the class name of a payload class too.
+Event handlers only subscribe to the Axon Framework 5 name, so for them it matters when that name differs from the class name.
 Nested payload classes are the common case, because Axon Framework 5 names them differently than Axon Framework 4 did.
 Axon Framework 4 used the class name, so a `PaymentDue` class nested in `Order` was `com.example.Order$PaymentDue`.
 Axon Framework 5 names it by its package and simple name, `com.example.PaymentDue`, so its handlers subscribe to that name.

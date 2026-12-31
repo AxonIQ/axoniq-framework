@@ -9,10 +9,11 @@
 package org.axonframework.modelling.saga.metamodel;
 
 import org.axonframework.common.StringUtils;
-import org.axonframework.messaging.core.ClassBasedMessageTypeResolver;
+import org.axonframework.messaging.core.MessageTypeNotResolvedException;
 import org.axonframework.messaging.core.MessageTypeResolver;
 import org.axonframework.messaging.core.QualifiedName;
 import org.axonframework.messaging.core.annotation.AnnotatedHandlerInspector;
+import org.axonframework.messaging.core.annotation.AnnotationMessageTypeResolver;
 import org.axonframework.messaging.core.annotation.ClasspathHandlerDefinition;
 import org.axonframework.messaging.core.annotation.ClasspathParameterResolverFactory;
 import org.axonframework.messaging.core.annotation.HandlerDefinition;
@@ -25,12 +26,17 @@ import org.axonframework.messaging.eventhandling.annotation.EventHandlingMember;
 import org.axonframework.modelling.saga.AssociationValue;
 import org.axonframework.modelling.saga.SagaMethodMessageHandlingMember;
 
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Default implementation of a {@link SagaMetaModelFactory}.
@@ -40,10 +46,9 @@ public class AnnotationSagaMetaModelFactory implements SagaMetaModelFactory {
     private final Map<Class<?>, SagaModel<?>> registry = new ConcurrentHashMap<>();
     private final Map<Class<?>, MessageHandlerInterceptorMemberChain<?>> interceptorRegistry = new ConcurrentHashMap<>();
 
-    private static final MessageTypeResolver MESSAGE_TYPE_RESOLVER = new ClassBasedMessageTypeResolver();
-
     private final ParameterResolverFactory parameterResolverFactory;
     private final HandlerDefinition handlerDefinition;
+    private final MessageTypeResolver messageTypeResolver;
 
     /**
      * Initializes a {@link AnnotationSagaMetaModelFactory} with {@link ClasspathParameterResolverFactory} and
@@ -65,16 +70,37 @@ public class AnnotationSagaMetaModelFactory implements SagaMetaModelFactory {
     }
 
     /**
-     * Initializes a {@link AnnotationSagaMetaModelFactory} with given {@code parameterResolverFactory} and given
-     * {@code handlerDefinition}.
+     * Initializes a {@link AnnotationSagaMetaModelFactory} with given {@code parameterResolverFactory}, given
+     * {@code handlerDefinition} and an {@link AnnotationMessageTypeResolver}.
      *
      * @param parameterResolverFactory factory for event handler parameter resolvers
      * @param handlerDefinition        the handler definition used to create concrete handlers
      */
     public AnnotationSagaMetaModelFactory(ParameterResolverFactory parameterResolverFactory,
                                           HandlerDefinition handlerDefinition) {
+        this(parameterResolverFactory, handlerDefinition, new AnnotationMessageTypeResolver());
+    }
+
+    /**
+     * Initializes a {@link AnnotationSagaMetaModelFactory} with given {@code parameterResolverFactory}, given
+     * {@code handlerDefinition} and given {@code messageTypeResolver}.
+     * <p>
+     * A Saga receives an event under the name the {@code messageTypeResolver} gives the payload class of the handler,
+     * under the package and simple name of that class, and under its {@link Class#getName() class name}. A handler that
+     * declares an event name itself only receives events under that name.
+     *
+     * @param parameterResolverFactory factory for event handler parameter resolvers
+     * @param handlerDefinition        the handler definition used to create concrete handlers
+     * @param messageTypeResolver      the resolver of the event name for the payload class of a handler
+     * @since 5.5.0
+     */
+    public AnnotationSagaMetaModelFactory(ParameterResolverFactory parameterResolverFactory,
+                                          HandlerDefinition handlerDefinition,
+                                          MessageTypeResolver messageTypeResolver) {
         this.parameterResolverFactory = parameterResolverFactory;
         this.handlerDefinition = handlerDefinition;
+        this.messageTypeResolver =
+                Objects.requireNonNull(messageTypeResolver, "The messageTypeResolver may not be null.");
     }
 
     @SuppressWarnings("unchecked")
@@ -94,7 +120,7 @@ public class AnnotationSagaMetaModelFactory implements SagaMetaModelFactory {
     private <T> SagaModel<T> doCreateModel(Class<T> sagaType) {
         AnnotatedHandlerInspector<T> handlerInspector =
                 AnnotatedHandlerInspector.inspectType(sagaType,
-                                                      MESSAGE_TYPE_RESOLVER,
+                                                      messageTypeResolver,
                                                       parameterResolverFactory,
                                                       handlerDefinition);
 
@@ -104,7 +130,7 @@ public class AnnotationSagaMetaModelFactory implements SagaMetaModelFactory {
     private <T> MessageHandlerInterceptorMemberChain<T> doCreateChain(Class<T> sagaType) {
         AnnotatedHandlerInspector<T> handlerInspector =
                 AnnotatedHandlerInspector.inspectType(sagaType,
-                                                      MESSAGE_TYPE_RESOLVER,
+                                                      messageTypeResolver,
                                                       parameterResolverFactory,
                                                       handlerDefinition);
         return handlerInspector.chainedInterceptor(sagaType);
@@ -114,23 +140,45 @@ public class AnnotationSagaMetaModelFactory implements SagaMetaModelFactory {
 
         private final List<MessageHandlingMember<? super T>> handlers;
         private final Set<QualifiedName> supportedEvents;
+        private final Map<QualifiedName, Class<?>> payloadTypes = new HashMap<>();
 
         public InspectedSagaModel(
                 List<MessageHandlingMember<? super T>> handlers
         ) {
             this.handlers = handlers;
-            this.supportedEvents = handlers.stream()
-                                           .filter(handler -> handler.canHandleMessageType(EventMessage.class))
-                                           .map(this::qualifiedNameOf)
-                                           .collect(Collectors.toUnmodifiableSet());
+            handlers.forEach(handler -> payloadTypes.putIfAbsent(new QualifiedName(handler.payloadType()),
+                                                                 handler.payloadType()));
+            Set<QualifiedName> events = new HashSet<>();
+            handlers.stream()
+                    .filter(handler -> handler.canHandleMessageType(EventMessage.class))
+                    .forEach(handler -> eventNamesOf(handler).forEach(name -> {
+                        events.add(name);
+                        payloadTypes.putIfAbsent(name, handler.payloadType());
+                    }));
+            this.supportedEvents = Collections.unmodifiableSet(events);
         }
 
-        private QualifiedName qualifiedNameOf(MessageHandlingMember<? super T> handler) {
-            return handler.unwrap(EventHandlingMember.class)
-                          .map(EventHandlingMember::eventName)
-                          .filter(StringUtils::nonEmpty)
-                          .map(QualifiedName::new)
-                          .orElseGet(() -> MESSAGE_TYPE_RESOLVER.resolveOrThrow(handler.payloadType()).qualifiedName());
+        private Stream<QualifiedName> eventNamesOf(MessageHandlingMember<? super T> handler) {
+            boolean declaresEventName = handler.unwrap(EventHandlingMember.class)
+                                               .map(EventHandlingMember::eventName)
+                                               .filter(StringUtils::nonEmpty)
+                                               .isPresent();
+            if (declaresEventName) {
+                return Stream.of(EventHandlingMember.qualifiedNameOf(handler, messageTypeResolver));
+            }
+            Class<?> payloadType = handler.payloadType();
+            Stream<QualifiedName> classNames =
+                    Stream.of(new QualifiedName(payloadType), new QualifiedName(payloadType.getName()));
+            return Stream.concat(resolvedNameOf(handler), classNames).distinct();
+        }
+
+        private Stream<QualifiedName> resolvedNameOf(MessageHandlingMember<? super T> handler) {
+            try {
+                return Stream.of(EventHandlingMember.qualifiedNameOf(handler, messageTypeResolver));
+            } catch (MessageTypeNotResolvedException e) {
+                // A resolver that does not know the payload class leaves the class names to carry the handler.
+                return Stream.empty();
+            }
         }
 
         @Override
@@ -146,11 +194,7 @@ public class AnnotationSagaMetaModelFactory implements SagaMetaModelFactory {
 
         @Override
         public Optional<Class<?>> payloadTypeFor(QualifiedName eventName) {
-            return handlers.stream()
-                           .map(MessageHandlingMember::payloadType)
-                           .filter(type -> new QualifiedName(type).equals(eventName))
-                           .<Class<?>>map(type -> type)
-                           .findFirst();
+            return Optional.ofNullable(payloadTypes.get(eventName));
         }
 
         @Override

@@ -254,6 +254,12 @@ published after its processor first started; replaying into one requires setting
 * *No resource injection.* `ResourceInjector` and `SpringResourceInjector` are not ported. A saga's collaborators
 arrive as handler method parameters instead, resolved the same way as for any other event handler, including Spring
 beans.
+* *Sagas receive an event under more than one name.* A `@SagaEventHandler` subscribes to the name the configured
+`MessageTypeResolver` gives the payload class, as event handlers do, so `@Event` names work. It also subscribes to the
+package and simple name of the class, and to its Java class name, `com.example.Order$PaymentDue` for a nested class, under
+which Axon Framework 4 stored its events. If you build an `AnnotatedSagaManager` yourself, pass the resolver to its
+builder with `messageTypeResolver(...)`. Give the payload classes a saga handles different names. A saga ignores the
+version, so it converts a stored event with a shared name to the first of these classes.
 * *No `@ProcessingGroup`.* `@Namespace` on the saga type renames or co-locates a saga's processor. It co-locates
 sagas with each other only: a saga and an ordinary event handler resolving to one processor name fail at startup. See
 <<spring-boot-sagas>> for the workaround.

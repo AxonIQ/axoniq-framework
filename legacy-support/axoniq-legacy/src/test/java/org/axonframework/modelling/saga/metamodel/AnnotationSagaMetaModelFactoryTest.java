@@ -12,6 +12,7 @@ import org.axonframework.common.AxonException;
 import org.axonframework.common.FutureUtils;
 import org.axonframework.messaging.core.QualifiedName;
 import org.axonframework.messaging.eventhandling.EventMessage;
+import org.axonframework.messaging.eventhandling.annotation.Event;
 import org.axonframework.messaging.core.unitofwork.StubProcessingContext;
 import org.axonframework.messaging.core.interception.annotation.MessageHandlerInterceptorMemberChain;
 import org.axonframework.messaging.core.annotation.MessageHandlingMember;
@@ -104,7 +105,10 @@ class AnnotationSagaMetaModelFactoryTest {
             assertThat(sagaModel.supportedEvents()).containsExactlyInAnyOrder(
                     new QualifiedName(MySagaStartEvent.class),
                     new QualifiedName(MySagaUpdateEvent.class),
-                    new QualifiedName(MySagaEndEvent.class)
+                    new QualifiedName(MySagaEndEvent.class),
+                    new QualifiedName(MySagaStartEvent.class.getName()),
+                    new QualifiedName(MySagaUpdateEvent.class.getName()),
+                    new QualifiedName(MySagaEndEvent.class.getName())
             );
         }
 
@@ -116,13 +120,27 @@ class AnnotationSagaMetaModelFactoryTest {
         }
 
         @Test
+        void includesTheEventNameOfThePayloadClass() {
+            SagaModel<SagaWithNamedEvent> sagaModel = testSubject.modelOf(SagaWithNamedEvent.class);
+
+            assertThat(sagaModel.supportedEvents()).containsExactlyInAnyOrder(
+                    new QualifiedName("billing.PaymentDue"),
+                    new QualifiedName(NamedEvent.class),
+                    new QualifiedName(NamedEvent.class.getName())
+            );
+        }
+
+        @Test
         void includesInheritedSagaEventHandlerAnnotatedMethods() {
             SagaModel<MySagaWithErrorHandler> sagaModel = testSubject.modelOf(MySagaWithErrorHandler.class);
 
             assertThat(sagaModel.supportedEvents()).containsExactlyInAnyOrder(
                     new QualifiedName(MySagaStartEvent.class),
                     new QualifiedName(MySagaUpdateEvent.class),
-                    new QualifiedName(MySagaEndEvent.class)
+                    new QualifiedName(MySagaEndEvent.class),
+                    new QualifiedName(MySagaStartEvent.class.getName()),
+                    new QualifiedName(MySagaUpdateEvent.class.getName()),
+                    new QualifiedName(MySagaEndEvent.class.getName())
             );
         }
     }
@@ -176,6 +194,19 @@ class AnnotationSagaMetaModelFactoryTest {
     }
 
     public static class SagaWithoutEventHandlers {
+
+    }
+
+    public static class SagaWithNamedEvent {
+
+        @SagaEventHandler(associationProperty = "property")
+        public void handle(NamedEvent event) {
+
+        }
+    }
+
+    @Event(namespace = "billing", name = "PaymentDue")
+    private record NamedEvent(String property) {
 
     }
 
