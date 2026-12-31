@@ -235,7 +235,8 @@ public interface Checkpointing {
      * unit that may legitimately lag behind {@code upTo} at release.
      *
      * @param segment the segment being released
-     * @param upTo    the segment's {@code lastConsumedToken}: the position to drain toward
+     * @param upTo    the position to drain toward: the segment's {@code lastConsumedToken}, or the position before the
+     *                batch when a batch failed
      * @return the highest token durably persisted; at least the last persisted checkpoint and at most {@code upTo}, and
      * typically lower than {@code upTo} when asynchronous work is still in flight
      */

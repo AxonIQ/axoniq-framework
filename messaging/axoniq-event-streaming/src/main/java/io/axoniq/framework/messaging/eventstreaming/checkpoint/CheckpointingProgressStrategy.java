@@ -17,6 +17,7 @@ import org.axonframework.messaging.eventhandling.processing.streaming.progress.S
 import org.axonframework.messaging.eventhandling.processing.streaming.segmenting.Segment;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.TrackingToken;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.TrackingTokenUtils;
+import org.axonframework.messaging.eventhandling.processing.streaming.token.WrappedToken;
 import org.axonframework.messaging.eventhandling.processing.streaming.token.store.TokenStore;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -111,6 +112,8 @@ public final class CheckpointingProgressStrategy implements SegmentProgressStrat
     private final AtomicReference<@Nullable Throwable> failedAgreement = new AtomicReference<>();
     private final Duration agreementWarningThreshold;
     private final CheckpointTrigger trigger = this::onCheckpointRequested;
+    // The consumed position at the claim, then after each committed cycle. A failed batch does not move it.
+    private volatile @Nullable TrackingToken committedToken;
 
     /**
      * Constructs a {@code CheckpointingProgressStrategy} bound to the given {@code context}.
@@ -207,6 +210,7 @@ public final class CheckpointingProgressStrategy implements SegmentProgressStrat
      */
     @Override
     public CompletableFuture<Void> onBatchCommit(ProcessingContext processingContext) {
+        processingContext.runOnAfterCommit(committed -> committedToken = context.lastConsumedToken());
         Throwable failure = failedAgreement.getAndSet(null);
         if (failure != null) {
             return CompletableFuture.failedFuture(failure);
@@ -225,7 +229,7 @@ public final class CheckpointingProgressStrategy implements SegmentProgressStrat
         TrackingToken consumed = context.lastConsumedToken();
         // The auto component(s) are durable to the batch-end token within this transaction: cover at least there.
         TrackingToken requested = autoCheckpointing
-                ? (pending == null || consumed == null ? consumed : pending.upperBound(consumed))
+                ? (pending == null || consumed == null ? consumed : furthest(pending, consumed))
                 : pending;
         if (requested == null) {
             return emptyCompletedFuture();
@@ -292,12 +296,14 @@ public final class CheckpointingProgressStrategy implements SegmentProgressStrat
     public void onSegmentClaimed() {
         Segment segment = context.segment();
         TrackingToken from = context.lastConsumedToken();
+        committedToken = from;
         participants.forEach(participant -> participant.onSegmentClaimed(segment, from, trigger));
     }
 
     /**
      * Performs the final checkpoint for the segment being released: asks each participant to drain toward
-     * {@code lastConsumedToken} through {@link Checkpointing#onSegmentReleased(Segment, TrackingToken)}, then
+     * the {@link #releasePosition() release position} through
+     * {@link Checkpointing#onSegmentReleased(Segment, TrackingToken)}, then
      * {@link #reconcile(Map) reconciles} their reported positions to a single agreed token and persists that within the
      * given {@code context} (if it advances). Only when reconciliation cannot be reached (a lagging participant fails to
      * cover the agreed position) does it fall back to persisting the
@@ -307,9 +313,9 @@ public final class CheckpointingProgressStrategy implements SegmentProgressStrat
     @Override
     public CompletableFuture<Void> onSegmentReleased(ProcessingContext processingContext) {
         Segment segment = context.segment();
-        TrackingToken upTo = context.lastConsumedToken();
+        TrackingToken upTo = releasePosition();
         if (upTo == null) {
-            // Nothing was ever handed to this segment: there is no position to drain the participants toward, nor
+            // Nothing was ever handled by this segment: there is no position to drain the participants toward, nor
             // anything to store.
             return emptyCompletedFuture();
         }
@@ -336,6 +342,19 @@ public final class CheckpointingProgressStrategy implements SegmentProgressStrat
                 });
     }
 
+    /**
+     * Returns the position the participants drain toward on release: the consumed position, unless a batch failed. The
+     * events of a failed batch count as consumed, so then it is the position before that batch, whose events the next
+     * claim delivers again.
+     */
+    private @Nullable TrackingToken releasePosition() {
+        TrackingToken committed = committedToken;
+        TrackingToken handled = context.lastHandledToken();
+        return handled == null || (committed != null && TrackingTokenUtils.coversWhenUnwrapped(committed, handled))
+                ? context.lastConsumedToken()
+                : committed;
+    }
+
     @Override
     public void onAbort() {
         // Deactivate the CheckpointTrigger before the release sequence runs: any late requestCheckpoint becomes a
@@ -359,8 +378,20 @@ public final class CheckpointingProgressStrategy implements SegmentProgressStrat
         requestedCheckpoint.accumulateAndGet(resolved,
                                              (current, next) -> current == null
                                                      ? resolved
-                                                     : current.upperBound(resolved));
+                                                     : furthest(current, resolved));
         context.scheduleWorker();
+    }
+
+    /**
+     * Returns the furthest of two positions of this segment. After a merge both can be a merged token, for which
+     * {@link TrackingToken#upperBound(TrackingToken)} fails. A wrapped token was advanced by the processor, so it holds
+     * the complete position already.
+     */
+    private static TrackingToken furthest(TrackingToken current, TrackingToken next) {
+        if (TrackingTokenUtils.coversWhenUnwrapped(current, next)) {
+            return current;
+        }
+        return next instanceof WrappedToken ? next : current.upperBound(next);
     }
 
     /**
@@ -422,7 +453,7 @@ public final class CheckpointingProgressStrategy implements SegmentProgressStrat
     private TrackingToken validateCovers(Checkpointing participant,
                                          @Nullable TrackingToken actual,
                                          TrackingToken requested) {
-        if (actual == null || !actual.covers(requested)) {
+        if (actual == null || !TrackingTokenUtils.coversWhenUnwrapped(actual, requested)) {
             throw new IllegalStateException(
                     "Checkpointing component [" + participant + "] returned checkpoint token [" + actual
                             + "] that does not cover the requested position [" + requested + "]."
