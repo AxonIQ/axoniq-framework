@@ -9,6 +9,8 @@
 package org.axonframework.modelling.saga.metamodel;
 
 import org.axonframework.common.StringUtils;
+import org.axonframework.messaging.core.ClassBasedMessageTypeResolver;
+import org.axonframework.messaging.core.HierarchicalMessageTypeResolver;
 import org.axonframework.messaging.core.MessageTypeNotResolvedException;
 import org.axonframework.messaging.core.MessageTypeResolver;
 import org.axonframework.messaging.core.QualifiedName;
@@ -16,9 +18,11 @@ import org.axonframework.messaging.core.annotation.AnnotatedHandlerInspector;
 import org.axonframework.messaging.core.annotation.AnnotationMessageTypeResolver;
 import org.axonframework.messaging.core.annotation.ClasspathHandlerDefinition;
 import org.axonframework.messaging.core.annotation.ClasspathParameterResolverFactory;
+import org.axonframework.messaging.core.annotation.HandlerAttributes;
 import org.axonframework.messaging.core.annotation.HandlerDefinition;
 import org.axonframework.messaging.core.annotation.MessageHandlingMember;
 import org.axonframework.messaging.core.annotation.ParameterResolverFactory;
+import org.axonframework.messaging.core.annotation.SealedPayloadSplitter;
 import org.axonframework.messaging.core.interception.annotation.MessageHandlerInterceptorMemberChain;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.eventhandling.EventMessage;
@@ -124,7 +128,17 @@ public class AnnotationSagaMetaModelFactory implements SagaMetaModelFactory {
                                                       parameterResolverFactory,
                                                       handlerDefinition);
 
-        return new InspectedSagaModel<>(handlerInspector.getHandlers(sagaType).stream().toList());
+        // A subtype the resolver does not know is still received under its class names, see eventNamesOf.
+        MessageTypeResolver subtypeResolver =
+                new HierarchicalMessageTypeResolver(messageTypeResolver, new ClassBasedMessageTypeResolver());
+        return new InspectedSagaModel<>(
+                handlerInspector.getHandlers(sagaType).stream()
+                                .<MessageHandlingMember<? super T>>flatMap(handler -> SealedPayloadSplitter.split(
+                                        handler, subtypeResolver,
+                                        HandlerAttributes.EVENT_NAME, HandlerAttributes.EVENT_LOCAL_NAME
+                                ).stream())
+                                .toList()
+        );
     }
 
     private <T> MessageHandlerInterceptorMemberChain<T> doCreateChain(Class<T> sagaType) {
