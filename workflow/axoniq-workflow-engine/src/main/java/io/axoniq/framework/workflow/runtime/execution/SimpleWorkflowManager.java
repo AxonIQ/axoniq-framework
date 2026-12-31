@@ -342,7 +342,8 @@ public class SimpleWorkflowManager implements WorkflowManager {
                     )));
                 }
                 return CompletableFuture.allOf(operations.toArray(CompletableFuture[]::new))
-                                        .thenApply(ignored -> !operations.isEmpty());
+                                        .thenApply(ignored -> operations.stream()
+                                                                        .anyMatch(CompletableFuture::resultNow));
             });
         }
 

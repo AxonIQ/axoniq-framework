@@ -82,6 +82,7 @@ public class WorkflowModuleConfigurer implements ConfigurationEnhancer, Applicat
                               .definition(d -> d.autodetected(firstBuilder))
                               .processorConfiguration(psepConfig -> applyProperties(workflowProperties, psepConfig))
                               .checkpointInterval(workflowProperties.getCheckpointInterval())
+                              .taskQueueCapacity(workflowProperties.getTaskQueueCapacity())
                               .historyProcessorConfiguration(processorConfiguration -> applyHistoryProperties(
                                       workflowProperties, processorConfiguration
                               ))

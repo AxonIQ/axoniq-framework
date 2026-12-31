@@ -140,13 +140,13 @@ import static java.util.Objects.requireNonNull;
      */
     public void addCheckpointLatch(Runnable latch) {
         requireNonNull(latch, "The when-complete runnable must not be null");
-        boolean idle = locked(() -> !executionTaskQueue.isRunning() && !unsafe());
-        if (idle) {
-            latch.run();
-            return;
-        }
-
+        AtomicBoolean idle = new AtomicBoolean();
+        // One lock for the check and the registration: a workflow that ends in between would never call the latch.
         boolean latchAlreadyQueued = locked(() -> {
+            if (!executionTaskQueue.isRunning() && !unsafe()) {
+                idle.set(true);
+                return true;
+            }
             latchCallbacks.add(latch);
             if (latchQueued) {
                 return true;
@@ -155,6 +155,10 @@ import static java.util.Objects.requireNonNull;
             reportCheckpointWorkUnsafe();
             return false;
         });
+        if (idle.get()) {
+            latch.run();
+            return;
+        }
         if (latchAlreadyQueued) {
             return;
         }

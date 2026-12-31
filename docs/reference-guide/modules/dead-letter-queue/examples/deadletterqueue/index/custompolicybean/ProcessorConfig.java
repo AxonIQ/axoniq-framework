@@ -12,6 +12,7 @@ import deadletterqueue.index.CustomEnqueuePolicy;
 
 // tag::event-processor-definition-policy[]
 import io.axoniq.framework.messaging.eventhandling.deadletter.DeadLetterQueueConfiguration;
+import io.axoniq.framework.messaging.eventhandling.deadletter.SequencedDeadLetterQueueFactory;
 import org.axonframework.extension.spring.config.EventProcessorDefinition;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -20,7 +21,7 @@ import org.springframework.context.annotation.Configuration;
 public class ProcessorConfig {
 
     @Bean
-    EventProcessorDefinition myProcessor() {
+    EventProcessorDefinition myProcessor(SequencedDeadLetterQueueFactory factory) {
         return EventProcessorDefinition.pooledStreaming("my-processor")
                 .assigningHandlers(descriptor ->
                         descriptor.beanName().startsWith("my"))
@@ -28,6 +29,7 @@ public class ProcessorConfig {
                         .extend(DeadLetterQueueConfiguration.class,
                                 () -> new DeadLetterQueueConfiguration()
                                         .enabled()
+                                        .factory(factory)
                                         .enqueuePolicy(new CustomEnqueuePolicy())));
     }
 }

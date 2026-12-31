@@ -6,7 +6,7 @@ When configuring xref:events:event-processors/index.adoc#error-handling[error ha
 Instead of either logging the error and continuing, or infinitely retrying the current event, a Dead-Letter Queue will park the event in the queue so you can decide to try and handle it again later.
 In addition, it will prevent handling of later events in the same sequence until the failed event is successfully processed, preserving correct event ordering.
 
-Note that the Dead-Letter Queue integration is part of Axoniq Framework and requires a xref:axoniq-platform-reference:ROOT:licensing/index.adoc[license] for production use.
+Note that the Dead-Letter Queue integration is part of Axoniq Framework. Company use requires a xref:axoniq-platform-reference:ROOT:licensing/index.adoc[commercial license] after a 14-day evaluation.
 
 [NOTE]
 ====
@@ -175,7 +175,25 @@ For the other conditions that stall a segment, and how to bound their impact, se
 == Configuration
 
 Dead-letter queue configuration happens through the `DeadLetterQueueConfiguration` class, which provides a fluent API for enabling and customizing the queue.
-`DeadLetterQueueConfiguration` is a configuration extension of the `PooledStreamingEventProcessorConfiguration`, so you register it using the `extend` method, passing `DeadLetterQueueConfiguration.class` together with a supplier that builds the configuration.
+`DeadLetterQueueConfiguration` is a configuration extension of the `EventProcessorConfiguration`, so you register it using the `extend` method, passing `DeadLetterQueueConfiguration.class` together with a supplier that builds the configuration.
+As an extension of the `EventProcessorConfiguration`, it supports both the pooled streaming event processors and subscribing event processors.
+
+The examples below use a pooled streaming processor.
+When you use the subscribing processor instead, because you're for example using xref:connector:persistent-streams.adoc#_persistent_streams_and_the_dead_letter_queue[persistent streams], you can use `EventProcessorModule.subscribing(...)` and its `customized` method in the same way.
+
+.Effect on the sender of a command
+[WARNING]
+====
+Whether a failing event handler affects the sender of a command depends on the event source of the `SubscribingEventProcessor`.
+
+When the source is the `EventStore`, the processor handles an event in the thread that publishes it.
+Without a dead-letter queue, a failing event handler therefore fails the command that published the event.
+With the dead-letter queue enabled, the failed event is parked and the command succeeds.
+This also applies when you enable the queue through shared defaults or through the `dlq.enabled` property of a subscribing processor.
+
+When the source is a `SubscribableEventSource` with its own threading, such as a persistent stream or Kafka, events are handled on the threads of that source.
+The publisher of the event is not involved in handling it, so enabling the dead-letter queue does not change what the sender of a command sees.
+====
 
 [tabs]
 ====
@@ -259,6 +277,12 @@ Before processing each event, it checks this cache to determine whether the even
 This avoids a database round-trip for every healthy event that is _not_ dead-lettered.
 Internally, the dead-letter queue is wrapped with a `CachingSequencedDeadLetterQueue` to provide this optimization.
 
+.Pooled streaming processors only!
+[NOTE]
+====
+Note that the cache is **only** used by pooled streaming processors. A subscribing processor does not claim segments and as such this setting is ignored.
+====
+
 Size the cache to match the maximum number of distinct failing sequences you expect at any given time.
 Increase it if you regularly have more concurrent failing sequences than the default of 1024.
 Set it to 0 to disable caching entirely. This is useful when memory is constrained or when failing sequences are highly dynamic and cache hits would be rare:
@@ -302,7 +326,10 @@ In Spring Boot, configure each processor individually using `axon.eventhandling.
 To set the capacity limits, supply a custom `SequencedDeadLetterQueueFactory` bean as shown in <<Using a custom factory>>.
 ====
 
-You can set dead-letter queue defaults that apply to all pooled streaming processors, which individual processors can then override:
+You can set dead-letter queue defaults that apply to all processors of one type, which individual processors can then override.
+Defaults set through `defaults` directly on `eventProcessing(...)` apply to both types of processor.
+
+The following example sets the defaults for pooled streaming processors:
 
 [source,java]
 ----
@@ -319,6 +346,11 @@ For example, if `assigningHandlers` matches beans `orderProjection` and `orderNo
 ----
 include::example$deadletterqueue/index/definitionbean/ProcessorConfig.java[tag=event-processor-definition,indent=0]
 ----
+
+The `DeadLetterQueueConfiguration` registered here replaces the one Spring Boot prepared for the processor, including its JPA, JDBC or MongoDB factory.
+Pass the auto-configured `SequencedDeadLetterQueueFactory` bean to `factory(...)`, as the example does.
+Without a factory, the queue is kept in memory and its dead letters are lost when the application restarts.
+This is especially harmful with xref:connector:persistent-streams.adoc#_persistent_streams_and_the_dead_letter_queue[persistent streams]: Axon Server has already acknowledged the failed event, so it never redelivers it.
 
 Properties-based DLQ configuration (`axon.eventhandling.processors.<name>.dlq.enabled=true`) is applied _before_ the `EventProcessorDefinition` customization.
 The `EventProcessorDefinition` always takes precedence: registering a `DeadLetterQueueConfiguration` extension with `.enabled()` or `.disabled()` explicitly overrides the property in either direction.
@@ -486,6 +518,8 @@ Spring Boot::
 ----
 include::example$deadletterqueue/index/custompolicybean/ProcessorConfig.java[tag=event-processor-definition-policy,indent=0]
 ----
+
+The bean passes the auto-configured `SequencedDeadLetterQueueFactory` to `factory(...)` for the same reason as in <<Configuring DLQ with an `EventProcessorDefinition` bean>>: without it, the queue falls back to memory.
 --
 ====
 

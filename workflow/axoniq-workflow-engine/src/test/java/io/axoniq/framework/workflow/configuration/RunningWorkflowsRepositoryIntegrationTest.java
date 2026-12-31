@@ -117,12 +117,14 @@ class RunningWorkflowsRepositoryIntegrationTest extends AbstractEventSourcedEnti
             publishTwoStartedAndOneCompletedWorkflow();
 
             // when - sourcing more events than the policy allows stores a snapshot
-            load();
+            var sourced = load();
 
-            // then - the snapshot went through the converter and still holds the running workflow
-            var snapshot = storedSnapshot();
-            assertThat(snapshot).isNotNull();
-            assertThat(((EventSourcedRunningWorkflows) snapshot.payload()).workflowIds()).contains("wf-2");
+            // then - the running workflow survives the converter that writes and reads the snapshot. The stored
+            // snapshot itself may be an older one: a segment claim of the started engine sources the list as well.
+            assertThat(storedSnapshot()).isNotNull();
+            byte[] written = converter.convert(sourced, byte[].class);
+            EventSourcedRunningWorkflows read = converter.convert(written, EventSourcedRunningWorkflows.class);
+            assertThat(read.workflowIds()).isEqualTo(Set.of("wf-2"));
 
             // and - a later load continues from the snapshot
             publish(startedWorkflow("wf-3"));

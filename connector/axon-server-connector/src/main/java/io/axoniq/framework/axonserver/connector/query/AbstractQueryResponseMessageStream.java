@@ -73,18 +73,6 @@ public abstract class AbstractQueryResponseMessageStream<T> extends AbstractMess
     }
 
     @Override
-    protected FetchResult.NoValue<Entry<QueryResponseMessage>> terminalState() {
-        // ResultStream#isClosed() only reports true once all buffered responses have been consumed
-        if (!stream.isClosed()) {
-            return FetchResult.notReady();
-        }
-
-        return stream.getError()
-                     .<FetchResult.NoValue<Entry<QueryResponseMessage>>>map(FetchResult::error)
-                     .orElseGet(FetchResult::completed);
-    }
-
-    @Override
     protected void onCompleted() {
         if (!stream.isClosed()) {
             stream.close();

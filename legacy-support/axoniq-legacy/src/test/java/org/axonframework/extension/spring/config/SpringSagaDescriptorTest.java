@@ -827,9 +827,7 @@ class SpringSagaDescriptorTest {
                 () -> new DefaultProcessorModuleFactory(
                         context.getBeanProvider(EventProcessorDefinition.class).orderedStream().toList(),
                         context.getBean(EventProcessorSettings.MapWrapper.class).settings(),
-                        context.getBeanProvider(PooledStreamingEventProcessorModule.Customization.class)
-                               .orderedStream()
-                               .toList()
+                        context
                 )
         );
         context.registerBean(
@@ -968,7 +966,7 @@ class SpringSagaDescriptorTest {
         }
     }
 
-    private record TestPooledSettings(int batchSize)
+    private record TestPooledSettings(Integer batchSize)
             implements EventProcessorSettings.PooledEventProcessorSettings,
             EventProcessorSettings.SubscribingEventProcessorSettings {
 
@@ -983,17 +981,17 @@ class SpringSagaDescriptorTest {
         }
 
         @Override
-        public int initialSegmentCount() {
+        public Integer initialSegmentCount() {
             return 4;
         }
 
         @Override
-        public long tokenClaimIntervalInMillis() {
-            return 1000;
+        public Long tokenClaimIntervalInMillis() {
+            return 1000L;
         }
 
         @Override
-        public int threadCount() {
+        public Integer threadCount() {
             return 1;
         }
 

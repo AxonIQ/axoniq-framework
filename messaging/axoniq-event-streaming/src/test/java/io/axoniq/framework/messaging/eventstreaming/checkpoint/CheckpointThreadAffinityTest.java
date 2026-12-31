@@ -86,6 +86,24 @@ class CheckpointThreadAffinityTest {
     }
 
     @Test
+    void batchCommitStoresOnCallingThreadAfterParticipantWroteOnForeignThread() {
+        ThreadBoundTransactionManager tm = new ThreadBoundTransactionManager(true);
+        CheckingTokenStore store = new CheckingTokenStore();
+        AsyncParticipant participant = new AsyncParticipant(foreign, false);
+        participant.asyncStore = true;
+        start(tm, store, 1, participant);
+
+        publish(1, participant);
+        participant.trigger.requestCheckpoint();
+        eventSource.publishMessage(EventTestUtils.asEventMessage("event-x"));
+
+        await().atMost(TIMEOUT).until(() -> participant.written.get() > 0);
+        await().atMost(TIMEOUT).until(() -> !store.violations.isEmpty() || store.stores.get() > 0);
+        report("write-then-store", tm, store, participant);
+        assertThat(store.violations).as("store without the batch transaction on the calling thread").isEmpty();
+    }
+
+    @Test
     void idleTriggerCycleStoreRunsOnForeignThread() {
         ThreadBoundTransactionManager tm = new ThreadBoundTransactionManager(true);
         CheckingTokenStore store = new CheckingTokenStore();
@@ -449,10 +467,12 @@ class CheckpointThreadAffinityTest {
 
         private final ExecutorService foreign;
         volatile boolean async;
+        volatile boolean asyncStore;
         volatile boolean neverComplete;
         volatile CheckpointTrigger trigger;
         final AtomicInteger handled = new AtomicInteger();
         final AtomicInteger released = new AtomicInteger();
+        final AtomicInteger written = new AtomicInteger();
         final AtomicInteger inFlight = new AtomicInteger();
         final AtomicInteger maxConcurrent = new AtomicInteger();
         final List<String> advanceThreads = new CopyOnWriteArrayList<>();
@@ -497,6 +517,20 @@ class CheckpointThreadAffinityTest {
         public CompletableFuture<TrackingToken> onSegmentReleased(Segment segment, TrackingToken upTo) {
             released.incrementAndGet();
             return onCheckpointAdvanced(segment, upTo);
+        }
+
+        @Override
+        public CompletableFuture<Void> onCheckpointStore(Segment segment, TrackingToken token,
+                                                         ProcessingContext processingContext) {
+            if (!asyncStore) {
+                return CompletableFuture.completedFuture(null);
+            }
+            CompletableFuture<Void> result = new CompletableFuture<>();
+            foreign.execute(() -> {
+                written.incrementAndGet();
+                result.complete(null);
+            });
+            return result;
         }
     }
 

@@ -18,6 +18,25 @@ env:
   VALE_VERSION: ${{ vars.LIBRARY_VALE_VERSION || '3.3.0' }}
 
 jobs:
+  # The regular builds ignore changes in docs, so the code samples are compiled here.
+  samples:
+    name: Compile the code samples
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6.3.0
+        with:
+          distribution: 'zulu'
+          java-version: 21
+          cache: "maven"
+
+      - name: Compile the code samples
+        run: ./mvnw -B -U -ntp -Dstyle.color=always -pl docs/_samples -am compile
+
   build:
     runs-on: ubuntu-latest
     steps:

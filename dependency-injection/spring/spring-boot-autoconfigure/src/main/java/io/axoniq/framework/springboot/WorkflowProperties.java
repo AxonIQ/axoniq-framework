@@ -74,9 +74,8 @@ public class WorkflowProperties {
     /**
      * Whether the workflow event processor's coordinator - not only its workers - also extends segment claims.
      * <p>
-     * Defaults to {@code false}, matching {@code EventProcessorProperties.ProcessorSettings}. There is no explicit
-     * "disable" - an application that wants to force this off should do so through the generic event processing
-     * configuration instead.
+     * Has no effect for the `WorkflowEngine`: the coordinator of the workflow event processor always extends segment claims. A worker cannot
+     * extend its claim while its batch waits for a workflow with a full task queue.
      */
     private boolean coordinatorClaimExtension = false;
 
@@ -87,8 +86,17 @@ public class WorkflowProperties {
      * Defaults to {@code 0}, which requests a checkpoint after every event.
      */
     private long checkpointInterval = 0L;
+
+    /**
+     * The task queue size for a given workflow before its next task, like a next event, has to wait before being
+     * added to the queue.
+     * <p>
+     * Defaults to {@code 1000}.
+     */
+    private int taskQueueCapacity = 1000;
     private final HistoryProcessorProperties history = new HistoryProcessorProperties();
     private final SnapshotProperties snapshots = new SnapshotProperties();
+    private final IndexProperties index = new IndexProperties();
 
     /**
      * Returns the number of segments to initialize the workflow event processor with.
@@ -226,6 +234,30 @@ public class WorkflowProperties {
     }
 
     /**
+     * Returns the task queue size for a given workflow before its next task, like a next event, has to wait before
+     * being added to the queue.
+     * <p>
+     * Defaults to {@code 1000}.
+     *
+     * @return the task queue size for a given workflow
+     */
+    public int getTaskQueueCapacity() {
+        return taskQueueCapacity;
+    }
+
+    /**
+     * Sets the task queue size for a given workflow before its next task, like a next event, has to wait before being
+     * added to the queue.
+     * <p>
+     * Defaults to {@code 1000}.
+     *
+     * @param taskQueueCapacity the task queue size for a given workflow, at least {@code 1}
+     */
+    public void setTaskQueueCapacity(int taskQueueCapacity) {
+        this.taskQueueCapacity = taskQueueCapacity;
+    }
+
+    /**
      * The properties of the history projector's own, dedicated event processor, under the
      * {@code axoniq.workflow.history} prefix.
      * <p>
@@ -246,6 +278,66 @@ public class WorkflowProperties {
      */
     public SnapshotProperties getSnapshots() {
         return snapshots;
+    }
+
+    /**
+     * The workflow index properties of the workflow engine, under the {@code axon.workflow.index} prefix.
+     *
+     * @return the workflow index properties of the workflow engine
+     */
+    public IndexProperties getIndex() {
+        return index;
+    }
+
+    /**
+     * The properties of the workflow index, the store a segment claim reads its running workflows and open waits from.
+     */
+    public static class IndexProperties {
+
+        private IndexStore store = IndexStore.EVENT_STORE;
+
+        /**
+         * Returns where the workflow index reads from.
+         * <p>
+         * Defaults to {@link IndexStore#EVENT_STORE}.
+         *
+         * @return where the workflow index reads from
+         */
+        public IndexStore getStore() {
+            return store;
+        }
+
+        /**
+         * Sets where the workflow index reads from.
+         * <p>
+         * Defaults to {@link IndexStore#EVENT_STORE}.
+         *
+         * @param store where the workflow index reads from
+         */
+        public void setStore(IndexStore store) {
+            this.store = store;
+        }
+    }
+
+    /**
+     * The places a workflow index can read from.
+     */
+    public enum IndexStore {
+
+        /**
+         * Reads the event store on every segment claim. Needs no tables and works with every token store.
+         */
+        EVENT_STORE,
+
+        /**
+         * Keeps rows through JPA, on the {@code EntityManagerFactory} of the application.
+         */
+        JPA,
+
+        /**
+         * Keeps rows through JDBC, on the {@code DataSource} of the application.
+         */
+        JDBC
     }
 
     /**

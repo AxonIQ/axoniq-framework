@@ -39,6 +39,7 @@ import io.axoniq.framework.workflow.runtime.util.MetadataUtils;
 import org.axonframework.common.configuration.AxonConfiguration;
 import org.axonframework.common.configuration.Configuration;
 import org.axonframework.common.infra.ComponentDescriptor;
+import org.axonframework.conversion.ConversionException;
 import org.axonframework.eventsourcing.eventstore.AppendCondition;
 import org.axonframework.eventsourcing.eventstore.EventStorageEngine;
 import org.axonframework.eventsourcing.eventstore.EventStore;
@@ -94,10 +95,10 @@ import static org.awaitility.Awaitility.await;
  */
 class WorkflowConfigurerHibernationTest {
 
-    private static final String MODULE = "hibernation";
-    private static final int SEGMENT_COUNT = 2;
-    private static final String WAIT_STEP = "awaitPaid";
-    private static final String SLEEP_STEP = "cooldown";
+    static final String MODULE = "hibernation";
+    static final int SEGMENT_COUNT = 2;
+    static final String WAIT_STEP = "awaitPaid";
+    static final String SLEEP_STEP = "cooldown";
     private static final String EXECUTE_STEP = "charge";
     private static final String SHIP_STEP = "awaitShipped";
 
@@ -253,7 +254,7 @@ class WorkflowConfigurerHibernationTest {
         }
 
         @Test
-        void getsItsQueuedEventsAfterAWakeFailedToHandThemOver() throws InterruptedException {
+        void isCancelledByACancellationHandedOverBehindAFullQueueOfEvents() throws InterruptedException {
             // given: a hibernated workflow that waits for its order to be paid, with as many payments queued as its
             // queue holds, and the load of the wake of the first payment held
             var configuration = start(true);
@@ -269,34 +270,53 @@ class WorkflowConfigurerHibernationTest {
                      ));
             assertThat(storageEngine.awaitHeldSourcing()).isTrue();
 
-            // when: a cancellation wakes the workflow, and its request finds no room behind the queued payments
+            // when: a cancellation wakes the workflow, and its request is handed over behind the queued payments
+            var cancellation = cancellationService(configuration).requestWorkflowCancellation(workflowId, null)
+                                                                 .orTimeout(10, TimeUnit.SECONDS);
+
+            // then: a request always finds room behind the queued events, so the cancellation is not lost
+            assertThatCode(cancellation::join).doesNotThrowAnyException();
+            storageEngine.releaseHeldSourcing();
+            awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.CANCELLED);
+        }
+
+        @Test
+        void getsItsQueuedEventsAfterAWakeFailedToHandThemOver() throws InterruptedException {
+            // given: a hibernated workflow that waits for its order to be paid, with a queued payment that cannot be
+            // read for now, and the load of the wake of that payment held
+            var configuration = start(true);
+            var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
+            awaitHibernated(configuration, workflowId);
+            storageEngine.holdSourcingOf(workflowId);
+            var payment = new TemporarilyUnreadableEvent(new MessageType("paid"), Map.of("orderId", "order-1"));
+            WorkflowEngineHibernationAccess.deliver(engine(configuration), workflowId, payment);
+            assertThat(storageEngine.awaitHeldSourcing()).isTrue();
+
+            // when: a cancellation wakes the workflow, and the payment cannot be handed over
             var cancellation = cancellationService(configuration).requestWorkflowCancellation(workflowId, null)
                                                                  .orTimeout(10, TimeUnit.SECONDS);
 
             // then: the cancellation fails, and the next wake starts the workflow, which gets its payment
             assertThatThrownBy(cancellation::join)
                     .hasMessageContaining("could not be woken from hibernation")
-                    .hasRootCauseMessage("Too many tasks to perform workflow instance");
+                    .hasRootCauseMessage("The payload cannot be read.");
+            payment.readable.set(true);
             storageEngine.releaseHeldSourcing();
             awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED);
         }
 
         @Test
         void failsACancellationAskedAgainBeforeTheRetryOfAFailedHandOver() throws InterruptedException {
-            // given: a hibernated workflow with as many payments queued as its queue holds, the load of the wake of the
-            // first payment held, and a cancellation whose wake failed to hand its request over
+            // given: a hibernated workflow with a queued payment that cannot be read for now, the load of the wake of
+            // that payment held, and a cancellation whose wake failed to hand its request over
             var configuration = start(true);
             var engine = engine(configuration);
             var manager = find(configuration, WorkflowManager.class).orElseThrow();
             var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
             awaitHibernated(configuration, workflowId);
             storageEngine.holdSourcingOf(workflowId);
-            IntStream.range(0, WorkflowEngineHibernationAccess.maxQueuedEvents())
-                     .forEach(i -> WorkflowEngineHibernationAccess.deliver(
-                             engine,
-                             workflowId,
-                             new GenericEventMessage(new MessageType("paid"), Map.of("orderId", "order-1"))
-                     ));
+            var payment = new TemporarilyUnreadableEvent(new MessageType("paid"), Map.of("orderId", "order-1"));
+            WorkflowEngineHibernationAccess.deliver(engine, workflowId, payment);
             assertThat(storageEngine.awaitHeldSourcing()).isTrue();
             assertThatThrownBy(() -> manager.findOne(WorkflowStateQuery.byWorkflowId(workflowId))
                                             .requestWorkflowCancellation(null)
@@ -312,6 +332,7 @@ class WorkflowConfigurerHibernationTest {
             // then: it fails as well, instead of reporting a cancellation that never happened
             assertThat(WorkflowEngineHibernationAccess.isHibernated(engine, workflowId)).isTrue();
             assertThatThrownBy(again::join).hasMessageContaining("could not be woken from hibernation");
+            payment.readable.set(true);
             storageEngine.releaseHeldSourcing();
             awaitWorkflowStatus(configuration, workflowId, WorkflowStatus.COMPLETED);
         }
@@ -514,7 +535,7 @@ class WorkflowConfigurerHibernationTest {
     class HibernatedWorkflowOfAClaimedSegment {
 
         @Test
-        void isRestoredByTheNextNodeAfterARestartAndHibernatesAgain() {
+        void isHibernatedOnTheNextNodeAfterARestart() {
             // given: a hibernated workflow on a node that stops, which releases its segments
             var stopped = start(true);
             var workflowId = startWorkflow(stopped, "wait", "order-1", WAIT_STEP);
@@ -524,18 +545,18 @@ class WorkflowConfigurerHibernationTest {
             // when: a new node starts on the same stores
             var restarted = start(true);
 
-            // then: its claim loads the workflow into memory, and an idle scan sends it out again
-            awaitRestoredAndHibernated(restarted, workflowId);
+            // then: the workflow is out of memory on the new node
+            awaitHibernatedAfterTheClaim(restarted, workflowId);
         }
 
         @Test
         void isWokenByTheAwaitedEventAfterTheClaim() {
-            // given: the claim restored it, and it hibernated again
+            // given: the workflow is out of memory again after the claim of its segment
             var configuration = start(true);
             var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
             awaitHibernated(configuration, workflowId);
             releaseAllSegments(configuration);
-            awaitRestoredAndHibernated(configuration, workflowId);
+            awaitHibernatedAfterTheClaim(configuration, workflowId);
 
             // when
             publish(configuration, "paid", "order-1", "");
@@ -551,7 +572,7 @@ class WorkflowConfigurerHibernationTest {
             var workflowId = startWorkflow(configuration, "wait", "order-1", WAIT_STEP);
             awaitHibernated(configuration, workflowId);
             releaseAllSegments(configuration);
-            awaitRestoredAndHibernated(configuration, workflowId);
+            awaitHibernatedAfterTheClaim(configuration, workflowId);
 
             // when
             cancellationService(configuration).requestWorkflowCancellation(workflowId, null)
@@ -882,6 +903,10 @@ class WorkflowConfigurerHibernationTest {
                                                         ctx.waitForEvent(paidOrder(orderId)),
                                                         ctx.waitForEvent(sleep(Duration.ofMinutes(5))))
                                               .await();
+            case "allMatchWaitAndShortSleep" -> ctx.allMatch(result -> true,
+                                                             ctx.waitForEvent(paidOrder(orderId)),
+                                                             ctx.waitForEvent(sleep(Duration.ofMinutes(2))))
+                                                   .await();
             case "waitThenWait" -> {
                 var paid = ctx.waitForEvent(paidOrder(orderId));
                 var shipped = ctx.waitForEvent(waitFor(SHIP_STEP,
@@ -961,7 +986,7 @@ class WorkflowConfigurerHibernationTest {
         );
     }
 
-    private AxonConfiguration start(boolean hibernation) {
+    AxonConfiguration start(boolean hibernation) {
         return start(hibernation, false);
     }
 
@@ -999,6 +1024,7 @@ class WorkflowConfigurerHibernationTest {
             module.withoutHistory();
         }
         var configurer = WorkflowConfigurer.create();
+        configure(configurer);
         configurer.componentRegistry(cr -> cr
                 .registerComponent(EventStorageEngine.class, cfg -> storageEngine)
                 .registerComponent(TokenStore.class, cfg -> tokenStore)
@@ -1014,9 +1040,17 @@ class WorkflowConfigurerHibernationTest {
     }
 
     /**
+     * Applies the settings a subclass runs these tests with. Does nothing here.
+     *
+     * @param configurer the configurer of the configuration that is about to be built
+     */
+    void configure(WorkflowConfigurer configurer) {
+    }
+
+    /**
      * Starts a workflow of the given kind and returns its id once the given step is durably started.
      */
-    private String startWorkflow(AxonConfiguration configuration, String kind, String orderId, String stepName) {
+    String startWorkflow(AxonConfiguration configuration, String kind, String orderId, String stepName) {
         // The default workflow id is the identifier of the start event.
         var workflowId = publish(configuration, "start", orderId, kind);
         awaitStepStarted(configuration, workflowId, stepName);
@@ -1033,7 +1067,7 @@ class WorkflowConfigurerHibernationTest {
      * Runs idle scans until the workflow left memory. An idle scan that finds the workflow before it is safe, for
      * example before it received its own STARTED event, is dropped, so a later idle scan hibernates it.
      */
-    private void awaitHibernated(AxonConfiguration configuration, String workflowId) {
+    void awaitHibernated(AxonConfiguration configuration, String workflowId) {
         var engine = engine(configuration);
         await().atMost(5, TimeUnit.SECONDS).pollInterval(Duration.ofMillis(50)).until(() -> {
             WorkflowEngineHibernationAccess.runIdleScan(engine);
@@ -1055,7 +1089,7 @@ class WorkflowConfigurerHibernationTest {
     /**
      * Releases every segment of the engine's processor, which claims them again after half a second.
      */
-    private static void releaseAllSegments(AxonConfiguration configuration) {
+    static void releaseAllSegments(AxonConfiguration configuration) {
         var processor = engineProcessor(configuration);
         IntStream.range(0, SEGMENT_COUNT)
                  .mapToObj(segment -> processor.releaseSegment(segment, 500, TimeUnit.MILLISECONDS))
@@ -1064,9 +1098,9 @@ class WorkflowConfigurerHibernationTest {
 
     /**
      * Waits until the claim of the workflow's segment loaded it into memory, then runs idle scans until it
-     * hibernated again.
+     * hibernated again. A subclass whose claim keeps the workflow out of memory overrides it.
      */
-    private void awaitRestoredAndHibernated(AxonConfiguration configuration, String workflowId) {
+    void awaitHibernatedAfterTheClaim(AxonConfiguration configuration, String workflowId) {
         await().atMost(5, TimeUnit.SECONDS)
                .pollInterval(Duration.ofMillis(10))
                .until(() -> inMemory(configuration, workflowId));
@@ -1093,20 +1127,20 @@ class WorkflowConfigurerHibernationTest {
                         .anyMatch(engine::holdsCheckpoint);
     }
 
-    private void awaitWorkflowStatus(AxonConfiguration configuration, String workflowId, WorkflowStatus status) {
+    void awaitWorkflowStatus(AxonConfiguration configuration, String workflowId, WorkflowStatus status) {
         await().atMost(10, TimeUnit.SECONDS)
                .ignoreExceptions()
                .until(() -> durableState(configuration, workflowId).workflowStatus() == status);
     }
 
-    private static boolean inMemory(Configuration configuration, String workflowId) {
+    static boolean inMemory(Configuration configuration, String workflowId) {
         return engine(configuration).workflowExecutions()
                                     .stream()
                                     .map(WorkflowExecution::workflowId)
                                     .anyMatch(workflowId::equals);
     }
 
-    private static String publish(AxonConfiguration configuration, String eventName, String orderId, String kind) {
+    static String publish(AxonConfiguration configuration, String eventName, String orderId, String kind) {
         var event = new GenericEventMessage(new MessageType(eventName), Map.of("orderId", orderId, "kind", kind));
         configuration.getComponent(UnitOfWorkFactory.class)
                      .create("publish-" + eventName)
@@ -1118,15 +1152,15 @@ class WorkflowConfigurerHibernationTest {
         return event.identifier();
     }
 
-    private static WorkflowEngine engine(Configuration configuration) {
+    static WorkflowEngine engine(Configuration configuration) {
         return find(configuration, WorkflowEngine.class).orElseThrow();
     }
 
-    private static WorkflowCancellationService cancellationService(Configuration configuration) {
+    static WorkflowCancellationService cancellationService(Configuration configuration) {
         return find(configuration, WorkflowCancellationService.class).orElseThrow();
     }
 
-    private static PooledStreamingEventProcessor engineProcessor(Configuration configuration) {
+    static PooledStreamingEventProcessor engineProcessor(Configuration configuration) {
         return find(configuration, EventProcessor.class).filter(PooledStreamingEventProcessor.class::isInstance)
                                                         .map(PooledStreamingEventProcessor.class::cast)
                                                         .orElseThrow();
@@ -1150,7 +1184,7 @@ class WorkflowConfigurerHibernationTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static EventSourcedWorkflowState durableState(AxonConfiguration configuration, String workflowId) {
+    static EventSourcedWorkflowState durableState(AxonConfiguration configuration, String workflowId) {
         var repository = (Repository<String, EventSourcedWorkflowState>) configuration
                 .getComponents(Repository.class)
                 .values()
@@ -1383,6 +1417,26 @@ class WorkflowConfigurerHibernationTest {
                            ProcessingContext processingContext,
                            WorkflowConfiguration<?> workflowConfiguration) {
             super(workflowId, payload, processingContext, workflowConfiguration);
+        }
+    }
+
+    /**
+     * An event whose payload cannot be read until it is marked readable.
+     */
+    private static class TemporarilyUnreadableEvent extends GenericEventMessage {
+
+        private final AtomicBoolean readable = new AtomicBoolean();
+
+        private TemporarilyUnreadableEvent(MessageType type, Object payload) {
+            super(type, payload);
+        }
+
+        @Override
+        public <T> @Nullable T payloadAs(Class<T> type) {
+            if (!readable.get()) {
+                throw new ConversionException("The payload cannot be read.");
+            }
+            return super.payloadAs(type);
         }
     }
 }
