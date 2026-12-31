@@ -26,7 +26,9 @@ import org.axonframework.messaging.eventhandling.annotation.EventHandlingMember;
 import org.axonframework.modelling.saga.AssociationValue;
 import org.axonframework.modelling.saga.SagaMethodMessageHandlingMember;
 
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -144,17 +146,16 @@ public class AnnotationSagaMetaModelFactory implements SagaMetaModelFactory {
                 List<MessageHandlingMember<? super T>> handlers
         ) {
             this.handlers = handlers;
-            this.supportedEvents = handlers.stream()
-                                           .filter(handler -> handler.canHandleMessageType(EventMessage.class))
-                                           .flatMap(this::eventNamesOf)
-                                           .collect(Collectors.toUnmodifiableSet());
             handlers.forEach(handler -> payloadTypes.putIfAbsent(new QualifiedName(handler.payloadType()),
                                                                  handler.payloadType()));
+            Set<QualifiedName> events = new HashSet<>();
             handlers.stream()
                     .filter(handler -> handler.canHandleMessageType(EventMessage.class))
-                    .forEach(handler -> eventNamesOf(handler).forEach(
-                            name -> payloadTypes.putIfAbsent(name, handler.payloadType())
-                    ));
+                    .forEach(handler -> eventNamesOf(handler).forEach(name -> {
+                        events.add(name);
+                        payloadTypes.putIfAbsent(name, handler.payloadType());
+                    }));
+            this.supportedEvents = Collections.unmodifiableSet(events);
         }
 
         private Stream<QualifiedName> eventNamesOf(MessageHandlingMember<? super T> handler) {
