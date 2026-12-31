@@ -16,9 +16,11 @@ import org.axonframework.messaging.core.annotation.AnnotatedHandlerInspector;
 import org.axonframework.messaging.core.annotation.AnnotationMessageTypeResolver;
 import org.axonframework.messaging.core.annotation.ClasspathHandlerDefinition;
 import org.axonframework.messaging.core.annotation.ClasspathParameterResolverFactory;
+import org.axonframework.messaging.core.annotation.HandlerAttributes;
 import org.axonframework.messaging.core.annotation.HandlerDefinition;
 import org.axonframework.messaging.core.annotation.MessageHandlingMember;
 import org.axonframework.messaging.core.annotation.ParameterResolverFactory;
+import org.axonframework.messaging.core.annotation.SealedPayloadSplitter;
 import org.axonframework.messaging.core.interception.annotation.MessageHandlerInterceptorMemberChain;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
 import org.axonframework.messaging.eventhandling.EventMessage;
@@ -124,7 +126,14 @@ public class AnnotationSagaMetaModelFactory implements SagaMetaModelFactory {
                                                       parameterResolverFactory,
                                                       handlerDefinition);
 
-        return new InspectedSagaModel<>(handlerInspector.getHandlers(sagaType).stream().toList());
+        return new InspectedSagaModel<>(
+                handlerInspector.getHandlers(sagaType).stream()
+                                .<MessageHandlingMember<? super T>>flatMap(handler -> SealedPayloadSplitter.split(
+                                        handler, MESSAGE_TYPE_RESOLVER,
+                                        HandlerAttributes.EVENT_NAME, HandlerAttributes.EVENT_LOCAL_NAME
+                                ).stream())
+                                .toList()
+        );
     }
 
     private <T> MessageHandlerInterceptorMemberChain<T> doCreateChain(Class<T> sagaType) {

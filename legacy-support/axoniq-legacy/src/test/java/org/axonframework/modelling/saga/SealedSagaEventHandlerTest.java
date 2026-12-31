@@ -8,6 +8,7 @@
 
 package org.axonframework.modelling.saga;
 
+import io.axoniq.framework.axonserver.connector.configuration.AxonServerConfigurationEnhancer;
 import org.axonframework.common.FutureUtils;
 import org.axonframework.common.configuration.AxonConfiguration;
 import org.axonframework.config.SagaConfigurer;
@@ -33,9 +34,9 @@ import static org.axonframework.messaging.eventhandling.EventTestUtils.asEventMe
 
 /**
  * Shows that a {@link SagaEventHandler @SagaEventHandler} whose parameter is a sealed type handles every permitted
- * subtype, each published under its own name, in one Saga per association value. The Saga model names each handler by
- * the payload type of its member, and the framework gives a sealed-type handler one member per subtype. A family with a
- * {@code non-sealed} branch cannot be listed, so the application refuses to start.
+ * subtype, each published under its own name, in one Saga per association value. An event published under the name of
+ * the sealed type reaches it too. A family with a {@code non-sealed} branch cannot be listed, so the application
+ * refuses to start.
  */
 class SealedSagaEventHandlerTest {
 
@@ -48,6 +49,7 @@ class SealedSagaEventHandlerTest {
     @BeforeEach
     void setUp() {
         AccountSaga.HANDLED.clear();
+        AccountSagaWithDepositHandler.HANDLED.clear();
     }
 
     @AfterEach
@@ -92,6 +94,32 @@ class SealedSagaEventHandlerTest {
             assertThat(sagaStore.findSagas(AccountSaga.class, new AssociationValue("accountId", "account-2")))
                     .hasSize(1);
         }
+
+        @Test
+        void anEventPublishedUnderTheNameOfTheSealedTypeReachesTheSagaOnce() {
+            // given
+            configuration = configurer(AccountSaga.class).start();
+
+            // when
+            publish(new GenericEventMessage(new MessageType(AccountEvent.class), new AccountOpened("account-3")));
+
+            // then
+            assertThat(AccountSaga.HANDLED).containsExactly(new AccountOpened("account-3"));
+        }
+
+        @Test
+        void aSubtypeWithAHandlerOfItsOwnReachesOnlyThatHandler() {
+            // given
+            configuration = configurer(AccountSagaWithDepositHandler.class).start();
+
+            // when
+            publish(asEventMessage(new AccountOpened("account-4")));
+            publish(asEventMessage(new MoneyDeposited("account-4")));
+
+            // then
+            assertThat(AccountSagaWithDepositHandler.HANDLED).containsExactly("sealed AccountOpened",
+                                                                              "own MoneyDeposited");
+        }
     }
 
     @Nested
@@ -115,7 +143,8 @@ class SealedSagaEventHandlerTest {
     private MessagingConfigurer configurer(Class<?> sagaType) {
         return MessagingConfigurer
                 .create()
-                .componentRegistry(cr -> cr.registerComponent(SagaStore.class, c -> sagaStore))
+                .componentRegistry(cr -> cr.disableEnhancer(AxonServerConfigurationEnhancer.class)
+                                           .registerComponent(SagaStore.class, c -> sagaStore))
                 .eventProcessing(processing -> processing.subscribing(
                         subscribing -> subscribing.defaultProcessor(
                                 "saga-processor",
@@ -169,6 +198,23 @@ class SealedSagaEventHandlerTest {
         @SagaEventHandler(associationProperty = "accountId")
         public void on(AccountEvent event) {
             HANDLED.add(event);
+        }
+    }
+
+    @SuppressWarnings({"unused", "deprecation", "removal"})
+    public static class AccountSagaWithDepositHandler {
+
+        static final List<String> HANDLED = new CopyOnWriteArrayList<>();
+
+        @StartSaga
+        @SagaEventHandler(associationProperty = "accountId")
+        public void on(AccountEvent event) {
+            HANDLED.add("sealed " + event.getClass().getSimpleName());
+        }
+
+        @SagaEventHandler(associationProperty = "accountId")
+        public void on(MoneyDeposited event) {
+            HANDLED.add("own " + event.getClass().getSimpleName());
         }
     }
 

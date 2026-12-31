@@ -8,6 +8,7 @@
 
 package org.axonframework.deadline;
 
+import io.axoniq.framework.axonserver.connector.configuration.AxonServerConfigurationEnhancer;
 import org.axonframework.common.FutureUtils;
 import org.axonframework.common.configuration.AxonConfiguration;
 import org.axonframework.config.SagaConfigurer;
@@ -95,7 +96,8 @@ class SealedDeadlineHandlerTest {
     private static MessagingConfigurer configurer(Class<?> sagaType) {
         return MessagingConfigurer
                 .create()
-                .componentRegistry(cr -> cr.registerComponent(SagaStore.class, c -> new InMemorySagaStore())
+                .componentRegistry(cr -> cr.disableEnhancer(AxonServerConfigurationEnhancer.class)
+                                           .registerComponent(SagaStore.class, c -> new InMemorySagaStore())
                                            .registerComponent(
                                                    DeadlineManager.class,
                                                    c -> SimpleDeadlineManager
