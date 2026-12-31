@@ -208,6 +208,25 @@ class SagaConfigurerEventNamesTest {
         }
     }
 
+    @Nested
+    class SerializedPayload {
+
+        @Test
+        void convertsToTheFirstHandledClassWhenTwoHandledClassesShareAName() {
+            // given
+            start(SharedNameSaga.class, null);
+
+            // when
+            handle(DEFAULT_RESOLVER.resolveOrThrow(RegisteredV2.class), new RegisteredV2("2"));
+
+            // then the version is ignored: the first class sharing the name receives the event, so the value of
+            // the second class is not found under either of its association properties
+            assertThat(sagaStore.size()).isEqualTo(1);
+            assertThat(sagaStore.findSagas(SharedNameSaga.class, new AssociationValue("firstId", "2"))).isEmpty();
+            assertThat(sagaStore.findSagas(SharedNameSaga.class, new AssociationValue("secondId", "2"))).isEmpty();
+        }
+    }
+
     @Test
     void doesNotResolveTheNameOfADeadlinePayload() {
         // given
