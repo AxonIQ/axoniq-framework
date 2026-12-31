@@ -9,7 +9,7 @@
 package org.axonframework.modelling.saga.metamodel;
 
 import org.axonframework.common.StringUtils;
-import org.axonframework.messaging.core.MessageType;
+import org.axonframework.messaging.core.MessageTypeNotResolvedException;
 import org.axonframework.messaging.core.MessageTypeResolver;
 import org.axonframework.messaging.core.QualifiedName;
 import org.axonframework.messaging.core.annotation.AnnotatedHandlerInspector;
@@ -158,18 +158,26 @@ public class AnnotationSagaMetaModelFactory implements SagaMetaModelFactory {
         }
 
         private Stream<QualifiedName> eventNamesOf(MessageHandlingMember<? super T> handler) {
-            return handler.unwrap(EventHandlingMember.class)
-                          .map(EventHandlingMember::eventName)
-                          .filter(StringUtils::nonEmpty)
-                          .map(name -> Stream.of(new QualifiedName(name)))
-                          .orElseGet(() -> eventNamesOf(handler.payloadType()));
+            boolean declaresEventName = handler.unwrap(EventHandlingMember.class)
+                                               .map(EventHandlingMember::eventName)
+                                               .filter(StringUtils::nonEmpty)
+                                               .isPresent();
+            if (declaresEventName) {
+                return Stream.of(EventHandlingMember.qualifiedNameOf(handler, messageTypeResolver));
+            }
+            Class<?> payloadType = handler.payloadType();
+            Stream<QualifiedName> classNames =
+                    Stream.of(new QualifiedName(payloadType), new QualifiedName(payloadType.getName()));
+            return Stream.concat(resolvedNameOf(handler), classNames).distinct();
         }
 
-        private Stream<QualifiedName> eventNamesOf(Class<?> payloadType) {
-            return Stream.concat(
-                    messageTypeResolver.resolve(payloadType).map(MessageType::qualifiedName).stream(),
-                    Stream.of(new QualifiedName(payloadType), new QualifiedName(payloadType.getName()))
-            );
+        private Stream<QualifiedName> resolvedNameOf(MessageHandlingMember<? super T> handler) {
+            try {
+                return Stream.of(EventHandlingMember.qualifiedNameOf(handler, messageTypeResolver));
+            } catch (MessageTypeNotResolvedException e) {
+                // A resolver that does not know the payload class leaves the class names to carry the handler.
+                return Stream.empty();
+            }
         }
 
         @Override
