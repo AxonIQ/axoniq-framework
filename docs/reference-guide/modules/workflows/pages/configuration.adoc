@@ -611,8 +611,8 @@ When the default queue capacity of a 1000 tasks was reached for a given workflow
 The results of steps, timers and cancellations still enter the queue.
 Other segments continue until the buffer of the waiting segment is full. From then on, the event processor on that node waits as well.
 When a workflow has no room for another event within 60 seconds, the processor releases the segment and claims it again.
-A batch that waits keeps its thread, and with a transaction manager also its database connection.
-So keep the connection pool larger than the thread count.
+A batch that waits keeps its thread, but no database connection, as it waits after its transaction has committed.
+So what a handler interceptor wrote in that transaction stays saved when the segment is released, and the interceptor can run again for the same events.
 Set another capacity with `taskQueueCapacity` on the `WorkflowModule`, or with the `axon.workflow.task-queue-capacity` property.
 
 === Java version

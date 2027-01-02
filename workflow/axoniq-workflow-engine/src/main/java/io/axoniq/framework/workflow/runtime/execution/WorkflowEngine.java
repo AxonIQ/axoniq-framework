@@ -21,6 +21,7 @@ import org.axonframework.messaging.core.Message;
 import org.axonframework.messaging.core.MessageStream;
 import org.axonframework.messaging.core.sequencing.SequencingPolicy;
 import org.axonframework.messaging.core.unitofwork.ProcessingContext;
+import org.axonframework.messaging.core.unitofwork.ProcessingLifecycle;
 import org.axonframework.messaging.core.unitofwork.UnitOfWorkFactory;
 import org.axonframework.messaging.eventhandling.EventHandler;
 import org.axonframework.messaging.eventhandling.EventMessage;
@@ -82,6 +83,8 @@ public class WorkflowEngine implements
     private static final Duration DEFAULT_CAPACITY_TIMEOUT = Duration.ofSeconds(60);
     // How long to wait before asking a workflow again whether it has remaining capacity.
     private static final long CAPACITY_CHECK_INTERVAL_MILLIS = 100;
+    private static final ProcessingLifecycle.Phase CAPACITY_WAIT =
+            () -> ProcessingLifecycle.DefaultPhases.COMMIT.order() + 1;
     private static final Logger logger = LoggerFactory.getLogger(WorkflowEngine.class);
     private final WorkflowConfigurationRegistry<?> workflowConfigurationRegistry;
     private final WorkflowExecutionRepository workflowExecutionRepository;
@@ -310,13 +313,13 @@ public class WorkflowEngine implements
     /**
      * Delivers the event to the given workflow. When that workflow has no remaining capacity afterwards, the unit of
      * work stays open until it has some again, so the event processor hands its segment no further events. It waits
-     * before the processor stores its position, so no lock on that position is held meanwhile.
+     * after the transaction has committed and before the processor reports the batch as processed.
      */
     private boolean deliver(String workflowId, EventMessage event, ProcessingContext context) {
         boolean delivered = hibernationSupport.deliver(workflowId, event, context);
         workflowExecutionRepository.findById(workflowId)
                                    .filter(execution -> !execution.hasRemainingCapacity())
-                                   .ifPresent(execution -> context.onPostInvocation(ignored -> awaitRemainingCapacity(
+                                   .ifPresent(execution -> context.on(CAPACITY_WAIT, ignored -> awaitRemainingCapacity(
                                            execution,
                                            CompletableFuture.delayedExecutor(
                                                    CAPACITY_CHECK_INTERVAL_MILLIS,
