@@ -65,11 +65,18 @@ public abstract class AbstractQueryResponseMessageStream<T> extends AbstractMess
             return FetchResult.of(new SimpleEntry<>(buildResponseMessage(next), Context.empty()));
         }
 
-        if (stream.getError().isPresent()) {
-            return FetchResult.error(stream.getError().orElseThrow());
+        /*
+         * Only a closed stream has handed out every entry that preceded its error. An error that is already recorded
+         * can still be followed by entries that arrived after the poll above found the buffer empty.
+         */
+
+        if (!stream.isClosed()) {
+            return FetchResult.notReady();
         }
 
-        return stream.isClosed() ? FetchResult.completed() : FetchResult.notReady();
+        return stream.getError()
+                     .<FetchResult<Entry<QueryResponseMessage>>>map(FetchResult::error)
+                     .orElseGet(FetchResult::completed);
     }
 
     @Override
